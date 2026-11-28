@@ -135,7 +135,7 @@ describe("buildPipelineTimeline", () => {
     const failed = base({ artist_tools: { ...base().artist_tools!, status: "failed", error: "re-run authorize" } });
     expect(find(buildPipelineTimeline(failed, new Date(`${RUN}T20:00:00Z`)), "artist-tools").status).toBe("red");
     const none = base({ artist_tools: null });
-    expect(find(buildPipelineTimeline(none, new Date(`${RUN}T17:00:00Z`)), "artist-tools")).toMatchObject({ status: "neutral", label: "Scheduled" });
+    expect(find(buildPipelineTimeline(none, new Date(`${RUN}T16:20:00Z`)), "artist-tools")).toMatchObject({ status: "neutral", label: "Scheduled" });
     expect(find(buildPipelineTimeline(none, new Date(`${RUN}T21:00:00Z`)), "artist-tools").status).toBe("red");
   });
 
