@@ -36,7 +36,7 @@ const fixture = vi.hoisted(() => {
     let single = false;
     let selection = "";
     const query: Record<string, unknown> = {};
-    for (const method of ["select", "eq", "in", "gte", "lte", "not", "or", "order", "limit", "range", "maybeSingle", "single", "contains"]) {
+    for (const method of ["select", "eq", "in", "gte", "lt", "lte", "not", "or", "order", "limit", "range", "maybeSingle", "single", "contains"]) {
       query[method] = (...values: unknown[]) => {
         steps.push([method, ...values]);
         if (method === "select") selection = String(values[0]);
