@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { cachedQuery } from "@/lib/supabase/cache";
+import { catalogTrackLabel } from "./catalogDirection";
 import { defaultCatalogIsrc } from "./catalogDefaults";
 import { computeDailyRollingAvg7, dailyFromCumulativeAsc } from "@/components/charts/chartUtils";
 import { dataDateFromRunDate } from "@/lib/sotDates";
@@ -12,12 +13,12 @@ import { logError } from "@/lib/logger";
 import { ALL_COMPETITORS_KEY, resolveCompetitorLabelKey } from "@/lib/competitorContext";
 import type { RequestAppContext } from "@/lib/requestAppContext.server";
 import { resolveCatalogTrackSelection } from "@/lib/catalogSelection";
-import { fetchAllPages } from "@/lib/library/paging";
+import { fetchCompleteCatalogPages } from "./catalogPaging";
 import { chunk } from "@/lib/competitorLabelScope";
 
 import { CatalogPageClient } from "./CatalogPageClient";
 import { CatalogArtistUnavailable, CatalogTrackUnavailable } from "./CatalogUnavailable";
-import { fetchCatalogArtistSeries } from "./catalogPageQueries";
+import { fetchCompetitorArtistSeries, fetchCompetitorTrackDay } from "./catalogPageQueries";
 import {
   MA7_LOOKBACK_DAYS,
   addDays,
@@ -26,7 +27,6 @@ import {
   sumLastNDays,
   type CatalogArtistSeriesRow,
   type CatalogSearchParams,
-  type PlaylistDailyStatsRow,
   type TrackRow,
 } from "./catalogPageUtils";
 
@@ -61,11 +61,9 @@ export async function renderCompetitorCatalogContent({
       ? datasetSettings.competitor_label_key.trim()
       : null;
   if (!competitorLabelKey) {
-    const { data: labels } = await comp
-      .from("labels")
-      .select("label_key,display_name")
-      .eq("is_active", true)
-      .order("display_name", { ascending: true });
+    const labels = await fetchCompleteCatalogPages<{ label_key: string; display_name: string }>((from, to) => comp
+      .from("labels").select("label_key,display_name", { count: "exact" }).eq("is_active", true)
+      .order("display_name").order("label_key").range(from, to));
     competitorLabelKey = resolveCompetitorLabelKey(
       null,
       (labels ?? []) as Array<{ label_key: string; display_name: string }>,
@@ -91,50 +89,48 @@ export async function renderCompetitorCatalogContent({
     activeMemberships: Array<{ isrc: string; playlist_key: string; valid_from: string }>;
     competitorTracks: TrackRow[];
   };
-  const { data: compContext } = await cachedQuery<CompCatalogContext>(
+  const { data: compContext, error: contextError } = await cachedQuery<CompCatalogContext>(
     async () => {
-      let competitorPlaylistsQuery = comp
-        .from("playlists")
-        .select("playlist_key,display_name,display_order,spotify_playlist_id,spotify_playlist_image_url")
-        .eq("is_active", true);
-      if (competitorLabelKey && competitorLabelKey !== ALL_COMPETITORS_KEY) {
-        competitorPlaylistsQuery = competitorPlaylistsQuery.eq("label_key", competitorLabelKey);
-      }
-      const { data: competitorPlaylists } = competitorLabelKey
-        ? await competitorPlaylistsQuery
-        : { data: [] as CompCatalogContext["competitorPlaylistRows"] };
-      const competitorPlaylistRows = (competitorPlaylists ?? []) as CompCatalogContext["competitorPlaylistRows"];
+      const competitorPlaylistRows = competitorLabelKey
+        ? await fetchCompleteCatalogPages<CompCatalogContext["competitorPlaylistRows"][number]>((from, to) => {
+            let query = comp.from("playlists")
+              .select("playlist_key,display_name,display_order,spotify_playlist_id,spotify_playlist_image_url", { count: "exact" })
+              .eq("is_active", true);
+            if (competitorLabelKey !== ALL_COMPETITORS_KEY) query = query.eq("label_key", competitorLabelKey);
+            return query.order("playlist_key").range(from, to);
+          })
+        : [];
       const competitorPlaylistKeys = competitorPlaylistRows
         .map((p) => p.playlist_key)
         .filter(Boolean);
-      const [{ data: latestRun }, { data: recentPlaylistDates }] = competitorPlaylistKeys.length
-        ? await Promise.all([
-            (() => {
-              let q = comp.from("playlist_daily_stats").select("date").in("playlist_key", competitorPlaylistKeys);
-              if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
-              return q.order("date", { ascending: false }).limit(1).maybeSingle();
-            })(),
-            (() => {
-              let q = comp.from("playlist_daily_stats").select("date").in("playlist_key", competitorPlaylistKeys);
-              if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
-              return q.order("date", { ascending: false }).limit(Math.max(competitorPlaylistKeys.length * 2, 2));
-            })(),
-          ])
-        : [{ data: null }, { data: [] as PlaylistDailyStatsRow[] }];
-      const latestRunDate = (latestRun as PlaylistDailyStatsRow | null)?.date ?? null;
-      const hasOnlyOneSnapshot =
-        new Set(((recentPlaylistDates ?? []) as PlaylistDailyStatsRow[]).map((row) => row.date)).size <= 1;
+      // One latest and one previous date per small playlist chunk is enough to
+      // distinguish a genuinely new dataset without loading unbounded history.
+      const latestDates = await Promise.all(chunk(competitorPlaylistKeys, 200).map(async (keys) => {
+        let query = comp.from("playlist_daily_stats").select("date").in("playlist_key", keys);
+        if (rollbackRunDate) query = query.lte("date", rollbackRunDate);
+        const result = await query.order("date", { ascending: false }).limit(1).maybeSingle();
+        if (result.error) throw new Error(result.error.message);
+        return result.data?.date ?? null;
+      }));
+      const latestRunDate = latestDates.filter((date): date is string => !!date).sort().at(-1) ?? null;
+      const previousDates = latestRunDate ? await Promise.all(chunk(competitorPlaylistKeys, 200).map(async (keys) => {
+        const result = await comp.from("playlist_daily_stats").select("date").in("playlist_key", keys)
+          .gte("date", addDays(latestRunDate, -rangeDays)).lt("date", latestRunDate).order("date", { ascending: false }).limit(1).maybeSingle();
+        if (result.error) throw new Error(result.error.message);
+        return result.data?.date ?? null;
+      })) : [];
+      const hasOnlyOneSnapshot = !previousDates.some(Boolean);
       const { data: activeMemberships } =
         latestRunDate && competitorPlaylistKeys.length
-          ? await fetchAllPages((from, to) => comp
+          ? await Promise.all(chunk(competitorPlaylistKeys, 200).map((keys) => fetchCompleteCatalogPages<CompCatalogContext["activeMemberships"][number]>((from, to) => comp
               .from("playlist_memberships")
-              .select("isrc,playlist_key,valid_from")
-              .in("playlist_key", competitorPlaylistKeys)
+              .select("isrc,playlist_key,valid_from", { count: "exact" })
+              .in("playlist_key", keys)
               .lte("valid_from", latestRunDate)
               .or(`valid_to.is.null,valid_to.gte.${latestRunDate}`)
               .order("playlist_key", { ascending: true })
-              .order("isrc", { ascending: true })
-              .range(from, to))
+              .order("isrc", { ascending: true }).order("valid_from", { ascending: true })
+              .range(from, to)))).then((parts) => parts.flat())
               .then((rows) => ({ data: rows, error: null }))
           : { data: [] as CompCatalogContext["activeMemberships"] };
       const competitorIsrcs = [
@@ -166,9 +162,10 @@ export async function renderCompetitorCatalogContent({
         error: null,
       };
     },
-    `catalog-comp-context-v1-${competitorLabelKey ?? "none"}-rb${rollbackDate ?? "live"}`,
+    `catalog-comp-context-v2-${competitorLabelKey ?? "none"}-rb${rollbackDate ?? "live"}`,
     CACHE_TTL_1H,
   );
+  if (contextError) throw new Error(`Competitor catalog context unavailable: ${contextError.message}`);
   const competitorPlaylistRows = compContext?.competitorPlaylistRows ?? [];
   const latestRunDate = compContext?.latestRunDate ?? null;
   const hasOnlyOneSnapshot = compContext?.hasOnlyOneSnapshot ?? true;
@@ -213,17 +210,16 @@ export async function renderCompetitorCatalogContent({
     ) {
       const playlistKeys = competitorPlaylistRows.map((playlist) => playlist.playlist_key);
       const { data: activeMembership, error: membershipError } = await cachedQuery(
-        async () =>
-          await comp
-            .from("playlist_memberships")
-            .select("isrc")
-            .eq("isrc", requestedIsrc)
-            .in("playlist_key", playlistKeys)
-            .lte("valid_from", latestRunDate)
-            .or(`valid_to.is.null,valid_to.gte.${latestRunDate}`)
-            .limit(1)
-            .maybeSingle(),
-        `catalog-comp-requested-track-active-v1-${competitorLabelKey ?? "none"}-${requestedIsrc}-${latestRunDate}`,
+        async () => {
+          for (const keys of chunk(playlistKeys, 200)) {
+            const result = await comp.from("playlist_memberships").select("isrc").eq("isrc", requestedIsrc)
+              .in("playlist_key", keys).lte("valid_from", latestRunDate)
+              .or(`valid_to.is.null,valid_to.gte.${latestRunDate}`).limit(1).maybeSingle();
+            if (result.error || result.data) return result;
+          }
+          return { data: null, error: null };
+        },
+        `catalog-comp-requested-track-active-v2-${competitorLabelKey ?? "none"}-${requestedIsrc}-${latestRunDate}`,
         CACHE_TTL_1H,
       );
       if (membershipError) {
@@ -287,12 +283,13 @@ export async function renderCompetitorCatalogContent({
   const startRunDate = latestRunDate ? addDays(latestRunDate, -rangeDays) : null;
   const maPaddedStartRunDate = startRunDate ? addDays(startRunDate, -MA7_LOOKBACK_DAYS) : null;
   const artistIsrcs = artistTracks.map((t) => t.isrc);
-  const compArtistCacheKey = `catalog-comp-artist-v1-${competitorLabelKey ?? "none"}-${effectiveArtistId}-${latestRunDate ?? "none"}-${rangeDays}-ov${competitorOverrideVersion}`;
-  const [{ data: artistSeriesRaw }, { data: todayRowsRaw }, { data: prevRowsRaw }] = await Promise.all([
+  const compArtistCacheKey = `catalog-comp-artist-v2-${competitorLabelKey ?? "none"}-${effectiveArtistId}-${latestRunDate ?? "none"}-${rangeDays}-ov${competitorOverrideVersion}`;
+  const [{ data: artistSeriesRaw, error: artistSeriesError }, { data: todayRowsRaw, error: todayError }, { data: prevRowsRaw, error: prevError }] = await Promise.all([
     latestRunDate && maPaddedStartRunDate && artistIsrcs.length
       ? cachedQuery(
           async () =>
-            await fetchCatalogArtistSeries(comp as unknown as SupabaseClient, {
+            await fetchCompetitorArtistSeries(comp as unknown as SupabaseClient, {
+              labelKey: competitorLabelKey!,
               artistId: effectiveArtistId,
               startDate: maPaddedStartRunDate,
               endDate: latestRunDate,
@@ -300,86 +297,69 @@ export async function renderCompetitorCatalogContent({
           `${compArtistCacheKey}-series`,
           CACHE_TTL_1H,
         )
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
     latestRunDate && artistIsrcs.length
       ? cachedQuery(
-          async () =>
-            await comp
-              .from("track_daily_streams_effective_public")
-              .select("isrc,streams_cumulative")
-              .in("isrc", artistIsrcs)
-              .eq("date", latestRunDate),
+          async () => fetchCompetitorTrackDay(comp as unknown as SupabaseClient, artistIsrcs, latestRunDate),
           `${compArtistCacheKey}-today`,
           CACHE_TTL_1H,
         )
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
     latestRunDate && artistIsrcs.length
       ? cachedQuery(
-          async () =>
-            await comp
-              .from("track_daily_streams_effective_public")
-              .select("isrc,streams_cumulative")
-              .in("isrc", artistIsrcs)
-              .eq("date", addDays(latestRunDate, -1)),
+          async () => fetchCompetitorTrackDay(comp as unknown as SupabaseClient, artistIsrcs, addDays(latestRunDate, -1)),
           `${compArtistCacheKey}-prev`,
           CACHE_TTL_1H,
         )
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
   ]);
-  const seriesByDate = new Map<string, number>();
-  for (const row of (artistSeriesRaw ?? []) as Array<{ date: string; streams_cumulative: number | null }>) {
-    seriesByDate.set(row.date, (seriesByDate.get(row.date) ?? 0) + Number(row.streams_cumulative ?? 0));
-  }
-  const seriesRows = [...seriesByDate.entries()].map(([date, streams_cumulative]) => ({ date, streams_cumulative }));
-  const todayByIsrc = new Map(
-    ((todayRowsRaw ?? []) as Array<{ isrc: string; streams_cumulative: number | null }>).map((r) => [
-      r.isrc,
-      Number(r.streams_cumulative ?? 0),
-    ]),
-  );
-  const prevByIsrc = new Map(
-    ((prevRowsRaw ?? []) as Array<{ isrc: string; streams_cumulative: number | null }>).map((r) => [
-      r.isrc,
-      Number(r.streams_cumulative ?? 0),
-    ]),
-  );
+  const readError = artistSeriesError ?? todayError ?? prevError;
+  if (readError) throw new Error(`Competitor catalog data unavailable: ${readError.message}`);
+  const seriesRows = artistSeriesRaw ?? [];
+  const todayByIsrc = new Map((todayRowsRaw ?? []).map((r) => [r.isrc, r.streams_cumulative]));
+  const prevByIsrc = new Map((prevRowsRaw ?? []).map((r) => [r.isrc, r.streams_cumulative]));
   const topRows = artistTracks.map((t) => ({
     isrc: t.isrc,
     name: t.name,
+    artistNames: t.spotify_artist_names,
+    artistIds: t.spotify_artist_ids,
+    releaseDate: t.release_date,
     albumImageUrl: t.spotify_album_image_url,
     spotifyNotFoundSince: t.spotify_not_found_since ?? null,
     total: todayByIsrc.has(t.isrc) ? todayByIsrc.get(t.isrc)! : null,
     daily:
-      todayByIsrc.has(t.isrc) && prevByIsrc.has(t.isrc)
+      todayByIsrc.get(t.isrc) != null && prevByIsrc.get(t.isrc) != null &&
+      Number.isFinite(todayByIsrc.get(t.isrc)) && Number.isFinite(prevByIsrc.get(t.isrc))
         ? todayByIsrc.get(t.isrc)! - prevByIsrc.get(t.isrc)!
         : null,
   }));
   const topTotalRows = [...topRows].sort((a, b) => Number(b.total ?? -Infinity) - Number(a.total ?? -Infinity));
   const topDailyRows = [...topRows].sort((a, b) => Number(b.daily ?? -Infinity) - Number(a.daily ?? -Infinity));
   const cumSeriesAscRunFull = ((seriesRows ?? []) as CatalogArtistSeriesRow[])
-    .map((r) => ({ date: r.date, value: Number(r.streams_cumulative ?? 0) }))
+    .filter((r) => r.streams_cumulative != null && Number.isFinite(r.streams_cumulative))
+    .map((r) => ({ date: r.date, value: r.streams_cumulative! }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const cumSeriesAscRun = startRunDate ? cumSeriesAscRunFull.filter((p) => p.date >= startRunDate) : cumSeriesAscRunFull;
   const dailyArtistAscRunFull = dailyFromCumulativeAsc(cumSeriesAscRunFull);
   const dailyArtistDesc = computeDailyRollingAvg7([...dailyArtistAscRunFull].reverse());
-  const trackSeries =
+  const trackSeriesResult =
     selectedIsrc && latestRunDate && maPaddedStartRunDate
-      ? ((
-          await cachedQuery(
-            async () =>
-              await comp
+      ? await cachedQuery(
+            async () => ({ data: await fetchCompleteCatalogPages<{ date: string; streams_cumulative: number | null }>((from, to) => comp
                 .from("track_daily_streams_effective_public")
-                .select("date,streams_cumulative")
+                .select("date,streams_cumulative", { count: "exact" })
                 .eq("isrc", selectedIsrc)
                 .gte("date", maPaddedStartRunDate)
                 .lte("date", latestRunDate)
-                .order("date", { ascending: false }),
-            `catalog-comp-track-series-v1-${selectedIsrc}-${maPaddedStartRunDate}-${latestRunDate}-ov${competitorOverrideVersion}`,
+                .order("date", { ascending: false }).range(from, to)), error: null }),
+            `catalog-comp-track-series-v2-${selectedIsrc}-${maPaddedStartRunDate}-${latestRunDate}-ov${competitorOverrideVersion}`,
             CACHE_TTL_1H,
           )
-        ).data ?? [])
-      : [];
-  const trackCumDesc = (trackSeries ?? []).map((r) => ({ date: r.date, value: Number(r.streams_cumulative ?? 0) }));
+      : { data: [], error: null };
+  if (trackSeriesResult.error) throw new Error(`Competitor track history unavailable: ${trackSeriesResult.error.message}`);
+  const trackCumDesc = (trackSeriesResult.data ?? [])
+    .filter((r) => r.streams_cumulative != null && Number.isFinite(r.streams_cumulative))
+    .map((r) => ({ date: r.date, value: r.streams_cumulative! }));
   const trackDailyAsc = dailyFromCumulativeAsc([...trackCumDesc].reverse());
   const trackDailyWithMaDesc = computeDailyRollingAvg7([...trackDailyAsc].reverse());
   const artistName = artists.find((a) => a.id === effectiveArtistId)?.name ?? effectiveArtistId;
@@ -407,6 +387,7 @@ export async function renderCompetitorCatalogContent({
     <div className="space-y-4">
       <CatalogPageClient
         mode="competitor"
+        membershipView="current"
         competitorLabelKey={competitorLabelKey}
         hasOnlyOneSnapshot={hasOnlyOneSnapshot}
         latestCum={cumSeriesAscRun.at(-1)?.value ?? 0}
@@ -422,12 +403,12 @@ export async function renderCompetitorCatalogContent({
         trackCount={artistTracks.length}
         artists={artists.map((a) => ({ ...a, imageUrl: null }))}
         artistId={effectiveArtistId}
-        tracks={artistTracks.map((t) => ({ isrc: t.isrc, name: t.name ?? t.isrc, albumImageUrl: t.spotify_album_image_url ?? null, spotifyNotFoundSince: t.spotify_not_found_since ?? null }))}
+        tracks={artistTracks.map((t) => ({ isrc: t.isrc, name: catalogTrackLabel({ ...t, artistNames: t.spotify_artist_names }), albumImageUrl: t.spotify_album_image_url ?? null, spotifyNotFoundSince: t.spotify_not_found_since ?? null }))}
         isrc={selectedIsrc}
         artistName={artistName}
         artistImageUrl={null}
-        topByCumulative={(topTotalRows ?? []) as any}
-        topByDaily={(topDailyRows ?? []) as any}
+        topByCumulative={topTotalRows}
+        topByDaily={topDailyRows}
         selectedTrack={
           selectedTrackRow
             ? {

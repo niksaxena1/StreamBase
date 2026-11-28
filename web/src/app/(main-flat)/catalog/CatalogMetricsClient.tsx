@@ -4,10 +4,11 @@ import { useMemo } from "react";
 import { DailyStreamsChart } from "@/components/charts/DailyStreamsChart";
 import { DailyStreamsWithMAChart } from "@/components/charts/DailyStreamsWithMAChart";
 import { DailyRangeToggle, useDailyRange } from "@/components/charts/DailyRangeControls";
-import { SpotlightCard } from "@/components/ui/SpotlightCard";
+import { getChartColor, getStreamSeriesColor, useThemeColors } from "@/components/charts/useThemeColors";
+import { catalogDirection } from "./catalogDirection";
+import { formatDisplayDate } from "@/lib/format";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { ChartCsvDownloadButton } from "@/components/charts/ChartCsvDownloadButton";
-import { computeDailyRollingAvg7 } from "@/components/charts/chartUtils";
 import { buildDailyExportRows, type ViewWindow } from "@/components/charts/aggregateSeries";
 import { useChartViewport } from "@/components/charts/useChartViewport";
 import { mergeOlderArtistSeries, useOlderArtistHistory, type OlderArtistHistoryTarget } from "./useOlderArtistHistory";
@@ -41,7 +42,8 @@ export function CatalogMetricsClient(props: {
   artist7d: number;
   artist28d: number;
   artist30d: number;
-  trackCount: number;
+  trackCount: number | null;
+  mode?: "own" | "competitor";
   overrideAnnotations: Array<{ date: string; note: string; title?: string; imageUrl?: string | null }>;
   granularity: Granularity;
   /** Own-catalog only: zoom, adaptive granularity and the archived boundary. Competitor mode leaves this off. */
@@ -66,9 +68,10 @@ export function CatalogMetricsClient(props: {
   const adaptive = props.adaptive ?? false;
   const cumView = useChartViewport("catalog-artist-total");
   const dailyView = useChartViewport("catalog-artist-daily");
-  const rootLabel = props.rangeDays > 365 ? "All time" : "Loaded range";
+  const rootLabel = "Loaded history";
   const { streamPayoutPerStreamUsd } = usePayoutRate();
   const { metric } = useMetric();
+  const colors = useThemeColors();
   const dailyRange = useDailyRange("sb:chart-range:catalog-artist-daily-streams");
 
   const cumulativeSeriesRaw = useMemo(() => {
@@ -78,17 +81,14 @@ export function CatalogMetricsClient(props: {
         value: p.value * streamPayoutPerStreamUsd,
       }));
     } else if (metric === "tracks") {
-      return cumSeriesAsc.map((p) => ({
-        date: dataDateFromRunDate(p.date),
-        value: props.trackCount,
-      }));
+      return [];
     } else {
       return cumSeriesAsc.map((p) => ({
         date: dataDateFromRunDate(p.date),
         value: p.value,
       }));
     }
-  }, [metric, cumSeriesAsc, props.trackCount, streamPayoutPerStreamUsd]);
+  }, [metric, cumSeriesAsc, streamPayoutPerStreamUsd]);
 
   const cumulativeSeries = useMemo(
     () => aggregateCumulativeSeries(cumulativeSeriesRaw, props.granularity),
@@ -102,10 +102,7 @@ export function CatalogMetricsClient(props: {
         daily: p.daily == null ? null : p.daily * streamPayoutPerStreamUsd,
       }));
     } else if (metric === "tracks") {
-      return dailyArtistDesc.map((p) => ({
-        date: dataDateFromRunDate(p.date),
-        daily: 0,
-      }));
+      return [];
     } else {
       return dailyArtistDesc.map((p) => ({
         date: dataDateFromRunDate(p.date),
@@ -118,11 +115,7 @@ export function CatalogMetricsClient(props: {
     if (props.granularity !== "daily") {
       return aggregateDailySeries(dailyDescRaw, props.granularity);
     }
-    // "Tracks" metric: synthetic zeros — keep local MA7. Streams/revenue: server precomputes
-    // MA7 using a 6-day lookback before the range (same idea as the home dashboard).
-    if (metric === "tracks") {
-      return computeDailyRollingAvg7(dailyDescRaw);
-    }
+    if (metric === "tracks") return [];
     const rev = streamPayoutPerStreamUsd;
     return dailyArtistDesc.map((p) => ({
       date: dataDateFromRunDate(p.date),
@@ -147,8 +140,8 @@ export function CatalogMetricsClient(props: {
     });
 
   const gl = granularityLabel(props.granularity).toLowerCase();
-  const cumulativeLabel = metric === "revenue" ? "Est. revenue (total)" : metric === "streams" ? "Total streams" : "Track count";
-  const dailyLabel = metric === "revenue" ? `Est. revenue (${gl})` : metric === "streams" ? `${granularityLabel(props.granularity)} streams` : `Track change (${gl})`;
+  const cumulativeLabel = metric === "revenue" ? "Est. revenue (total)" : "Total streams";
+  const dailyLabel = metric === "revenue" ? `Est. revenue (${gl})` : `${granularityLabel(props.granularity)} streams`;
   
   const valueFormat = metric === "revenue" ? "usd" : "int";
   const yTickFormat = metric === "revenue" ? "usd_compact" : metric === "streams" ? "k" : "int";
@@ -159,16 +152,23 @@ export function CatalogMetricsClient(props: {
     ? props.trackCount
     : props.latestCum;
 
-  const latestDaily = metric === "revenue"
-    ? props.artist24h * streamPayoutPerStreamUsd
-    : metric === "tracks"
-    ? 0
-    : props.artist24h;
+  const latestDaily = metric === "revenue" ? props.artist24h * streamPayoutPerStreamUsd : props.artist24h;
 
-  // Use different colors based on metric: blue for tracks, emerald for revenue, accent stroke for streams
-  // Note: streams color is left undefined so DailyStreamsChart uses semantic stream green
-  const chartColor = metric === "tracks" ? "#3b82f6" : metric === "revenue" ? "#10b981" : undefined;
+  const chartColor = metric === "streams" ? getStreamSeriesColor(colors, { datasetMode: props.mode ?? "own" }) : getChartColor(metric, colors);
   const chartAnnotations = metric === "tracks" ? [] : props.overrideAnnotations;
+
+  if (metric === "tracks") {
+    return <div className="sb-card p-3">
+      <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">Current track count (snapshot)</div>
+      <div className="mt-1 font-display text-3xl font-bold tracking-tight">
+        {props.trackCount == null ? "\u2014" : <AnimatedCounter value={props.trackCount} format="int" />}
+      </div>
+      <div className="mt-1 text-xs" style={{ color: "var(--sb-muted)" }}>
+        {props.latestDate ? `As of ${formatDisplayDate(dataDateFromRunDate(props.latestDate))}. ` : ""}
+        Historical track counts are unavailable.
+      </div>
+    </div>;
+  }
 
   return (
     <div className="space-y-4">
@@ -183,14 +183,14 @@ export function CatalogMetricsClient(props: {
         </div>
       ) : null}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <SpotlightCard className="lg:col-span-6 p-3 overflow-visible">
+        <div className="sb-card lg:col-span-6 p-3 overflow-visible">
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">
                 Artist {cumulativeLabel}
               </div>
               <div className="mt-1 font-display text-3xl font-bold tracking-tight">
-                <AnimatedCounter value={latestValue} format={valueFormat} />
+                {latestValue == null ? "\u2014" : <AnimatedCounter value={latestValue} format={valueFormat} />}
               </div>
             </div>
             <ChartCsvDownloadButton
@@ -214,16 +214,16 @@ export function CatalogMetricsClient(props: {
               onNeedMoreData={props.onNeedMoreData}
             />
           </div>
-        </SpotlightCard>
+        </div>
 
-        <SpotlightCard className="lg:col-span-6 p-3 overflow-visible">
+        <div className="sb-card lg:col-span-6 p-3 overflow-visible">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">
                 Artist {dailyLabel}
               </div>
-              <div className="mt-1 font-display text-3xl font-bold tracking-tight">
-                <AnimatedCounter value={latestDaily} format={valueFormat} />
+              <div className="mt-1 font-display text-3xl font-bold tracking-tight" style={{ color: catalogDirection(latestDaily).color }}>
+                {catalogDirection(latestDaily).value == null ? "\u2014" : <AnimatedCounter value={latestDaily} format={valueFormat} />}
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -250,7 +250,7 @@ export function CatalogMetricsClient(props: {
               onNeedMoreData={props.onNeedMoreData}
             />
           </div>
-        </SpotlightCard>
+        </div>
       </div>
     </div>
   );
