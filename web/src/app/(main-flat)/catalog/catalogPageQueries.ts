@@ -3,6 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { cachedQuery } from "@/lib/supabase/cache";
+import { fetchCompleteCatalogPages } from "./catalogPaging";
 import { fetchOrderedPages } from "@/lib/supabase/orderedPages";
 import { dataDateFromRunDate } from "@/lib/sotDates";
 import { CACHE_TTL_1H, API_LOOKUP_PAGE_SIZE, API_LOOKUP_TRACK_MAX, API_LOOKUP_LIMIT_500 } from "@/lib/constants";
@@ -20,6 +21,17 @@ import {
 } from "./catalogPageUtils";
 
 type CatalogServiceClient = RequestAppContext["svc"];
+
+/** Single exact competitor date; one row per ISRC, including genuine null observations. */
+export async function fetchCompetitorTrackDay(sb: SupabaseClient, isrcs: string[], date: string) {
+  const batches = await Promise.all(chunk(isrcs, 200).map(async (keys) => {
+    const result = await sb.from("track_daily_streams_effective_public")
+      .select("isrc,streams_cumulative").in("isrc", keys).eq("date", date).order("isrc").limit(200);
+    if (result.error) throw new Error(result.error.message);
+    return result.data ?? [];
+  }));
+  return { data: batches.flat() as Array<{ isrc: string; streams_cumulative: number | null }>, error: null };
+}
 
 /**
  * First date still served by the compact/daily tiers (`stream_compact_from()`). Older dates were archived to R2, which
@@ -71,41 +83,48 @@ export async function fetchAllTrackSeries(
   return [...recent, ...older];
 }
 
+/** Every RPC keeps its original date predicates; HTTP pages never exceed 1,000 dates. */
+async function fetchArtistRpcSeries(sb: SupabaseClient, name: string, args: Record<string, string>) {
+  try {
+    const data = await fetchCompleteCatalogPages<{ date: string; streams_cumulative: number | null }>((from, to) =>
+      sb.rpc(name, args, { count: "exact" }).order("date", { ascending: true }).range(from, to));
+    const dates = new Set(data.map((r) => r.date));
+    if (dates.size !== data.length) throw new Error("Duplicate dates in artist history; please retry.");
+    return { data, error: null };
+  } catch (error) {
+    return { data: null, error: { message: error instanceof Error ? error.message : String(error), code: (error as { code?: string })?.code } };
+  }
+}
+
+export async function fetchCompetitorArtistSeries(
+  sb: SupabaseClient,
+  args: { artistId: string; labelKey: string; startDate: string; endDate: string },
+) {
+  return fetchArtistRpcSeries(sb, "catalog_artist_series_for_label", {
+    artist_id: args.artistId, label_key: args.labelKey, start_date: args.startDate, end_date: args.endDate,
+  });
+}
+
 export async function fetchCatalogArtistSeries(
   sb: SupabaseClient,
   args: { artistId: string; startDate: string; endDate: string },
 ) {
   const compactFrom = await fetchCompactFrom(sb);
   const needsCold = !!compactFrom && args.startDate < compactFrom;
-  const coldPromise = needsCold
-    ? sb.rpc("catalog_artist_series_cold", {
-        artist_id: args.artistId,
-        start_date: args.startDate,
-        end_date: args.endDate,
-      })
-    : null;
-  // The compact/daily readers must start at compact_from: older dates would make them read the R2 archive overrides.
   const baseStart = needsCold && compactFrom ? compactFrom : args.startDate;
-  const fast = await sb.rpc("catalog_artist_series_fast", {
-    artist_id: args.artistId,
-    start_date: baseStart,
-    end_date: args.endDate,
+  const fast = await fetchArtistRpcSeries(sb, "catalog_artist_series_fast", {
+    artist_id: args.artistId, start_date: baseStart, end_date: args.endDate,
   });
-  const base =
-    !fast.error || !isMissingPostgresFunctionError(fast.error)
-      ? fast
-      : await sb.rpc("catalog_artist_series", {
-          artist_id: args.artistId,
-          start_date: baseStart,
-          end_date: args.endDate,
-        });
-  if (!coldPromise || base.error) return base;
-  const cold = await coldPromise;
-  if (cold.error) {
-    logWarn("catalog.artist_series.cold_failed", { message: cold.error.message });
-    return base;
-  }
-  return { ...base, data: [...((cold.data ?? []) as unknown[]), ...((base.data ?? []) as unknown[])] };
+  const base = !fast.error || !isMissingPostgresFunctionError(fast.error) ? fast : await fetchArtistRpcSeries(sb, "catalog_artist_series", {
+    artist_id: args.artistId, start_date: baseStart, end_date: args.endDate,
+  });
+  if (!needsCold || base.error) return base;
+  const cold = await fetchArtistRpcSeries(sb, "catalog_artist_series_cold", {
+    artist_id: args.artistId, start_date: args.startDate, end_date: args.endDate,
+  });
+  if (cold.error) return cold; // Never present a partial warm result as complete older history.
+  const byDate = new Map([...(cold.data ?? []), ...(base.data ?? [])].map((r) => [r.date, r]));
+  return { data: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)), error: null };
 }
 
 /** The precomputed table is refreshed over this many trailing days; newer dates are always computed on demand. */
@@ -125,7 +144,7 @@ export async function fetchOlderCatalogArtistSeries(
     .toISOString()
     .slice(0, 10);
   if (args.endDate <= stableUntil) {
-    const pre = await sb.rpc("catalog_artist_series_precomputed", {
+    const pre = await fetchArtistRpcSeries(sb, "catalog_artist_series_precomputed", {
       p_artist: args.artistId,
       p_start: args.startDate,
       p_end: args.endDate,
@@ -147,30 +166,32 @@ export async function fetchTopTrackDistroPlaylists(
   const distroByIsrc = new Map<string, { name: string; imageUrl: string | null }>();
   if (latestRunDate && topIsrcs.size > 0) {
     const allTopIsrcs = Array.from(topIsrcs).filter(Boolean);
-    const { data: distroMemRows } = await cachedQuery(
-      async () =>
-        await svc
-          .from("playlist_memberships")
-          .select("isrc,playlist_key,valid_to")
-          .in("isrc", allTopIsrcs)
-          .lte("valid_from", latestRunDate),
-      `catalog-top-distro-memberships-${artistId}-${latestRunDate}`,
+    const { data: distroMemRows, error: membershipError } = await cachedQuery(
+      async () => ({ data: (await Promise.all(chunk(allTopIsrcs, 200).map((isrcs) =>
+        fetchCompleteCatalogPages<{ isrc: string; playlist_key: string; valid_to: string | null }>((from, to) => svc
+          .from("playlist_memberships").select("isrc,playlist_key,valid_to", { count: "exact" })
+          .in("isrc", isrcs).lte("valid_from", latestRunDate)
+          .or(`valid_to.is.null,valid_to.gte.${latestRunDate}`)
+          .order("playlist_key").order("isrc").order("valid_from").order("valid_to", { nullsFirst: false }).range(from, to))
+      ))).flat(), error: null }),
+      `catalog-top-distro-memberships-v2-${artistId}-${latestRunDate}-${allTopIsrcs.sort().join(",")}`,
       CACHE_TTL_1H,
     );
-    const activeMemRows = ((distroMemRows ?? []) as Array<{ isrc: string; playlist_key: string; valid_to: string | null }>)
-      .filter((r) => r.valid_to == null || r.valid_to >= latestRunDate);
+    if (membershipError) throw new Error(membershipError.message);
+    const activeMemRows = distroMemRows ?? [];
     const uniquePlaylistKeys = [...new Set(activeMemRows.map((r) => r.playlist_key))];
     if (uniquePlaylistKeys.length) {
-      const { data: distroPlaylistRows } = await cachedQuery(
-        async () =>
-          await svc
-            .from("playlists")
-            .select("playlist_key,display_name,spotify_playlist_image_url")
-            .in("playlist_key", uniquePlaylistKeys)
-            .eq("playlist_type", "Distro"),
-        `catalog-top-distro-playlists-${artistId}-${latestRunDate}`,
+      const { data: distroPlaylistRows, error: playlistError } = await cachedQuery(
+        async () => {
+          const results = await Promise.all(chunk(uniquePlaylistKeys, 200).map((keys) => svc.from("playlists")
+            .select("playlist_key,display_name,spotify_playlist_image_url").in("playlist_key", keys).eq("playlist_type", "Distro")));
+          const failed = results.find((r) => r.error);
+          return { data: results.flatMap((r) => r.data ?? []), error: failed?.error ?? null };
+        },
+        `catalog-top-distro-playlists-v2-${artistId}-${latestRunDate}-${uniquePlaylistKeys.sort().join(",")}`,
         CACHE_TTL_1H,
       );
+      if (playlistError) throw new Error(playlistError.message);
       const distroPlaylistMap = new Map(
         ((distroPlaylistRows ?? []) as Array<{ playlist_key: string; display_name: string | null; spotify_playlist_image_url: string | null }>)
           .map((p) => [p.playlist_key, { name: p.display_name ?? p.playlist_key, imageUrl: p.spotify_playlist_image_url ?? null }]),
@@ -285,22 +306,18 @@ export async function fetchSelectedTrackPlaylistMemberships(
   if (!isrc || !latestRunDate) return [];
 
   const { data: membershipRows, error: membershipErr } = await cachedQuery(
-    async () =>
-      await svc
+    async () => ({ data: await fetchCompleteCatalogPages<PlaylistMembershipRow>((from, to) => svc
         .from("playlist_memberships")
-        .select("playlist_key,valid_from,valid_to")
-        .eq("isrc", isrc)
-        .lte("valid_from", latestRunDate)
-        .order("playlist_key", { ascending: true })
-        .order("valid_from", { ascending: false })
-        .limit(API_LOOKUP_TRACK_MAX),
-    `catalog-track-playlist-memberships-v1-${isrc}-${latestRunDate}`,
+        .select("playlist_key,valid_from,valid_to", { count: "exact" })
+        .eq("isrc", isrc).lte("valid_from", latestRunDate)
+        .order("playlist_key", { ascending: true }).order("isrc", { ascending: true })
+        .order("valid_from", { ascending: false }).order("valid_to", { nullsFirst: false }).range(from, to)), error: null }),
+    `catalog-track-playlist-memberships-v2-${isrc}-${latestRunDate}`,
     CACHE_TTL_1H,
   );
 
   if (membershipErr) {
-    logWarn("Error fetching track playlist memberships", membershipErr);
-    return [];
+    throw new Error(`Error fetching track playlist memberships: ${membershipErr.message}`);
   }
 
   const latestByPlaylist = new Map<string, PlaylistMembershipRow>();
@@ -320,35 +337,37 @@ export async function fetchSelectedTrackPlaylistMemberships(
   // cache for 1h so repeated track selections don't re-query on every page load.
   // Also provide a fallback if `playlist_type`/`display_order` columns don't exist yet.
   let playlistMetaRows: unknown[] = [];
-  try {
-    const { data: cachedMeta } = await cachedQuery(
+  {
+    const { data: cachedMeta, error: metadataError } = await cachedQuery(
       async () => {
-        const res = await svc
-          .from("playlists")
-          .select(
-            "playlist_key,display_name,is_catalog,playlist_type,display_order,spotify_playlist_id,spotify_playlist_image_url",
-          )
-          .in("playlist_key", playlistKeys);
-
-        if (
-          res.error &&
-          (String(res.error.message ?? "").includes("playlist_type") ||
-            String(res.error.message ?? "").includes("display_order"))
-        ) {
-          return svc
+        const results = await Promise.all(chunk(playlistKeys, 200).map(async (keys) => {
+          const res = await svc
             .from("playlists")
-            .select("playlist_key,display_name,is_catalog,spotify_playlist_id,spotify_playlist_image_url")
-            .in("playlist_key", playlistKeys);
-        }
+            .select(
+              "playlist_key,display_name,is_catalog,playlist_type,display_order,spotify_playlist_id,spotify_playlist_image_url",
+            )
+            .in("playlist_key", keys);
 
-        return res;
+          if (
+            res.error &&
+            (String(res.error.message ?? "").includes("playlist_type") ||
+              String(res.error.message ?? "").includes("display_order"))
+          ) {
+            return svc
+              .from("playlists")
+              .select("playlist_key,display_name,is_catalog,spotify_playlist_id,spotify_playlist_image_url")
+              .in("playlist_key", keys);
+          }
+
+          return res;
+        }));
+        return { data: results.flatMap((r) => r.data ?? []), error: results.find((r) => r.error)?.error ?? null };
       },
       `catalog-track-playlist-meta-${[...playlistKeys].sort().join(",")}`,
       CACHE_TTL_1H,
     );
+    if (metadataError) throw new Error(`Error fetching playlist metadata: ${metadataError.message}`);
     playlistMetaRows = (cachedMeta ?? []) as unknown[];
-  } catch (e) {
-    logWarn("Error fetching playlist metadata", e);
   }
 
   const metaByKey = new Map<string, PlaylistMetaRow>();

@@ -14,7 +14,12 @@ function fakeClient(handlers: Record<string, (args: Record<string, unknown>) => 
     rpc: (name: string, args: Record<string, unknown>) => {
       calls.push({ name, args });
       const handler = handlers[name];
-      return Promise.resolve(handler ? handler(args) : { data: null, error: null });
+      const result = handler ? handler(args) : { data: null, error: null };
+      const query = Object.assign(Promise.resolve({ ...result, count: Array.isArray(result.data) ? result.data.length : null }), {
+        order: () => query,
+        range: () => query,
+      });
+      return query;
     },
   };
   return { sb: sb as never, calls };

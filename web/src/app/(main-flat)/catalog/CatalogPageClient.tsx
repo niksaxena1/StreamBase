@@ -2,7 +2,6 @@
 import { DailyRangeToggle, useDailyRange } from "@/components/charts/DailyRangeControls";
 
 import { useSyncCatalogSelection } from "./useSyncCatalogSelection";
-import type { ReactNode } from "react";
 import { Fragment } from "react";
 import { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import Link from "@/components/shell/RouteLink";
@@ -13,7 +12,9 @@ import { ExternalLink, Download, List, ChevronRight, User, Loader2 } from "lucid
 import { formatDateISO, formatDateOrdinalDMonYYYY, formatDisplayDate, formatInt, formatUsd } from "@/lib/format";
 import { GlassTable, TableCell, TableRow, EmptyState } from "@/components/ui/GlassTable";
 import { Combobox } from "@/components/ui/Combobox";
-import { SpotlightCard } from "@/components/ui/SpotlightCard";
+import { SilentSortHeader } from "@/components/ui/SilentSortHeader";
+import { getChartColor, getStreamSeriesColor, useThemeColors } from "@/components/charts/useThemeColors";
+import { catalogDirection, catalogTrackLabel } from "./catalogDirection";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { CatalogMetricsClient } from "./CatalogMetricsClient";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -28,7 +29,6 @@ import { FilterBar } from "@/components/ui/FilterBar";
 import { IconButton } from "@/components/ui/Button";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
 import { useMetric } from "@/components/metrics/MetricContext";
-import { SectionHeader } from "@/components/ui/SectionHeader";
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
 import { SpotifyMarketsBadge } from "@/components/spotify/SpotifyMarketsBadge";
 import { SpotifyTerritoryCard } from "@/components/spotify/SpotifyTerritoryCard";
@@ -46,7 +46,7 @@ import { useLongPress } from "@/components/charts/useLongPress";
 import type { TrackSeriesPoint, TrackDailyPoint, SelectedTrack, TrackPlaylistMembership, TopTrack, ChartDataPoint, DailyDataPoint, ArtistOption, TrackOption } from "./catalogTypes";
 import type { TrackTakedown } from "./catalogPageUtils";
 import { Alert } from "@/components/ui/Alert";
-import { sortTopTracks, toggleSort, type SortState, type TopSortKey } from "./catalogUtils";
+import { sortTopTracks, toggleSort, type SortState } from "./catalogUtils";
 import { CATALOG_ALL_HISTORY_DAYS } from "./catalogPageUtils";
 import { buildDailyExportRows, rangeDaysNeededFor, type ViewWindow } from "@/components/charts/aggregateSeries";
 import { useChartViewport } from "@/components/charts/useChartViewport";
@@ -64,23 +64,6 @@ const DailyStreamsWithMAChart = dynamic(
   { loading: () => <Skeleton className="h-[220px] w-full" /> },
 );
 
-// Defined at module level so its identity is stable across renders.
-// Putting it inside the component would create a new type on every render,
-// causing React to unmount and remount the sort header cells unnecessarily.
-function SilentSortHeader({ label, onClick }: { label: ReactNode; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="w-full text-left select-none cursor-default uppercase"
-      // Intentionally no hover/active styles: "hidden" power-user feature.
-      style={{ color: "inherit" }}
-    >
-      {typeof label === "string" ? label.toUpperCase() : label}
-    </button>
-  );
-}
-
 export function CatalogPageClient(props: {
   mode?: "own" | "competitor";
   competitorLabelKey?: string | null;
@@ -97,7 +80,10 @@ export function CatalogPageClient(props: {
   artist7d: number;
   artist28d: number;
   artist30d: number;
-  trackCount: number;
+  trackCount: number | null;
+  recentArtists?: boolean;
+  trackChoicesCapped?: boolean;
+  membershipView?: "current" | "history";
   artistOverrideAnnotations: Array<{ date: string; note: string; title?: string; imageUrl?: string | null }>;
   artists: ArtistOption[];
   artistId: string;
@@ -125,6 +111,8 @@ export function CatalogPageClient(props: {
   const mode = props.mode ?? "own";
   const isCompetitorMode = mode === "competitor";
   const { metric } = useMetric();
+  const colors = useThemeColors();
+  const currentMemberships = props.membershipView === "current";
   const trackDailyRange = useDailyRange("sb:chart-range:catalog-track-daily-streams");
   const [isArtistExpanded, setIsArtistExpanded] = useState(true);
   const [configPending, setConfigPending] = useState(false);
@@ -143,7 +131,7 @@ export function CatalogPageClient(props: {
   const adaptiveCharts = mode === "own";
   const trackTotalView = useChartViewport("catalog-track-total");
   const trackDailyView = useChartViewport("catalog-track-daily");
-  const chartRootLabel = props.rangeDays > 365 ? "All time" : "Loaded range";
+  const chartRootLabel = "Loaded history";
   // "Go to date" before the loaded data: widen the URL range so the server loads it (always past 365 days so the
   // global chart start date no longer clips it).
   const handleNeedMoreData = useCallback(
@@ -211,7 +199,7 @@ export function CatalogPageClient(props: {
         : props.trackOverrideAnnotations;
 
     const glTrack = granularityLabel(granularity).toLowerCase();
-    const trackChartColor = trackMode === "revenue" ? "#10b981" : undefined;
+    const trackChartColor = trackMode === "revenue" ? getChartColor("revenue", colors) : getStreamSeriesColor(colors, { datasetMode: mode });
 
     return {
       trackMode,
@@ -228,7 +216,7 @@ export function CatalogPageClient(props: {
       totalLabel: trackMode === "revenue" ? "Total revenue" : "Total streams",
       trackChartColor,
     };
-  }, [props.isrc, props.trackCumDesc, props.trackDailyWithMaDesc, metric, granularity, streamPayoutPerStreamUsd, props.trackOverrideAnnotations]);
+  }, [props.isrc, props.trackCumDesc, props.trackDailyWithMaDesc, metric, granularity, streamPayoutPerStreamUsd, props.trackOverrideAnnotations, colors, mode]);
 
   // CSV exports the visible range at daily resolution (date, total, daily, archived) whatever the chart granularity.
   const trackExportRows = (window: ViewWindow | null) =>
@@ -244,20 +232,10 @@ export function CatalogPageClient(props: {
 
   // Top-track tables only make sense for streams/revenue; treat "tracks" as streams.
   const topTracksMode: "streams" | "revenue" = metric === "revenue" ? "revenue" : "streams";
-  const topTracksNumberStyle =
-    topTracksMode === "revenue"
-      ? ({ color: "#10b981" } as const) // emerald-500
-      : ({ color: "var(--sb-positive)" } as const);
+  const topTracksNumberStyle = { color: "var(--sb-text)" };
+  const concentrationDividerChrome = isCompetitorMode && topTracksMode === "streams"
+    ? colors.accent : getChartColor(topTracksMode, colors);
 
-  const concentrationDividerChrome =
-    isCompetitorMode && topTracksMode === "streams"
-      ? "var(--sb-accent)"
-      : topTracksMode === "revenue"
-        ? "#10b981"
-        : "var(--sb-positive)";
-
-  type TopSortKey = "name" | "release" | "total" | "daily";
-  type SortState = { key: TopSortKey; asc: boolean } | null;
 
   const [topTotalSort, setTopTotalSort] = useState<SortState>(null);
   const [topDailySort, setTopDailySort] = useState<SortState>(null);
@@ -456,7 +434,7 @@ export function CatalogPageClient(props: {
               <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                   <div className="flex min-w-0 items-center gap-2">
-                    <div className="text-xs font-medium">Artist</div>
+                    <div className="text-xs font-medium">{props.recentArtists ? "Recent artists" : "Artist"}</div>
                     <div className="sb-ring rounded-xl bg-black/10 px-2.5 py-1.5 dark:bg-white/10 min-w-0 sm:min-w-[280px] w-full max-w-[400px]">
                       <Combobox
                         ariaLabel="Select artist"
@@ -471,7 +449,7 @@ export function CatalogPageClient(props: {
                   </div>
 
                   <div className="flex min-w-0 items-center gap-2">
-                    <div className="text-xs font-medium">Track</div>
+                    <div className="text-xs font-medium">Track{props.trackChoicesCapped ? ` (${props.tracks.length} loaded)` : ""}</div>
                     <div className="sb-ring rounded-xl bg-black/10 px-2.5 py-1.5 dark:bg-white/10 min-w-0 sm:min-w-[280px] w-full max-w-[400px]">
                       <Combobox
                         ariaLabel="Select track"
@@ -537,7 +515,7 @@ export function CatalogPageClient(props: {
                 </Link>
               </div>
               <div className="mt-1 text-xs" style={{ color: "var(--sb-muted)" }}>
-                {formatInt(props.trackCount)} {props.trackCount === 1 ? "track" : "tracks"}
+                {props.trackCount == null ? "\u2014" : formatInt(props.trackCount)} {props.trackCount === 1 ? "current track" : "current tracks"}
               </div>
             </div>
           </div>
@@ -554,6 +532,7 @@ export function CatalogPageClient(props: {
             artist28d={props.artist28d}
             artist30d={props.artist30d}
             trackCount={props.trackCount}
+            mode={mode}
             overrideAnnotations={props.artistOverrideAnnotations}
             granularity={granularity}
             adaptive={adaptiveCharts}
@@ -565,20 +544,21 @@ export function CatalogPageClient(props: {
               <div className="flex items-end justify-between px-1">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold">Tracks (total)</h2>
-                  <button
-                    type="button"
+                  <IconButton
+                    variant="ghost"
+                    aria-label="Download tracks as CSV"
                     onClick={() => downloadTopTracksAsCsv(
                       topByCumulativeSorted,
                       `tracks-total-${slugifyForFilename(props.artistName)}-${todayIsoDate()}.csv`,
                       false,
                       concentrationTotal.pctByIsrc
                     )}
-                    className="inline-flex items-center justify-center p-0 transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    className="h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9"
                     title="Download as CSV"
                     style={{ color: "var(--sb-muted)" }}
                   >
                     <Download className="h-3.5 w-3.5" />
-                  </button>
+                  </IconButton>
                 </div>
                 <div className="text-[11px] text-right" style={{ color: "var(--sb-muted)" }}>
                   {props.topByCumulative.length} tracks
@@ -604,8 +584,10 @@ export function CatalogPageClient(props: {
                     ) : (
                       <button
                         type="button"
+                        aria-label="Show ISRC instead of distributor"
+                        aria-pressed={showIsrcInDistroCol}
                         onClick={() => setShowIsrcInDistroCol((v) => !v)}
-                        className="flex items-center gap-1 uppercase tracking-wider text-[11px] font-medium opacity-60 hover:opacity-100 transition-opacity"
+                        className="flex items-center gap-1 uppercase tracking-wider text-[11px] font-medium opacity-60 hover:opacity-100 active:scale-[0.97] motion-reduce:active:scale-100 transition-transform duration-[140ms] focus-visible:ring-2 focus-visible:ring-[var(--sb-accent)]"
                         title={showIsrcInDistroCol ? "Show distro playlist" : "Show ISRC"}
                       >
                         {showIsrcInDistroCol ? "ISRC" : "DISTRO"}
@@ -640,6 +622,7 @@ export function CatalogPageClient(props: {
                   {
                     label: (
                       <SilentSortHeader
+                        align="right"
                         label={topTracksMode === "revenue" ? "TOTAL REVENUE" : "TOTAL STREAMS"}
                         onClick={() => toggleSort(setTopTotalSort, topTotalSort, "total")}
                       />
@@ -670,13 +653,14 @@ export function CatalogPageClient(props: {
                             <div className="h-8 w-8 rounded-lg sb-ring bg-white/60" />
                           )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="max-w-[28rem]">
                           <div className="min-w-0">
                             <Link
                               href={topCumulativeHrefs.get(t.isrc) ?? "#"}
-                              className="block truncate font-medium transition-colors sb-link-hover"
+                              className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover"
+                              title={catalogTrackLabel({ ...t, artistNames: t.artistNames ?? [props.artistName] })}
                             >
-                              {t.name ?? t.isrc}
+                              {catalogTrackLabel({ ...t, artistNames: t.artistNames ?? [props.artistName] })}
                             </Link>
                             <SpotifyNotFoundBadge since={t.spotifyNotFoundSince} imageUrl={t.albumImageUrl} />
                             {t.artistNames?.length ? (
@@ -718,8 +702,8 @@ export function CatalogPageClient(props: {
                           ) : null}
                         </TableCell>
                         <TableCell numeric className="font-medium" style={topTracksNumberStyle}>
-                          {t.total === null
-                            ? null
+                          {t.total == null
+                            ? "\u2014"
                             : topTracksMode === "revenue"
                               ? formatUsd(t.total * streamPayoutPerStreamUsd)
                               : formatInt(t.total)}
@@ -752,20 +736,21 @@ export function CatalogPageClient(props: {
               <div className="flex items-end justify-between px-1">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold">Tracks (daily)</h2>
-                  <button
-                    type="button"
+                  <IconButton
+                    variant="ghost"
+                    aria-label="Download tracks as CSV"
                     onClick={() => downloadTopTracksAsCsv(
                       topByDailySorted,
                       `tracks-daily-${slugifyForFilename(props.artistName)}-${todayIsoDate()}.csv`,
                       true,
                       concentrationDaily.pctByIsrc
                     )}
-                    className="inline-flex items-center justify-center p-0 transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    className="h-7 w-7 pointer-coarse:h-9 pointer-coarse:w-9"
                     title="Download as CSV"
                     style={{ color: "var(--sb-muted)" }}
                   >
                     <Download className="h-3.5 w-3.5" />
-                  </button>
+                  </IconButton>
                 </div>
                 <div className="text-[11px] text-right" style={{ color: "var(--sb-muted)" }}>
                   {props.topByDaily.length} tracks
@@ -791,8 +776,10 @@ export function CatalogPageClient(props: {
                     ) : (
                       <button
                         type="button"
+                        aria-label="Show ISRC instead of distributor"
+                        aria-pressed={showIsrcInDistroCol}
                         onClick={() => setShowIsrcInDistroCol((v) => !v)}
-                        className="flex items-center gap-1 uppercase tracking-wider text-[11px] font-medium opacity-60 hover:opacity-100 transition-opacity"
+                        className="flex items-center gap-1 uppercase tracking-wider text-[11px] font-medium opacity-60 hover:opacity-100 active:scale-[0.97] motion-reduce:active:scale-100 transition-transform duration-[140ms] focus-visible:ring-2 focus-visible:ring-[var(--sb-accent)]"
                         title={showIsrcInDistroCol ? "Show distro playlist" : "Show ISRC"}
                       >
                         {showIsrcInDistroCol ? "ISRC" : "DISTRO"}
@@ -827,6 +814,7 @@ export function CatalogPageClient(props: {
                   {
                     label: (
                       <SilentSortHeader
+                        align="right"
                         label={topTracksMode === "revenue" ? "DAILY REVENUE" : "DAILY STREAMS"}
                         onClick={() => toggleSort(setTopDailySort, topDailySort, "daily")}
                       />
@@ -857,13 +845,14 @@ export function CatalogPageClient(props: {
                             <div className="h-8 w-8 rounded-lg sb-ring bg-white/60" />
                           )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="max-w-[28rem]">
                           <div className="min-w-0">
                             <Link
                               href={topDailyHrefs.get(t.isrc) ?? "#"}
-                              className="block truncate font-medium transition-colors sb-link-hover"
+                              className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover"
+                              title={catalogTrackLabel({ ...t, artistNames: t.artistNames ?? [props.artistName] })}
                             >
-                              {t.name ?? t.isrc}
+                              {catalogTrackLabel({ ...t, artistNames: t.artistNames ?? [props.artistName] })}
                             </Link>
                             <SpotifyNotFoundBadge since={t.spotifyNotFoundSince} imageUrl={t.albumImageUrl} />
                             {t.artistNames?.length ? (
@@ -904,12 +893,8 @@ export function CatalogPageClient(props: {
                             formatDateISO(t.releaseDate)
                           ) : null}
                         </TableCell>
-                        <TableCell numeric className="font-medium" style={topTracksNumberStyle}>
-                          {t.daily === null
-                            ? null
-                            : topTracksMode === "revenue"
-                              ? `+${formatUsd(t.daily * streamPayoutPerStreamUsd)}`
-                              : `+${formatInt(t.daily)}`}
+                        <TableCell numeric className="font-medium" style={{ color: catalogDirection(t.daily == null ? null : t.daily * (topTracksMode === "revenue" ? streamPayoutPerStreamUsd : 1), topTracksMode).color }}>
+                          {catalogDirection(t.daily == null ? null : t.daily * (topTracksMode === "revenue" ? streamPayoutPerStreamUsd : 1), topTracksMode).text}
                         </TableCell>
                         <TableCell numeric className="text-xs font-mono" style={{ color: "var(--sb-muted)", opacity: 0.7 }}>
                           {pct != null ? `${pct.toFixed(1)}%` : null}
@@ -955,11 +940,11 @@ export function CatalogPageClient(props: {
             ) : (
               <div className="h-16 w-16 rounded-lg sb-ring bg-white/60" />
             )}
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="font-display text-2xl font-semibold tracking-tight">
-                  {props.selectedTrack.name ?? props.isrc}
-                </h1>
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="min-w-0 flex-1 truncate font-display text-2xl font-semibold tracking-tight" title={catalogTrackLabel({ ...props.selectedTrack, isrc: props.isrc })}>
+                  {catalogTrackLabel({ ...props.selectedTrack, isrc: props.isrc })}
+                </h2>
                 <SpotifyNotFoundBadge since={props.selectedTrack.spotifyNotFoundSince} imageUrl={props.selectedTrack.albumImageUrl} />
                 {props.selectedTrack.spotifyTrackId && (
                   <Link
@@ -1021,7 +1006,7 @@ export function CatalogPageClient(props: {
 
         {trackChartData ? (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-            <SpotlightCard className="lg:col-span-6 p-3 overflow-visible">
+            <div className="sb-card lg:col-span-6 p-3 overflow-visible">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">
@@ -1056,17 +1041,17 @@ export function CatalogPageClient(props: {
                   onNeedMoreData={handleNeedMoreData}
                 />
               </div>
-            </SpotlightCard>
+            </div>
 
-            <SpotlightCard className="lg:col-span-6 p-3 overflow-visible">
+            <div className="sb-card lg:col-span-6 p-3 overflow-visible">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">
                     {trackChartData.dailyTitle}
                   </div>
-                  <div className="mt-1 font-display text-3xl font-bold tracking-tight">
-                    {trackChartData.dailySeries.length > 0 && trackChartData.dailySeries[0]?.daily != null ? (
-                      <AnimatedCounter value={Math.abs(trackChartData.dailySeries[0]?.daily ?? 0)} format={trackChartData.valueFormat} />
+                  <div className="mt-1 font-display text-3xl font-bold tracking-tight" style={{ color: catalogDirection(trackChartData.dailySeries[0]?.daily).color }}>
+                    {catalogDirection(trackChartData.dailySeries[0]?.daily).value != null ? (
+                      <AnimatedCounter value={trackChartData.dailySeries[0].daily!} format={trackChartData.valueFormat} />
                     ) : (
                       "—"
                     )}
@@ -1096,7 +1081,7 @@ export function CatalogPageClient(props: {
                   onNeedMoreData={handleNeedMoreData}
                 />
               </div>
-            </SpotlightCard>
+            </div>
           </div>
         ) : null}
 
@@ -1108,15 +1093,15 @@ export function CatalogPageClient(props: {
       {/* Track playlist memberships (last section) */}
       <div className="space-y-2 pt-3">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold">Playlist memberships</h2>
+          <h2 className="text-sm font-semibold">{currentMemberships ? "Current playlist memberships" : "Playlist memberships"}</h2>
           <div className="text-xs text-right" style={{ color: "var(--sb-muted)" }}>
             {props.isrc
-              ? "Playlists this track has been in (as of the latest data date)"
+              ? currentMemberships ? `Active as of ${formatDisplayDate(props.latestDataDate)}` : "Playlists this track has been in (as of the latest data date)"
               : "Pick a track to see playlist memberships"}
           </div>
         </div>
 
-        <GlassTable headers={["", "PLAYLIST", { label: "KEY", className: "hidden sm:table-cell" }, "TYPE", "ADDED", "REMOVED"]} maxBodyHeightClassName="max-h-80">
+        <GlassTable headers={["", "PLAYLIST", { label: "KEY", className: "hidden sm:table-cell" }, "TYPE", "ADDED", ...(currentMemberships ? [] : ["REMOVED"])]} maxBodyHeightClassName="max-h-80">
           {(props.isrc ? props.selectedTrackPlaylistMemberships : []).map((m) => (
             <TableRow key={m.playlistKey}>
               <TableCell>
@@ -1189,16 +1174,16 @@ export function CatalogPageClient(props: {
               <TableCell mono className="text-[11px]">
                 {formatDateISO(dataDateFromRunDate(m.addedRunDate))}
               </TableCell>
-              <TableCell mono className="text-[11px]">
+              {!currentMemberships ? <TableCell mono className="text-[11px]">
                 {m.removedRunDate ? formatDateISO(dataDateFromRunDate(m.removedRunDate)) : "—"}
-              </TableCell>
+              </TableCell> : null}
             </TableRow>
           ))}
 
           {props.isrc && !props.selectedTrackPlaylistMemberships.length ? (
-            <EmptyState colSpan={6} message="No playlist memberships found for this track." />
+            <EmptyState colSpan={currentMemberships ? 5 : 6} message="No playlist memberships found for this track." />
           ) : null}
-          {!props.isrc ? <EmptyState colSpan={6} message="Select a track to see memberships." /> : null}
+          {!props.isrc ? <EmptyState colSpan={currentMemberships ? 5 : 6} message="Select a track to see memberships." /> : null}
         </GlassTable>
       </div>
     </ChartStartDateOverride>

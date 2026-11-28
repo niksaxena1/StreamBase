@@ -4,8 +4,10 @@ import type { Metadata } from "next";
 import CatalogLoading from "./loading";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { fetchPagesUpTo } from "@/lib/library/paging";
 import { cachedQuery } from "@/lib/supabase/cache";
 import { getArtistsCached } from "@/lib/spotify";
+import { catalogTrackLabel } from "./catalogDirection";
 import { defaultCatalogArtistId, defaultCatalogIsrc } from "./catalogDefaults";
 import { RememberedCatalogEmptyEntry } from "./RememberedCatalogEmptyEntry";
 import { CatalogPageClient } from "./CatalogPageClient";
@@ -63,28 +65,15 @@ export const metadata: Metadata = {
   title: "Catalog",
 };
 
-type TrackDailyRow = {
-  date: string;
-  isrc: string;
-  streams_cumulative: number | null;
-};
-
 async function fetchRecentTracksMetaForArtists(sb: SupabaseClient, maxRows = 2000): Promise<TrackRow[]> {
   // Intentionally bounded: we only need a "recent artists" dropdown list.
   // For full discovery, the global search (`/api/search`) is the scalable path.
-  const { data, error } = await sb
+  return await fetchPagesUpTo<TrackRow>(maxRows, (from, to) => sb
     .from("tracks")
     .select("isrc,name,spotify_artist_ids,spotify_artist_names,spotify_album_image_url,spotify_not_found_since")
     .not("spotify_artist_ids", "is", null)
-    .order("last_seen", { ascending: false })
-    .limit(maxRows);
+    .order("last_seen", { ascending: false }).order("isrc", { ascending: true }).range(from, to));
 
-  if (error) {
-    logError("Error fetching recent tracks metadata", error);
-    return [];
-  }
-
-  return (data ?? []) as TrackRow[];
 }
 
 export default function CatalogPage(props: {
@@ -126,7 +115,7 @@ async function CatalogPageContent({
       const calculatedDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
       rangeDays = Math.max(1, Math.min(CATALOG_ALL_HISTORY_DAYS, calculatedDays));
     }
-    const { sb, svc, user, isAdmin, settings: datasetSettings } = await getRequestAppContext();
+    const { svc, user, isAdmin, settings: datasetSettings } = await getRequestAppContext();
     if (!user) redirect("/login");
 
     if (!isAdmin) redirect("/");
@@ -253,14 +242,26 @@ async function CatalogPageContent({
     // Postgres (catalog_artist_options) instead of paging thousands of track rows
     // to the web server and deriving it in JS.
     // Note: This is intentionally capped for performance. For long-tail discovery, use the global search bar.
-    const { data: artistOptionRows } = await cachedQuery(
-      async () =>
-        await svc.rpc("catalog_artist_options", {
-          max_tracks: CATALOG_ARTIST_DROPDOWN_MAX_TRACKS,
-        }),
-      `catalog-artist-options-v1-${CATALOG_ARTIST_DROPDOWN_MAX_TRACKS}`,
+    const { data: artistOptionsResult, error: artistOptionsError } = await cachedQuery(
+      async () => {
+        const rows = await fetchPagesUpTo<{ id: string; name: string }>(CATALOG_ARTIST_DROPDOWN_MAX_TRACKS,
+          (from, to) => svc.rpc("catalog_artist_options", { max_tracks: CATALOG_ARTIST_DROPDOWN_MAX_TRACKS })
+            .order("name").order("id").range(from, to));
+        return { data: rows, error: null };
+      },
+      `catalog-artist-options-paged-v2-${CATALOG_ARTIST_DROPDOWN_MAX_TRACKS}`,
       CACHE_TTL_1H,
     );
+    const recentArtists = Boolean(artistOptionsError);
+    let artistOptionRows = artistOptionsResult;
+    if (recentArtists) {
+      const recent = await fetchRecentTracksMetaForArtists(svc, CATALOG_ARTIST_DROPDOWN_MAX_TRACKS);
+      const byId = new Map<string, { id: string; name: string }>();
+      for (const track of recent) track.spotify_artist_ids?.forEach((id, i) => {
+        if (id && !byId.has(id)) byId.set(id, { id, name: track.spotify_artist_names?.[i] ?? id });
+      });
+      artistOptionRows = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+    }
     let artists = ((artistOptionRows ?? []) as Array<{ id: string; name: string }>).filter(
       (a) => a.id && a.name,
     );
@@ -319,13 +320,20 @@ async function CatalogPageContent({
         .from("tracks")
         .select("isrc,name,spotify_artist_ids,spotify_artist_names,spotify_album_image_url,spotify_not_found_since,release_date")
         .contains("spotify_artist_ids", [artistId])
-        .order("last_seen", { ascending: false })
+        .order("last_seen", { ascending: false }).order("isrc", { ascending: true })
         .limit(800),
     // Bump cache version when selected columns change (release_date added).
-    `artist-tracks-v3-${artistId}`,
+    `artist-tracks-v4-${artistId}`,
     CACHE_TTL_1H,
   );
   void artistTracksPromise.catch(() => {});
+  const artistTrackCountPromise = trackOnlyRow ? Promise.resolve({ data: 1, error: null }) : cachedQuery(
+    async () => {
+      const result = await svc.from("tracks").select("isrc", { count: "exact", head: true }).contains("spotify_artist_ids", [artistId]);
+      return { data: result.count, error: result.error };
+    }, `artist-track-count-v1-${artistId}`, CACHE_TTL_1H,
+  );
+  void artistTrackCountPromise.catch(() => {});
 
   const { data: tracks, error: tracksError } = await artistTracksPromise;
 
@@ -341,6 +349,9 @@ async function CatalogPageContent({
     );
   }
 
+  const { data: exactTrackCount, error: trackCountError } = await artistTrackCountPromise;
+  if (trackCountError) logWarn("catalog.artist_track_count_failed", trackCountError);
+  const trackChoicesCapped = (tracks?.length ?? 0) >= 800 && (exactTrackCount == null || exactTrackCount > 800);
   let artistTracks = (tracks ?? []) as TrackRow[];
 
   if (requestedIsrc && !artistTracks.some((track) => track.isrc === requestedIsrc)) {
@@ -495,7 +506,7 @@ async function CatalogPageContent({
   // Observe failures immediately even while independent metadata is loading.
   void trackSeriesPromise.catch(() => {});
   void trackOverridesPromise.catch(() => {});
-  const [{ data: seriesRows }, { data: topTotalRows }, { data: topDailyRows }] = await Promise.all([
+  const [{ data: seriesRows, error: artistHistoryError }, { data: topTotalRows }, { data: topDailyRows }] = await Promise.all([
     !trackOnlyRow && latestRunDate && startRunDate && artistMaPaddedStartRunDate
       ? cachedQuery(
           async () =>
@@ -504,7 +515,7 @@ async function CatalogPageContent({
               startDate: artistMaPaddedStartRunDate,
               endDate: latestRunDate,
             }),
-          `catalog-artist-series-fast-v3-${artistId}-${artistMaPaddedStartRunDate}-${latestRunDate}-ov${overrideBuster}`,
+          `catalog-artist-series-paged-v4-${artistId}-${artistMaPaddedStartRunDate}-${latestRunDate}-ov${overrideBuster}`,
           CACHE_TTL_1H,
         )
       : Promise.resolve({ data: [] as CatalogArtistSeriesRow[], error: null }),
@@ -533,6 +544,8 @@ async function CatalogPageContent({
         )
       : Promise.resolve({ data: [] as CatalogTopTrackRow[], error: null }),
   ]);
+
+  if (artistHistoryError) throw new Error(`Artist history unavailable: ${artistHistoryError.message}`);
 
   const cumSeriesAscRunFull = ((seriesRows ?? []) as CatalogArtistSeriesRow[])
     .map((r) => ({ date: r.date, value: Number(r.streams_cumulative ?? 0) }))
@@ -678,7 +691,7 @@ async function CatalogPageContent({
   const trackOptions = artistTracks
     .map((t) => ({ 
       isrc: t.isrc, 
-      name: t.name ?? t.isrc,
+      name: catalogTrackLabel({ ...t, artistNames: t.spotify_artist_names }),
       albumImageUrl: t.spotify_album_image_url ?? null,
       spotifyNotFoundSince: t.spotify_not_found_since ?? null,
     }))
@@ -796,7 +809,9 @@ async function CatalogPageContent({
         artist7d={artist7d}
         artist28d={artist28d}
         artist30d={artist30d}
-        trackCount={artistTracks.length}
+        trackCount={exactTrackCount ?? null}
+        recentArtists={recentArtists}
+        trackChoicesCapped={trackChoicesCapped}
         artists={artistsWithImages}
         artistId={artistId}
         trackOnly={!!trackOnlyRow}
