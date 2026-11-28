@@ -7,8 +7,8 @@ The selected label scopes playlist memberships on each history date (inclusive
 memberships never double-count a track. Base values and manual overrides use the
 existing compact-aware readers, with the compact floor applied to both.
 
-Migration `20261128141926_competitor_artist_series_for_label.sql` is deliberately
-unapplied. Deploy it before rolling out the caller. Missing RPCs surface an error;
+Migration `20261128142909_competitor_artist_series_for_label.sql` was applied on
+28 Nov 2026 (before the caller shipped). Missing RPCs surface an error;
 there is no fallback to cross-label competitor totals. Public readers are unchanged.
 
 Artist history requests retain their date bounds, use pages of at most 1,000 rows,
