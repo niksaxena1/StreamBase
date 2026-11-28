@@ -3,18 +3,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, RefreshCw } from "lucide-react";
 
+import { trackDisplayName } from "./collectorsUtils";
 import { fetchApiJson } from "@/lib/api";
-import { formatDateISO, formatInt } from "@/lib/format";
+import { formatDisplayDate, formatInt } from "@/lib/format";
 import type { DistroMovementInsights, DistroMovementWindow } from "@/lib/collectors/distroMovement";
 import { OUTSIDE_TRACKED_SET, type RosterFlow } from "@/lib/rosterFlow";
 import { EmptyState, GlassTable, TableCell, TableRow } from "@/components/ui/GlassTable";
+import { Chip, ChipGroup } from "@/components/ui/Chip";
 import { Modal } from "@/components/ui/Modal";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
 import { SectionErrorState } from "@/components/ui/DataStates";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { RosterFlowDiagram, trackCountLabel } from "@/components/charts/RosterFlowDiagram";
 import { useThemeColors } from "@/components/charts/useThemeColors";
-import { COLLECTOR_COLORS } from "@/components/charts/CollectorComparisonChart";
+import { getCollectorColor } from "@/components/charts/CollectorComparisonChart";
 
 const WINDOW_OPTIONS: Array<{ days: DistroMovementWindow; label: string }> = [
   { days: 30, label: "30d" },
@@ -72,7 +74,7 @@ export function DistroMovementSection() {
   const nodeColors = useMemo(() => {
     const map = new Map<string, string>();
     for (const playlist of data?.playlists ?? []) {
-      map.set(playlist.display_name, COLLECTOR_COLORS[playlist.collector] ?? "var(--sb-muted)");
+      map.set(playlist.display_name, getCollectorColor(playlist.collector));
     }
     return map;
   }, [data?.playlists]);
@@ -101,27 +103,17 @@ export function DistroMovementSection() {
           <h2 className="text-sm font-semibold">Distro movement</h2>
           <p className="mt-1 text-xs" style={{ color: colors.muted }}>
             Tracks moving between distributor playlists (re-distributions), newly distributed, or taken down
-            {data ? ` — ${formatDateISO(data.window_start)} through ${formatDateISO(data.window_end)}` : ""}.
+            {data ? ` — ${formatDisplayDate(data.window_start)} through ${formatDisplayDate(data.window_end)}` : ""}.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="sb-ring inline-flex items-center gap-0 rounded-full bg-white/60 p-0.5 dark:bg-white/10">
+          <ChipGroup segmented aria-label="Distro movement window">
             {WINDOW_OPTIONS.map((option) => (
-              <button
-                key={option.days}
-                type="button"
-                className={[
-                  "rounded-full px-2.5 py-1.5 text-[11px] font-medium transition",
-                  option.days === windowDays
-                    ? "bg-black text-white shadow-sm dark:bg-white dark:text-black"
-                    : "text-black/70 hover:bg-black/5 dark:text-white/70 dark:hover:bg-white/10",
-                ].join(" ")}
-                onClick={() => setWindowDays(option.days)}
-              >
+              <Chip key={option.days} segmented selected={option.days === windowDays} onClick={() => setWindowDays(option.days)}>
                 {option.label}
-              </button>
+              </Chip>
             ))}
-          </div>
+          </ChipGroup>
           <button
             type="button"
             className="sb-control rounded-full p-2 hover:bg-white/10"
@@ -216,18 +208,18 @@ export function DistroMovementSection() {
                           className="h-9 w-9 shrink-0 rounded"
                         />
                         <div className="min-w-0">
-                          <div className="min-w-0 max-w-[240px] truncate text-xs font-medium" title={movement.name}>{movement.name}</div>
+                          <div className="min-w-0 max-w-[240px] truncate text-xs font-medium" title={trackDisplayName(movement)}>{trackDisplayName(movement)}</div>
                           <div className="min-w-0 max-w-[240px] truncate text-[10px]" title={(movement.artist_names ?? []).join(", ")} style={{ color: colors.muted }}>
-                            {(movement.artist_names ?? []).join(", ")}
+                            {movement.isrc}
                           </div>
                         </div>
                       </div>
                     </TableCell>
                     <TableCell mono className="whitespace-nowrap text-[11px]">
-                      {movement.release_date ? formatDateISO(movement.release_date) : null}
+                      {movement.release_date ? formatDisplayDate(movement.release_date) : null}
                     </TableCell>
                     <TableCell mono className="whitespace-nowrap text-[11px]">
-                      {formatDateISO(movement.event_date)}
+                      {formatDisplayDate(movement.event_date)}
                     </TableCell>
                     <TableCell numeric mono empty={movement.daily_streams == null}>
                       {movement.daily_streams != null ? (
@@ -263,9 +255,9 @@ export function DistroMovementSection() {
                     <div className="flex items-center gap-2.5">
                       <PreviewableArtwork src={movement.album_image_url} alt="" className="h-8 w-8 shrink-0 rounded" />
                       <div className="min-w-0">
-                        <div className="min-w-0 max-w-[240px] truncate text-xs font-medium" title={movement.name}>{movement.name}</div>
+                        <div className="min-w-0 max-w-[240px] truncate text-xs font-medium" title={trackDisplayName(movement)}>{trackDisplayName(movement)}</div>
                         <div className="min-w-0 max-w-[240px] truncate text-[10px]" title={(movement.artist_names ?? []).join(", ")} style={{ color: colors.muted }}>
-                          {(movement.artist_names ?? []).join(", ")}
+                          {movement.isrc}
                         </div>
                       </div>
                     </div>
@@ -278,7 +270,7 @@ export function DistroMovementSection() {
                     </span>
                   </TableCell>
                   <TableCell numeric mono className="whitespace-nowrap text-[11px]">
-                    {formatDateISO(movement.event_date)}
+                    {formatDisplayDate(movement.event_date)}
                   </TableCell>
                 </TableRow>
               ))}

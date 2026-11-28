@@ -2,7 +2,6 @@
 
 import type { Dispatch, SetStateAction } from "react";
 
-import { SpotlightCard } from "@/components/ui/SpotlightCard";
 import { DailyStreamsChart } from "@/components/charts/DailyStreamsChart";
 import { DailyStreamsWithMAChart } from "@/components/charts/DailyStreamsWithMAChart";
 import { MonthlyBarChart, type MonthlyDataPoint } from "@/components/charts/MonthlyBarChart";
@@ -69,7 +68,7 @@ export function CollectorMetricCharts({
       </div>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <SpotlightCard className="lg:col-span-6 p-3 overflow-visible">
+        <div className="sb-card lg:col-span-6 p-3 overflow-visible">
           <div className="flex items-center justify-between gap-3">
             <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">
               {cumulativeLabel}
@@ -92,9 +91,9 @@ export function CollectorMetricCharts({
               color={chartColor}
             />
           </div>
-        </SpotlightCard>
+        </div>
 
-        <SpotlightCard className="lg:col-span-6 p-3 overflow-visible">
+        <div className="sb-card lg:col-span-6 p-3 overflow-visible">
           <div className="flex items-center justify-between gap-3">
             <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">
               {dailyLabel}
@@ -115,10 +114,10 @@ export function CollectorMetricCharts({
               dailyColor={chartColor}
             />
           </div>
-        </SpotlightCard>
+        </div>
       </div>
 
-      <SpotlightCard className="p-3 overflow-visible">
+      <div className="sb-card p-3 overflow-visible">
         <div className="flex items-center justify-between gap-3">
           <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">
             Monthly {metric === "revenue" ? "Est. Revenue" : metric === "streams" ? "Streams" : "Track"}
@@ -155,7 +154,7 @@ export function CollectorMetricCharts({
             onMonthClick={metric === "revenue" ? openRevenueForecast : undefined}
           />
         </div>
-      </SpotlightCard>
+      </div>
     </>
   );
 }

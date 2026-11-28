@@ -6,12 +6,11 @@ import type { Dispatch, SetStateAction } from "react";
 import { Activity } from "lucide-react";
 
 import { GlassTable, TableCell, TableRow } from "@/components/ui/GlassTable";
-import { SpotlightCard } from "@/components/ui/SpotlightCard";
 import { Sparkline } from "@/components/charts/Sparkline";
-import { formatDateISO, formatDisplayDate, formatInt } from "@/lib/format";
+import { formatDisplayDate, formatInt } from "@/lib/format";
 import { ChartSkeleton } from "@/components/ui/Skeleton";
 import {
-  COLLECTOR_COLORS,
+  getCollectorColor,
   type CollectorDailyData,
   type ComparisonMode,
 } from "@/components/charts/CollectorComparisonChart";
@@ -21,7 +20,6 @@ import { Chip, ChipGroup } from "@/components/ui/Chip";
 import { toneClass } from "./collectorsUtils";
 
 import {
-  COLLECTOR_ORDER,
   type CollectorSummaryRow,
   type DrillKind,
   type Metric,
@@ -50,6 +48,8 @@ type ComparisonRowView = {
 };
 
 export function CollectorComparisonChartCard({
+  availableCollectors,
+  seriesColors,
   latestDate,
   granularity,
   comparisonMode,
@@ -62,6 +62,8 @@ export function CollectorComparisonChartCard({
   metric,
   handleDateClick,
 }: {
+  availableCollectors: string[];
+  seriesColors: Record<string, string>;
   latestDate: string | null;
   granularity: Granularity;
   comparisonMode: ComparisonMode;
@@ -75,7 +77,7 @@ export function CollectorComparisonChartCard({
   handleDateClick: (date: string) => void;
 }) {
   return (
-    <SpotlightCard className="relative p-3 overflow-visible">
+    <div className="sb-card relative p-3 overflow-visible">
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between lg:gap-2">
           <div>
@@ -112,18 +114,18 @@ export function CollectorComparisonChartCard({
               </ChipGroup>
             </div>
 
-            <CollectorMultiSelect selected={comparisonCollectors} onChange={setComparisonCollectors} />
+            <CollectorMultiSelect collectors={availableCollectors} seriesColors={seriesColors} selected={comparisonCollectors} onChange={setComparisonCollectors} />
           </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           {comparisonMode !== "combined" && comparisonCollectors.length > 0 && (
             <div className="flex flex-wrap items-center gap-3">
-              {COLLECTOR_ORDER.filter((c) => comparisonCollectors.includes(c)).map((collector) => (
+              {availableCollectors.filter((c) => comparisonCollectors.includes(c)).map((collector) => (
                 <div key={collector} className="flex items-center gap-1.5 text-xs">
                   <span
                     className="inline-block h-2 w-2 rounded-full"
-                    style={{ backgroundColor: COLLECTOR_COLORS[collector] }}
+                    style={{ backgroundColor: seriesColors[collector] ?? getCollectorColor(collector) }}
                   />
                   <span style={{ color: "var(--sb-text)" }}>{collector}</span>
                 </div>
@@ -139,6 +141,7 @@ export function CollectorComparisonChartCard({
 
         <div className="mt-2 min-h-[260px]">
           <CollectorComparisonChart
+            seriesColors={seriesColors}
             data={comparisonChartData}
             selectedCollectors={comparisonCollectors}
             mode={comparisonMode}
@@ -150,11 +153,12 @@ export function CollectorComparisonChartCard({
           />
         </div>
       </div>
-    </SpotlightCard>
+    </div>
   );
 }
 
 export function CollectorComparisonTable({
+  seriesColors,
   latestDate,
   selectedCollector,
   ranked,
@@ -167,6 +171,7 @@ export function CollectorComparisonTable({
   setComparisonBaseline,
   openDrill,
 }: {
+  seriesColors: Record<string, string>;
   latestDate: string | null;
   selectedCollector: string;
   ranked: CollectorSummaryRow[];
@@ -188,7 +193,7 @@ export function CollectorComparisonTable({
           </div>
           <div className="mt-1 text-xs" style={{ color: "var(--sb-muted)" }}>
             Showing {comparisonTableMetricLabel.toLowerCase()} on data date{" "}
-            {latestDate ? formatDateISO(latestDate) : "—"}
+            {latestDate ? formatDisplayDate(latestDate) : "—"}
           </div>
         </div>
       </div>
@@ -249,7 +254,7 @@ export function CollectorComparisonTable({
                   >
                     <span
                       className="inline-block h-2 w-2 rounded-full"
-                      style={{ backgroundColor: COLLECTOR_COLORS[r.collector] ?? "var(--sb-muted)" }}
+                      style={{ backgroundColor: seriesColors[r.collector] ?? getCollectorColor(r.collector) }}
                       aria-hidden="true"
                     />
                     {r.collector}

@@ -1,13 +1,10 @@
-import Link from "@/components/shell/RouteLink";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 
-import { formatDateISO } from "@/lib/format";
 import { CACHE_TTL_1H } from "@/lib/constants";
 import { fetchAllPages } from "@/lib/library/paging";
-import { RememberParamRedirect } from "@/components/dashboard/RememberParamRedirect";
+import { CollectorDefaultRedirect } from "./CollectorDefaultRedirect";
 import { cachedQueries, cachedQuery } from "@/lib/supabase/cache";
-import { DateRangePicker } from "@/components/ui/DateRangePicker";
 import { dataDateFromRunDate, SOT_DATA_LAG_DAYS, addDaysISO } from "@/lib/sotDates";
 import { getRollbackDate, rollbackDataDateToRunDate } from "@/lib/rollback";
 import type {
@@ -17,6 +14,7 @@ import type {
 } from "./collectorsTypes";
 import { CollectorsPageWrapper } from "./CollectorsPageWrapper";
 import {
+  deriveCollectors,
   getEffectiveCollectorPlaylists,
   parseCollectorOverlapArtistCells,
   parseCollectorOverlapCells,
@@ -31,11 +29,6 @@ export const revalidate = 86400; // 24h ISR - data updates daily
 export const metadata: Metadata = {
   title: "Collectors",
 };
-
-const COLLECTORS = ["A", "K", "N", "PL", "TG", "NL"] as const;
-type CollectorKey = (typeof COLLECTORS)[number];
-
-const RANGE_CHOICES = [30, 90, 365] as const;
 
 function clampRangeDays(x: unknown) {
   const n = Number(x ?? "30") || 30;
@@ -109,9 +102,22 @@ export default async function CollectorsPage({
     const calculatedDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
     rangeDays = Math.max(1, Math.min(365, calculatedDays));
   }
+  const { data: playlistRows } = await cachedQuery(
+    async () => ({ data: await fetchAllPages<PlaylistRow>((from, to) => svc
+      .from("playlists")
+      .select("playlist_key,display_name,collector,spotify_playlist_image_url")
+      .order("playlist_key", { ascending: true })
+      .range(from, to)), error: null }),
+    "collectors-playlist-scope-dynamic-v1",
+    CACHE_TTL_1H,
+  );
+  const playlists = playlistRows ?? [];
+  const collectors = deriveCollectors(playlists);
+  if (!collectors.length) return <div className="sb-card p-4 text-sm">No collectors found yet.</div>;
+
   const rawCollector = (sp.collector ?? "").trim().toUpperCase();
-  const selectedCollector = (COLLECTORS as readonly string[]).includes(rawCollector)
-    ? (rawCollector as CollectorKey)
+  const selectedCollector = collectors.includes(rawCollector)
+    ? rawCollector
     : null;
 
   // Global time-rollback: if active, cap all queries at this date.
@@ -141,11 +147,12 @@ export default async function CollectorsPage({
 
     if (latestRunDateForDefault) {
       const { data: compareRowsForDefault } = await cachedQuery(
-        async () =>
-          await svc
+        async () => ({ data: await fetchAllPages((from, to) => svc
             .from(collectorCompareTable)
             .select("collector,daily_streams_net")
-            .eq("date", latestRunDateForDefault),
+            .eq("date", latestRunDateForDefault)
+            .order("collector", { ascending: true })
+            .range(from, to)), error: null }),
         `collectors-compare-for-default-${latestRunDateForDefault}-entity${useEntityPlaylistsForTotals ? 1 : 0}`,
         CACHE_TTL_1H,
       );
@@ -160,11 +167,10 @@ export default async function CollectorsPage({
         });
 
         const defaultCollector = String(highestCollector.collector ?? "").toUpperCase();
-        if ((COLLECTORS as readonly string[]).includes(defaultCollector)) {
+        if (collectors.includes(defaultCollector)) {
           return (
-            <RememberParamRedirect
-              param="collector"
-              storageKey="sb:last_collector"
+            <CollectorDefaultRedirect
+              collectors={collectors}
               defaultValue={defaultCollector}
               loadingTitle="Opening collector with highest streams…"
               loadingSubtitle="Redirecting to your default collector."
@@ -174,14 +180,13 @@ export default async function CollectorsPage({
       }
     }
 
-    // Fallback to RememberParamRedirect with default "A"
+    // Fall back to the first collector currently assigned to a playlist.
     return (
-      <RememberParamRedirect
-        param="collector"
-        storageKey="sb:last_collector"
-        defaultValue="A"
+      <CollectorDefaultRedirect
+        collectors={collectors}
+        defaultValue={collectors[0]}
         loadingTitle="Opening your last collector…"
-        loadingSubtitle="If this is your first time, we'll start with A."
+        loadingSubtitle="Redirecting to the first available collector."
       />
     );
   }
@@ -229,19 +234,14 @@ export default async function CollectorsPage({
 
   const results = await cachedQueries(
     {
-      playlistRows: async () =>
-        await svc
-          .from("playlists")
-          .select("playlist_key,display_name,collector,spotify_playlist_image_url")
-          .or(`collector.in.(${[...COLLECTORS].join(",")}),playlist_key.in.(tg_total,p_total)`),
-
-      compareToday: async () =>
-        await svc
+      compareToday: async () => ({ data: await fetchAllPages((from, to) => svc
           .from(collectorCompareTable)
           .select(
             "collector,date,track_count,total_streams_cumulative,daily_streams_net,est_revenue_total,est_revenue_daily_net,daily_streams_delta_yday,daily_streams_delta_ma7,est_revenue_daily_delta_yday,est_revenue_daily_delta_ma7,track_count_delta_yday,track_count_delta_ma7,daily_streams_organic,est_revenue_daily_organic,daily_streams_organic_delta_yday,daily_streams_organic_delta_ma7,est_revenue_daily_organic_delta_yday,est_revenue_daily_organic_delta_ma7",
           )
-          .eq("date", latestRunDate),
+          .eq("date", latestRunDate)
+          .order("collector", { ascending: true })
+          .range(from, to)), error: null }),
 
       artistCounts: async () =>
         useEntityPlaylistsForTotals
@@ -253,13 +253,14 @@ export default async function CollectorsPage({
               run_date: latestRunDate,
             }),
 
-      spark14: async () =>
-        await svc
+      spark14: async () => ({ data: await fetchAllPages((from, to) => svc
           .from(collectorAggTable)
           .select("collector,date,track_count,daily_streams_net,est_revenue_daily_net,daily_streams_organic,est_revenue_daily_organic")
           .gte("date", sparkStart!)
           .lte("date", latestRunDate!)
-          .order("date", { ascending: false }),
+          .order("date", { ascending: false })
+          .order("collector", { ascending: true })
+          .range(from, to)), error: null }),
 
       series: async () =>
         await svc
@@ -347,9 +348,8 @@ export default async function CollectorsPage({
     CACHE_TTL_1H,
   );
 
-  const playlists = (results.playlistRows.data ?? []) as PlaylistRow[];
   const playlistCountByCollector = new Map<string, number>();
-  for (const c of COLLECTORS) {
+  for (const c of collectors) {
     playlistCountByCollector.set(c, getEffectiveCollectorPlaylists(playlists, c, useEntityPlaylistsForTotals).length);
   }
 
@@ -362,7 +362,7 @@ export default async function CollectorsPage({
   const artistCountRows = (results.artistCounts.data ?? []) as Array<{ collector: string; artist_count: number }>;
 
   const sparkByCollector = new Map<string, { rev: number[]; streams: number[]; tracks: number[] }>();
-  for (const c of COLLECTORS) sparkByCollector.set(c, { rev: [], streams: [], tracks: [] });
+  for (const c of collectors) sparkByCollector.set(c, { rev: [], streams: [], tracks: [] });
   for (const r of sparkRows) {
     const c = String(r.collector ?? "").toUpperCase();
     const cur = sparkByCollector.get(c);
@@ -373,14 +373,14 @@ export default async function CollectorsPage({
   }
 
   const artistCountByCollector = new Map<string, number>();
-  for (const c of COLLECTORS) artistCountByCollector.set(c, 0);
+  for (const c of collectors) artistCountByCollector.set(c, 0);
   for (const r of artistCountRows) {
     const c = String(r.collector ?? "").toUpperCase();
     if (!artistCountByCollector.has(c)) continue;
     artistCountByCollector.set(c, Number(r.artist_count ?? 0));
   }
 
-  const summary: CollectorSummaryRow[] = COLLECTORS.map((c) => {
+  const summary: CollectorSummaryRow[] = collectors.map((c) => {
     const row = compareRows.find((r) => String(r.collector ?? "").toUpperCase() === c) ?? {};
     const spark = sparkByCollector.get(c)!;
     return {

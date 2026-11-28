@@ -1,23 +1,23 @@
 "use client";
 
 import Link from "@/components/shell/RouteLink";
+import { useState } from "react";
 import type { Dispatch, PointerEvent as ReactPointerEvent, ReactNode, RefObject, SetStateAction } from "react";
 import { Search, X } from "lucide-react";
 
 import { GlassTable, TableCell, TableRow } from "@/components/ui/GlassTable";
 import { StatCard } from "@/components/StatCard";
-import { formatDateISO, formatInt, formatUsd2 } from "@/lib/format";
+import { formatDisplayDate, formatInt, formatUsd2 } from "@/lib/format";
 import { ChartCsvDownloadButton } from "@/components/charts/ChartCsvDownloadButton";
 import { slugifyForFilename, todayIsoDate } from "@/lib/csv";
 import { MenuSelect, type MenuSelectOption } from "@/components/ui/MenuSelect";
 import { Input } from "@/components/ui/Input";
 import { IconButton } from "@/components/ui/Button";
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
-import { ArtistLinks } from "@/components/ui/ArtistLinks";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
 
 import type { CollectorTrackRow, Metric, SelectedPlaylistMeta, TrackSort } from "./collectorsTypes";
-import { toneClass, type computeTopTrackCards } from "./collectorsUtils";
+import { trackDisplayName, toneClass, type computeTopTrackCards } from "./collectorsUtils";
 
 const SORTS: MenuSelectOption[] = [
   { value: "delta_desc", label: "Daily ↓" },
@@ -101,6 +101,10 @@ export function CollectorTracksDetails({
   tracksTableTotalLabel: string;
   tracksTableDailyLabel: string;
 }) {
+  const scope = `${selectedCollector}|${trackQuery}|${trackSort}`;
+  const [page, setPage] = useState({ scope, limit: 200 });
+  const visibleCount = page.scope === scope ? page.limit : 200;
+  const visibleTracks = filteredSortedTracks.slice(0, visibleCount);
   return (
     <details
       open={openTracks}
@@ -163,7 +167,7 @@ export function CollectorTracksDetails({
                     width={24}
                     height={24}
                     className="h-6 w-6 rounded object-cover"
-                    label={topTrackCards.bestDelta.name ?? topTrackCards.bestDelta.isrc}
+                    label={trackDisplayName(topTrackCards.bestDelta)}
                   />
                 ) : (
                   <div className="h-6 w-6 rounded bg-white/60 dark:bg-white/10" />
@@ -171,18 +175,12 @@ export function CollectorTracksDetails({
                 <div className="min-w-0 flex-1">
                   <Link
                     href={`/tracks/${topTrackCards.bestDelta.isrc}`}
+                    title={trackDisplayName(topTrackCards.bestDelta)}
                     className="block truncate transition-colors sb-link-hover font-medium text-xs"
                   >
-                    {topTrackCards.bestDelta.name ?? topTrackCards.bestDelta.isrc}
+                    {trackDisplayName(topTrackCards.bestDelta)}
                   </Link>
-                  {topTrackCards.bestDelta.artist_names?.length ? (
-                    <div className="text-xs opacity-60">
-                      <ArtistLinks
-                        artistNames={topTrackCards.bestDelta.artist_names}
-                        artistIds={topTrackCards.bestDelta.artist_ids}
-                      />
-                    </div>
-                  ) : null}
+                  <CopyableIsrc isrc={topTrackCards.bestDelta.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
                 </div>
               </div>
             ) : (
@@ -215,7 +213,7 @@ export function CollectorTracksDetails({
                     width={24}
                     height={24}
                     className="h-6 w-6 rounded object-cover"
-                    label={topTrackCards.bestTotal.name ?? topTrackCards.bestTotal.isrc}
+                    label={trackDisplayName(topTrackCards.bestTotal)}
                   />
                 ) : (
                   <div className="h-6 w-6 rounded bg-white/60 dark:bg-white/10" />
@@ -223,18 +221,12 @@ export function CollectorTracksDetails({
                 <div className="min-w-0 flex-1">
                   <Link
                     href={`/tracks/${topTrackCards.bestTotal.isrc}`}
+                    title={trackDisplayName(topTrackCards.bestTotal)}
                     className="block truncate transition-colors sb-link-hover font-medium text-xs"
                   >
-                    {topTrackCards.bestTotal.name ?? topTrackCards.bestTotal.isrc}
+                    {trackDisplayName(topTrackCards.bestTotal)}
                   </Link>
-                  {topTrackCards.bestTotal.artist_names?.length ? (
-                    <div className="text-xs opacity-60">
-                      <ArtistLinks
-                        artistNames={topTrackCards.bestTotal.artist_names}
-                        artistIds={topTrackCards.bestTotal.artist_ids}
-                      />
-                    </div>
-                  ) : null}
+                  <CopyableIsrc isrc={topTrackCards.bestTotal.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
                 </div>
               </div>
             ) : (
@@ -280,12 +272,12 @@ export function CollectorTracksDetails({
         <MenuSelect value={trackSort} options={SORTS} onChange={(v) => setTrackSort(v as TrackSort)} align="right" ariaLabel="Sort tracks" />
 
         <div className="text-xs whitespace-nowrap" style={{ color: "var(--sb-muted)" }}>
-          {formatInt(filteredSortedTracks.length)} / {formatInt(collectorTracks.length)}
+          Showing {formatInt(visibleTracks.length)} of {formatInt(filteredSortedTracks.length)}{trackQuery.trim() ? ` (filtered from ${formatInt(collectorTracks.length)})` : ""}
         </div>
         </div>
 
         {tracksError ? (
-          <div className="mt-3 text-xs text-red-500">{tracksError}</div>
+          <div className="mt-3 text-xs text-[var(--sb-negative, var(--sb-error))]">{tracksError}</div>
         ) : null}
         {tracksLoading ? (
           <div className="mt-3 text-xs" style={{ color: "var(--sb-muted)" }}>
@@ -348,7 +340,7 @@ export function CollectorTracksDetails({
             ]}
             maxBodyHeightClassName="max-h-[520px]"
           >
-          {filteredSortedTracks.map((t) => {
+          {visibleTracks.map((t) => {
             const distroKeys = (t.distro_playlist_keys ?? []).filter(Boolean);
             const distroNames = (t.distro_playlist_names ?? []).filter(Boolean);
             const distroImages = (t.distro_playlist_image_urls ?? []).filter(Boolean);
@@ -364,7 +356,7 @@ export function CollectorTracksDetails({
                       width={32}
                       height={32}
                       className="h-8 w-8 rounded-lg object-cover sb-ring"
-                      label={t.name ?? t.isrc}
+                      label={trackDisplayName(t)}
                     />
                   ) : (
                     <div className="h-8 w-8 rounded-lg sb-ring bg-white/60 dark:bg-white/10" />
@@ -373,18 +365,12 @@ export function CollectorTracksDetails({
                 <TableCell>
                   <Link
                     href={`/tracks/${t.isrc}`}
+                    title={trackDisplayName(t)}
                     className="font-medium transition-colors sb-link-hover"
                   >
-                    {t.name ?? t.isrc}
+                    {trackDisplayName(t)}
                   </Link>
-                  {t.artist_names?.length ? (
-                    <div className="mt-0.5 text-xs opacity-60">
-                      <ArtistLinks
-                        artistNames={t.artist_names}
-                        artistIds={t.artist_ids}
-                      />
-                    </div>
-                  ) : null}
+                  <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
                 </TableCell>
                 <TableCell className="hidden sm:table-cell">
                   {showIsrcInDistroCol ? (
@@ -405,9 +391,9 @@ export function CollectorTracksDetails({
                           label={distroNames[0]}
                         />
                       ) : (
-                        <div className="h-5 w-5 rounded flex-shrink-0 bg-orange-400/20" />
+                        <div className="h-5 w-5 rounded flex-shrink-0 bg-[color-mix(in_srgb,var(--sb-warning)_20%,transparent)]" />
                       )}
-                      <span className="truncate text-xs" style={{ color: "var(--sb-muted)" }}>{distroNames[0]}</span>
+                      <span title={distroTitle} className="truncate text-xs" style={{ color: "var(--sb-muted)" }}>{distroNames[0]}</span>
                     </div>
                   ) : (
                     <span className="text-xs opacity-30" style={{ color: "var(--sb-muted)" }}>—</span>
@@ -421,7 +407,7 @@ export function CollectorTracksDetails({
                   {showIsrcOnMobile ? (
                     <CopyableIsrc isrc={t.isrc} className="text-xs opacity-100" style={{ color: "var(--sb-muted)" }} />
                   ) : t.release_date ? (
-                    formatDateISO(t.release_date)
+                    formatDisplayDate(t.release_date)
                   ) : (
                     <span className="opacity-30">—</span>
                   )}
@@ -483,7 +469,7 @@ export function CollectorTracksDetails({
                           </div>
                         ) : null}
                       </div>
-                      <span className="truncate text-xs opacity-70">
+                      <span title={distroTitle} className="truncate text-xs opacity-70">
                         {distroNames.length ? distroNames.join(", ") : "Distro"}
                       </span>
                     </div>
@@ -502,6 +488,11 @@ export function CollectorTracksDetails({
             </TableRow>
           ) : null}
           </GlassTable>
+          {visibleTracks.length < filteredSortedTracks.length ? (
+            <button type="button" className="sb-control mt-3 rounded-full px-4 py-2 text-xs" onClick={() => setPage({ scope, limit: visibleCount + 200 })}>
+              Show 200 more
+            </button>
+          ) : null}
         </div>
       </div>
     </details>

@@ -34,16 +34,16 @@ import { makeHighlightDayDotRenderers } from "@/components/charts/rechartsRender
 import { useLongPress } from "@/components/charts/useLongPress";
 
 export const COLLECTOR_COLORS: Record<string, string> = {
-  // Individuals (softer)
-  A: "#BFDBFE", // blue-200
-  K: "#FED7AA", // orange-200
-  N: "#FECDD3", // rose-200
-
-  // Corresponding LLCs (same hue family, more saturated)
-  PL: "#2563EB", // blue-600
-  TG: "#EA580C", // orange-600
-  NL: "#E11D48", // rose-600
+  A: "var(--sb-tracks)", K: "var(--sb-warning)", N: "var(--sb-negative, var(--sb-error))",
+  PL: "var(--sb-info)", TG: "var(--sb-revenue)", NL: "var(--sb-positive)",
 };
+
+export function getCollectorColor(collector: string, selectedCollector?: string): string {
+  if (collector === selectedCollector) return "var(--sb-accent)";
+  const palette = Object.values(COLLECTOR_COLORS);
+  const hash = Array.from(collector).reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 0);
+  return COLLECTOR_COLORS[collector] ?? palette[hash % palette.length];
+}
 
 export type ComparisonMode = "combined" | "individual" | "percentage";
 export type ComparisonMetric = "revenue" | "streams" | "tracks";
@@ -56,6 +56,8 @@ export type CollectorDailyData = {
   daily_streams_net: number;
   est_revenue_daily_net: number;
   track_count: number;
+  daysWithData?: number;
+  daysInBucket?: number;
   prev_track_count?: number; // For calculating daily track change
 };
 
@@ -63,6 +65,26 @@ type ChartDataPoint = {
   date: string;
   [key: string]: number | string | null; // collector names or "combined" as keys
 };
+
+/** Split observed values at partial edge buckets; never invent or project a value. */
+export function buildPartialBucketSeries(points: ChartDataPoint[], keys: string[], granularity: Granularity): ChartDataPoint[] {
+  if (granularity !== "weekly" && granularity !== "monthly") return points;
+  return points.map((point, index) => {
+    const next = { ...point };
+    for (const key of keys) {
+      const partial = (row: ChartDataPoint) => Number(row[`_days_${key}`]) < Number(row[`_bucketDays_${key}`]);
+      const firstPartial = partial(points[0]);
+      const lastPartial = partial(points[points.length - 1]);
+      const edgePartial = (index === 0 && firstPartial) || (index === points.length - 1 && lastPartial);
+      next[`_solid_${key}`] = edgePartial ? null : point[key];
+      next[`_start_${key}`] = firstPartial && index < 2 ? point[key] : null;
+      // Two-point series use the start segment once when both ends are partial.
+      next[`_end_${key}`] = lastPartial && index >= points.length - 2 && !(firstPartial && points.length <= 2) ? point[key] : null;
+      next[`_hollow_${key}`] = edgePartial ? 1 : 0;
+    }
+    return next;
+  });
+}
 
 function formatTooltipDate(dateString: string, granularity: Granularity = "daily"): string {
   // For non-daily granularities, the dateString is a bucket key, not a date
@@ -145,6 +167,12 @@ function CustomTooltip({
 
   const weekendDipPct = showWeekendDip ? extractWeekendDipFromRechartsPayload(payload) : null;
   const dataPoint = payload[0]?.payload;
+  const coverageSuffix = (key: string) => {
+    if (granularity !== "weekly" && granularity !== "monthly") return null;
+    const days = Number(dataPoint?.[`_days_${key}`]);
+    const bucketDays = Number(dataPoint?.[`_bucketDays_${key}`]);
+    return days < bucketDays ? <span className="ml-1" style={{ color: "var(--sb-text-muted, var(--sb-muted))" }}>({days} of {bucketDays} days)</span> : null;
+  };
   const isPercentageMode = mode === "percentage" && !!dataPoint;
   const isAnomaly = isPercentageMode && dataPoint?._anomaly === 1;
 
@@ -154,7 +182,7 @@ function CustomTooltip({
         className="rounded-lg border p-3"
         style={{
           ...GLASS_TOOLTIP_SURFACE,
-          borderColor: isAnomaly ? "#F59E0B" : "var(--sb-border)",
+          borderColor: isAnomaly ? "var(--sb-warning)" : "var(--sb-border)",
           boxShadow: "var(--sb-shadow-compact)",
           color: "var(--sb-text)",
         }}
@@ -163,7 +191,7 @@ function CustomTooltip({
           <div className="mb-2 text-xs font-medium">
             {formatTooltipDate(label, granularity)}
             {isAnomaly && (
-              <span className="ml-2 text-[10px] font-semibold" style={{ color: "#F59E0B" }}>
+              <span className="ml-2 text-[10px] font-semibold" style={{ color: "var(--sb-warning)" }}>
                 Anomaly
               </span>
             )}
@@ -177,7 +205,7 @@ function CustomTooltip({
               ? "Combined Total"
               : (seriesLabels?.[seriesKey] ?? seriesKey);
           const displayName = isMA7 ? `${collectorName} MA7` : collectorName;
-          const color = entry.color || COLLECTOR_COLORS[seriesKey] || "#888";
+          const color = entry.color || COLLECTOR_COLORS[seriesKey] || "var(--sb-text-muted, var(--sb-muted))";
 
           if (isPercentageMode) {
             const absValue = Number(dataPoint[`_abs_${entry.dataKey}`] ?? 0);
@@ -197,6 +225,7 @@ function CustomTooltip({
                     <span className="font-bold" style={{ color }}>
                       {Number(entry.value ?? 0).toFixed(1)}%
                     </span>
+                    {coverageSuffix(seriesKey)}
                     <span className="ml-1 opacity-60">
                       ({formatAbsValue(absValue)})
                     </span>
@@ -206,7 +235,7 @@ function CustomTooltip({
                   <div className="ml-4 text-[10px]" style={{ color: "var(--sb-muted)" }}>
                     <span
                       className="font-medium"
-                      style={{ color: deltaPct >= 0 ? "#22c55e" : "#ef4444" }}
+                      style={{ color: deltaPct >= 0 ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))" }}
                     >
                       {deltaPct >= 0 ? "+" : ""}
                       {deltaPct.toFixed(1)}%
@@ -231,6 +260,7 @@ function CustomTooltip({
                 <span className="font-bold" style={{ color }}>
                   {formatValue(metric === "revenue" ? rawValue : Math.round(rawValue))}
                 </span>
+                {coverageSuffix(seriesKey)}
               </span>
             </div>
           );
@@ -366,12 +396,21 @@ export function CollectorComparisonChart({
           }
         }
 
+        if (collectorData?.daysInBucket != null) {
+          point[`_days_${collector}`] = collectorData.daysWithData ?? 0;
+          point[`_bucketDays_${collector}`] = collectorData.daysInBucket;
+        }
         values[collector] = value;
         total += value;
       }
 
       if (mode === "combined") {
         point["combined"] = total;
+        const bucketDays = Math.max(...selectedCollectors.map((key) => Number(point[`_bucketDays_${key}`] ?? 0)));
+        if (bucketDays > 0) {
+          point._days_combined = Math.min(...selectedCollectors.map((key) => Number(point[`_days_${key}`] ?? 0)));
+          point._bucketDays_combined = bucketDays;
+        }
       } else if (mode === "individual") {
         for (const collector of selectedCollectors) {
           point[collector] = values[collector];
@@ -483,7 +522,7 @@ export function CollectorComparisonChart({
     () => (mode === "combined" ? ["combined"] : selectedCollectors),
     [mode, selectedCollectors],
   );
-  const displayedChartData = useMemo(() => {
+  const averagedChartData = useMemo(() => {
     if (!showMA7Lines) return enrichedChartData;
 
     const ma7BySeries = new Map<string, Map<string, number | null>>();
@@ -506,6 +545,12 @@ export function CollectorComparisonChart({
       return next;
     });
   }, [chartData, enrichedChartData, ma7SeriesKeys, showMA7Lines]);
+
+  const displayedChartData = useMemo(
+    () => buildPartialBucketSeries(averagedChartData, ma7SeriesKeys, granularity),
+    [averagedChartData, ma7SeriesKeys, granularity],
+  );
+  const showPartialBuckets = granularity === "weekly" || granularity === "monthly";
 
   const formatYTick = (n: number) => {
     if (mode === "percentage") return `${n.toFixed(0)}%`;
@@ -541,7 +586,7 @@ export function CollectorComparisonChart({
 
   const getLineColor = (key: string) => {
     if (key === "combined") return combinedColor;
-    return seriesColors?.[key] ?? COLLECTOR_COLORS[key] ?? "var(--sb-muted)";
+    return seriesColors?.[key] ?? getCollectorColor(key);
   };
 
   // Match the Home hero chart vibe: a single subtle area fill when there's a single series.
@@ -758,12 +803,13 @@ export function CollectorComparisonChart({
             <Area
               type="monotone"
               dataKey={areaKey}
-              stroke={getLineColor(areaKey)}
+              stroke={showPartialBuckets ? "none" : getLineColor(areaKey)}
+              tooltipType={showPartialBuckets ? "none" : undefined}
               strokeWidth={2}
               fillOpacity={1}
               fill={`url(#${gid}-area)`}
-              dot={areaDotRenderers?.dot}
-              activeDot={areaDotRenderers?.activeDot}
+              dot={showPartialBuckets ? false : areaDotRenderers?.dot}
+              activeDot={showPartialBuckets ? false : areaDotRenderers?.activeDot}
               isAnimationActive={isFirstRender && !reduceMotion}
               animationDuration={220}
               animationEasing="ease-out"
@@ -771,7 +817,22 @@ export function CollectorComparisonChart({
           ) : null}
 
           {lineKeys.map((key) => {
-            if (areaKey && key === areaKey) return null;
+            if (areaKey && key === areaKey && !showPartialBuckets) return null;
+            if (showPartialBuckets) {
+              const color = getLineColor(key);
+              const hollowDot = ({ cx, cy, payload: point }: { cx?: number; cy?: number; payload?: ChartDataPoint }) =>
+                point?.[`_hollow_${key}`] === 1 && cx != null && cy != null
+                  ? <circle cx={cx} cy={cy} r={4} fill="var(--sb-surface)" stroke={color} strokeWidth={2} />
+                  : <g />;
+              return [
+                // Original values supply one tooltip entry even where the visible solid line stops.
+                <Line key={`${key}-tooltip`} dataKey={key} stroke={color} strokeOpacity={0} dot={false} activeDot={false} isAnimationActive={false} />,
+                <Line key={`${key}-solid`} type="linear" dataKey={`_solid_${key}`} stroke={color} strokeWidth={2} tooltipType="none" legendType="none" dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />,
+                ...(["start", "end"] as const).map((edge) => (
+                  <Line key={`${key}-${edge}`} type="linear" dataKey={`_${edge}_${key}`} stroke={color} strokeWidth={2} strokeDasharray="4 4" tooltipType="none" legendType="none" dot={hollowDot} activeDot={false} connectNulls={false} isAnimationActive={false} />
+                )),
+              ];
+            }
 
             const color = getLineColor(key);
             const sunday = getSundayAccentColor(color, { isDark: themeColors.isDark, bgColor: themeColors.bg });
@@ -791,8 +852,8 @@ export function CollectorComparisonChart({
                 if (pl?._anomaly === 1) {
                   return (
                     <g>
-                      <circle cx={x} cy={y} r={baseR + 3} fill="none" stroke="#F59E0B" strokeWidth={1.5} strokeOpacity={0.5} />
-                      <circle cx={x} cy={y} r={baseR} fill="#F59E0B" fillOpacity={0.85} stroke="var(--sb-bg)" strokeWidth={1.5} />
+                      <circle cx={x} cy={y} r={baseR + 3} fill="none" stroke="var(--sb-warning)" strokeWidth={1.5} strokeOpacity={0.5} />
+                      <circle cx={x} cy={y} r={baseR} fill="var(--sb-warning)" fillOpacity={0.85} stroke="var(--sb-bg)" strokeWidth={1.5} />
                     </g>
                   );
                 }
@@ -839,8 +900,8 @@ export function CollectorComparisonChart({
                   stroke={
                     mode === "combined"
                       ? themeColors.isDark
-                        ? "#ffffff"
-                        : "#000000"
+                        ? "var(--sb-text)"
+                        : "var(--sb-text)"
                       : getLineColor(key)
                   }
                   strokeWidth={1.75}

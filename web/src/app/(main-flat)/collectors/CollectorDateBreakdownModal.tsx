@@ -5,18 +5,19 @@ import { TrendingUp, TrendingDown, ArrowRightLeft } from "lucide-react";
 
 import { GlassTable, TableCell, TableRow } from "@/components/ui/GlassTable";
 import { Modal } from "@/components/ui/Modal";
-import { ArtistLinks } from "@/components/ui/ArtistLinks";
+import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
-import { formatDateOrdinalDMonYYYY, formatInt, formatUsd2 } from "@/lib/format";
-import { COLLECTOR_COLORS } from "@/components/charts/CollectorComparisonChart";
+import { formatDisplayDate, formatInt, formatUsd2 } from "@/lib/format";
+import { getCollectorColor } from "@/components/charts/CollectorComparisonChart";
 
+import { trackDisplayName } from "./collectorsUtils";
 import type { Metric, DateBreakdownCollector } from "./collectorsTypes";
 
 function seriesColor(
   key: string,
   seriesColors?: Record<string, string>,
 ): string {
-  return seriesColors?.[key] ?? COLLECTOR_COLORS[key] ?? "var(--sb-muted)";
+  return seriesColors?.[key] ?? getCollectorColor(key);
 }
 
 function seriesName(key: string, seriesLabels?: Record<string, string>): string {
@@ -93,9 +94,9 @@ function ContributionWaterfall({
             const nextX = 62 + (index + 1) * 104;
             return (
               <g key={step.key}>
-                <rect x={x} y={top} width={barWidth} height={barHeight} rx="4" fill={positive ? "var(--sb-positive)" : "var(--sb-negative, #ef4444)"} opacity="0.78" />
+                <rect x={x} y={top} width={barWidth} height={barHeight} rx="4" fill={positive ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))"} opacity="0.78" />
                 {index < steps.length - 1 ? <line x1={x + barWidth} x2={nextX} y1={y(step.end)} y2={y(step.end)} stroke="var(--sb-muted)" strokeOpacity="0.35" /> : null}
-                <text x={x + barWidth / 2} y={positive ? top - 6 : top + barHeight + 13} textAnchor="middle" fill={positive ? "var(--sb-positive)" : "var(--sb-negative, #ef4444)"} fontSize="10" fontWeight="600">
+                <text x={x + barWidth / 2} y={positive ? top - 6 : top + barHeight + 13} textAnchor="middle" fill={positive ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))"} fontSize="10" fontWeight="600">
                   {step.value >= 0 ? "+" : ""}{formatValue(step.value)}
                 </text>
                 <text x={x + barWidth / 2} y="218" textAnchor="middle" fill="var(--sb-muted)" fontSize="10">
@@ -110,8 +111,8 @@ function ContributionWaterfall({
             const barHeight = Math.max(2, Math.abs(y(0) - y(total)));
             return (
               <g>
-                <rect x={x} y={top} width={barWidth} height={barHeight} rx="4" fill="var(--sb-info, #6366f1)" opacity="0.82" />
-                <text x={x + barWidth / 2} y={total >= 0 ? top - 6 : top + barHeight + 13} textAnchor="middle" fill="var(--sb-info, #6366f1)" fontSize="10" fontWeight="700">
+                <rect x={x} y={top} width={barWidth} height={barHeight} rx="4" fill="var(--sb-info)" opacity="0.82" />
+                <text x={x + barWidth / 2} y={total >= 0 ? top - 6 : top + barHeight + 13} textAnchor="middle" fill="var(--sb-info)" fontSize="10" fontWeight="700">
                   {total >= 0 ? "+" : ""}{formatValue(total)}
                 </text>
                 <text x={x + barWidth / 2} y="218" textAnchor="middle" fill="var(--sb-text)" fontSize="10" fontWeight="600">Combined</text>
@@ -155,7 +156,7 @@ export function CollectorDateBreakdownModal({
       onClose={onClose}
       title={
         breakdownDate
-          ? `Breakdown for ${formatDateOrdinalDMonYYYY(breakdownDate)}`
+          ? `Breakdown for ${formatDisplayDate(breakdownDate)}`
           : "Date Breakdown"
       }
       subtitle={`Showing ${metric === "revenue" ? "revenue" : "streams"} collected on this date vs. the prior 7-day average`}
@@ -163,7 +164,7 @@ export function CollectorDateBreakdownModal({
     >
       <div className="space-y-4">
         {breakdownError ? (
-          <div className="text-xs text-red-600 dark:text-red-400">
+          <div className="text-xs text-[var(--sb-negative, var(--sb-error))]">
             {breakdownError}
           </div>
         ) : breakdownLoading ? (
@@ -253,17 +254,17 @@ export function CollectorDateBreakdownModal({
                         {isUp ? (
                           <TrendingUp
                             className="h-3.5 w-3.5"
-                            style={{ color: "#22c55e" }}
+                            style={{ color: "var(--sb-positive)" }}
                           />
                         ) : (
                           <TrendingDown
                             className="h-3.5 w-3.5"
-                            style={{ color: "#ef4444" }}
+                            style={{ color: "var(--sb-negative, var(--sb-error))" }}
                           />
                         )}
                         <span
                           className="text-xs font-semibold"
-                          style={{ color: isUp ? "#22c55e" : "#ef4444" }}
+                          style={{ color: isUp ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))" }}
                         >
                           {isUp ? "+" : ""}
                           {deltaPct.toFixed(1)}%
@@ -357,7 +358,7 @@ export function CollectorDateBreakdownModal({
                                 width={28}
                                 height={28}
                                 className="h-7 w-7 rounded-lg object-cover sb-ring"
-                                label={t.name ?? t.isrc}
+                                label={trackDisplayName(t)}
                               />
                             ) : (
                               <div className="h-7 w-7 rounded-lg sb-ring bg-white/60 dark:bg-white/10" />
@@ -365,19 +366,12 @@ export function CollectorDateBreakdownModal({
                           </TableCell>
                           <TableCell>
                             <Link
-                              href={`/tracks/${encodeURIComponent(t.isrc)}`}
+                              href={`/tracks/${encodeURIComponent(t.isrc)}`} title={trackDisplayName(t)}
                               className="font-medium transition-colors sb-link-hover text-sm"
                             >
-                              {t.name ?? t.isrc}
+                              {trackDisplayName(t)}
                             </Link>
-                            {t.artist_names?.length ? (
-                              <div className="text-xs opacity-60 truncate">
-                                <ArtistLinks
-                                  artistNames={t.artist_names}
-                                  artistIds={t.artist_ids}
-                                />
-                              </div>
-                            ) : null}
+                            <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
                           </TableCell>
                           <TableCell
                             numeric
@@ -385,9 +379,9 @@ export function CollectorDateBreakdownModal({
                             style={{
                               color:
                                 dailyStreams < 0
-                                  ? "var(--sb-negative, #ef4444)"
+                                  ? "var(--sb-negative, var(--sb-error))"
                                   : metric === "revenue"
-                                    ? "#10b981"
+                                    ? "var(--sb-revenue)"
                                     : "var(--sb-positive)",
                             }}
                           >
@@ -465,7 +459,7 @@ function RosterChangesSection({
             <div className="flex items-center gap-2 mb-2">
               <ArrowRightLeft
                 className="h-3.5 w-3.5"
-                style={{ color: "#F59E0B" }}
+                style={{ color: "var(--sb-warning)" }}
               />
               <span
                 className="inline-block h-2.5 w-2.5 rounded-full"
@@ -484,7 +478,7 @@ function RosterChangesSection({
             <div className="text-xs mb-2" style={{ color: "var(--sb-muted)" }}>
               {additions.length > 0 && (
                 <span>
-                  <span style={{ color: "#22c55e" }}>
+                  <span style={{ color: "var(--sb-positive)" }}>
                     +{additions.length} track
                     {additions.length !== 1 ? "s" : ""} added
                   </span>
@@ -492,7 +486,7 @@ function RosterChangesSection({
                 </span>
               )}
               {removals.length > 0 && (
-                <span style={{ color: "#ef4444" }}>
+                <span style={{ color: "var(--sb-negative, var(--sb-error))" }}>
                   &minus;{removals.length} track
                   {removals.length !== 1 ? "s" : ""} removed
                 </span>
@@ -500,7 +494,7 @@ function RosterChangesSection({
               <span> — cumulative impact: </span>
               <span
                 className="font-semibold"
-                style={{ color: isPositive ? "#22c55e" : "#ef4444" }}
+                style={{ color: isPositive ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))" }}
               >
                 {isPositive ? "+" : "−"}
                 {metric === "revenue"
@@ -522,31 +516,24 @@ function RosterChangesSection({
                         width={24}
                         height={24}
                         className="h-6 w-6 rounded-md object-cover sb-ring flex-none"
-                        label={t.name ?? t.isrc}
+                        label={trackDisplayName(t)}
                       />
                     ) : (
                       <div className="h-6 w-6 rounded-md sb-ring bg-white/60 dark:bg-white/10 flex-none" />
                     )}
                     <div className="flex-1 min-w-0">
                       <Link
-                        href={`/tracks/${encodeURIComponent(t.isrc)}`}
+                        href={`/tracks/${encodeURIComponent(t.isrc)}`} title={trackDisplayName(t)}
                         className="text-xs font-medium sb-link-hover truncate block"
                       >
-                        {t.name ?? t.isrc}
+                        {trackDisplayName(t)}
                       </Link>
-                      {t.artist_names?.length ? (
-                        <div className="text-[10px] opacity-50 truncate">
-                          <ArtistLinks
-                            artistNames={t.artist_names}
-                            artistIds={t.artist_ids}
-                          />
-                        </div>
-                      ) : null}
+                      <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
                     </div>
                     <div className="text-right flex-none">
                       <div
                         className="text-xs font-semibold"
-                        style={{ color: "#22c55e" }}
+                        style={{ color: "var(--sb-positive)" }}
                       >
                         +
                         {metric === "revenue"
@@ -582,23 +569,25 @@ function RosterChangesSection({
                         width={24}
                         height={24}
                         className="h-6 w-6 rounded-md object-cover sb-ring flex-none"
-                        label={t.name ?? t.isrc}
+                        label={trackDisplayName(t)}
                       />
                     ) : (
                       <div className="h-6 w-6 rounded-md sb-ring bg-white/60 dark:bg-white/10 flex-none" />
                     )}
                     <div className="flex-1 min-w-0">
                       <span
+                        title={trackDisplayName(t)}
                         className="text-xs font-medium truncate block"
                         style={{ color: "var(--sb-text)" }}
                       >
-                        {t.name ?? t.isrc}
+                        {trackDisplayName(t)}
                       </span>
+                      <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted,var(--sb-muted))]" />
                     </div>
                     <div className="text-right flex-none">
                       <div
                         className="text-xs font-semibold"
-                        style={{ color: "#ef4444" }}
+                        style={{ color: "var(--sb-negative, var(--sb-error))" }}
                       >
                         &minus;
                         {metric === "revenue"

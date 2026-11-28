@@ -7,8 +7,9 @@ import { useNavigationRouter as useRouter } from "@/components/shell/useNavigati
 import { fetchApiJson } from "@/lib/api";
 import { formatInt, formatUsd2 } from "@/lib/format";
 import dynamic from "next/dynamic";
+import { getChartColor, useThemeColors } from "@/components/charts/useThemeColors";
 
-import type { CollectorDailyData, ComparisonMode } from "@/components/charts/CollectorComparisonChart";
+import { getCollectorColor, type CollectorDailyData, type ComparisonMode } from "@/components/charts/CollectorComparisonChart";
 import { granularityLabel, type Granularity } from "@/components/ui/GranularitySelect";
 import { aggregateCumulativeSeries, aggregateDailySeries } from "@/lib/granularity";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
@@ -23,13 +24,10 @@ import {
 } from "@/lib/storage";
 
 import {
-  COLLECTOR_ORDER,
-  GRANULARITIES,
   COLLECTORS_DETAILS_STORAGE,
   COLLECTORS_COMPARISON_STORAGE,
   COLLECTORS_MONTHLY_ACTUAL_REVENUE_STORAGE,
   DRILL_PAGE_SIZE,
-  isCollectorKey,
   STREAMS_BASIS_STORAGE_KEY,
   type DrillKind,
   type DateBreakdownCollector,
@@ -55,6 +53,7 @@ import type {
 } from "./collectorsTypes";
 
 import {
+  collectorHref,
   aggregateByGranularity,
   aggregateMonthlyDelta,
   buildCollectorMetricSeries,
@@ -114,6 +113,11 @@ export function CollectorsClient(props: {
   allCollectorsSeries: CollectorDailyData[];
   allCollectorsAllTime: CollectorDailyData[];
 }) {
+  const themeColors = useThemeColors();
+  const availableCollectors = useMemo(() => props.summary.map((row) => row.collector), [props.summary]);
+  const isAvailableCollector = (collector: string) => availableCollectors.includes(collector);
+  const seriesColors = useMemo(() => Object.fromEntries(availableCollectors.map((collector) =>
+    [collector, getCollectorColor(collector, props.selectedCollector)])), [availableCollectors, props.selectedCollector]);
   const router = useRouter();
   const searchParams = useSearchParams();
   const { streamPayoutPerStreamUsd } = usePayoutRate();
@@ -188,10 +192,10 @@ export function CollectorsClient(props: {
   const [comparisonCollectors, setComparisonCollectors] = useState<string[]>(() => {
     const urlCollectors = searchParams.get("collectors");
     if (urlCollectors) {
-      const fromUrl = urlCollectors.split(",").filter(isCollectorKey);
+      const fromUrl = urlCollectors.split(",").filter(isAvailableCollector);
       if (fromUrl.length) return fromUrl;
     }
-    return ["PL", "TG"];
+    return availableCollectors.filter((collector) => collector === "PL" || collector === "TG");
   });
   
   const [comparisonMode, setComparisonMode] = useState<ComparisonMode>(() => {
@@ -222,7 +226,7 @@ export function CollectorsClient(props: {
     if (!searchParams.get("collectors")) {
       const stored = readStoredString(COLLECTORS_COMPARISON_STORAGE.collectors);
       if (stored) {
-        const fromStored = stored.split(",").filter(isCollectorKey);
+        const fromStored = stored.split(",").filter(isAvailableCollector);
         if (fromStored.length) {
           setComparisonCollectors(fromStored);
           changed = true;
@@ -334,15 +338,15 @@ export function CollectorsClient(props: {
       const bEmpty = empty(b);
       if (aEmpty !== bEmpty) return aEmpty ? 1 : -1;
       if (aEmpty && bEmpty) return 0;
-      const aIndex = (COLLECTOR_ORDER as readonly string[]).indexOf(a.collector);
-      const bIndex = (COLLECTOR_ORDER as readonly string[]).indexOf(b.collector);
+      const aIndex = availableCollectors.indexOf(a.collector);
+      const bIndex = availableCollectors.indexOf(b.collector);
       if (aIndex === -1 && bIndex === -1) return 0;
       if (aIndex === -1) return 1;
       if (bIndex === -1) return -1;
       return aIndex - bIndex;
     });
     return rows;
-  }, [props.summary]);
+  }, [props.summary, availableCollectors]);
 
   const sparkByCollector = useMemo(
     () => buildCollectorSparklines(props.allCollectorsSeries, chartStartDateIso, streamPayoutPerStreamUsd),
@@ -403,14 +407,14 @@ export function CollectorsClient(props: {
 
   const valueFormat: "int" | "usd" = metric === "revenue" ? "usd" : "int";
   const yTickFormat: "k" | "int" | "usd_compact" = metric === "revenue" ? "usd_compact" : metric === "streams" ? "k" : "int";
-  const chartColor = metric === "tracks" ? "#3b82f6" : metric === "revenue" ? "#10b981" : "var(--sb-positive)";
+  const chartColor = getChartColor(metric, themeColors);
 
   const payoutPerStreamUsd = streamPayoutPerStreamUsd;
 
   const comparisonTableMetric: "streams" | "revenue" = metric === "revenue" ? "revenue" : "streams";
   const comparisonTableMetricLabel = comparisonTableMetric === "revenue" ? "Est. revenue" : "Streams";
   const comparisonTableHeaderLabel = comparisonTableMetric === "revenue" ? "REVENUE" : "STREAMS";
-  const comparisonTableValueCellColor = comparisonTableMetric === "revenue" ? "#10b981" : "var(--sb-positive)";
+  const comparisonTableValueCellColor = getChartColor(comparisonTableMetric, themeColors);
 
   const computeComparisonRow = useCallback(
     (r: CollectorSummaryRow) => {
@@ -446,7 +450,7 @@ export function CollectorsClient(props: {
           ? (n: number | null | undefined) => (n == null ? "—" : formatUsd2(n))
           : (n: number | null | undefined) => (n == null ? "—" : formatInt(n));
 
-      const href = `?collector=${encodeURIComponent(r.collector)}&range=${props.rangeDays}${props.streamsBasis === "organic" ? "&basis=organic" : ""}`;
+      const href = collectorHref(new URLSearchParams(searchParams.toString()), r.collector);
       const isSelectedCollector = r.collector === props.selectedCollector;
 
       return {
@@ -462,7 +466,7 @@ export function CollectorsClient(props: {
         isSelectedCollector,
       } as const;
     },
-    [comparisonTableMetric, payoutPerStreamUsd, sparkByCollector, props.rangeDays, props.selectedCollector, props.streamsBasis],
+    [comparisonTableMetric, payoutPerStreamUsd, sparkByCollector, searchParams, props.selectedCollector],
   );
 
   const [trackQuery, setTrackQuery] = useState("");
@@ -745,6 +749,8 @@ export function CollectorsClient(props: {
       {/* Comparison chart + table */}
       <div className="sb-card p-4 space-y-4">
         <CollectorComparisonChartCard
+          availableCollectors={availableCollectors}
+          seriesColors={seriesColors}
           latestDate={props.latestDate}
           granularity={granularity}
           comparisonMode={comparisonMode}
@@ -760,6 +766,7 @@ export function CollectorsClient(props: {
 
         {/* Comparison table */}
         <CollectorComparisonTable
+          seriesColors={seriesColors}
           latestDate={props.latestDate}
           selectedCollector={props.selectedCollector}
           ranked={ranked}
@@ -819,6 +826,7 @@ export function CollectorsClient(props: {
       />
 
       <CollectorDateBreakdownModal
+        seriesColors={seriesColors}
         open={breakdownOpen}
         onClose={() => {
           setBreakdownOpen(false);
@@ -898,6 +906,8 @@ export function CollectorsClient(props: {
       </div>
 
       <CollectorsOverlapMatrix
+        collectors={availableCollectors}
+        seriesColors={seriesColors}
         overlapCells={props.overlapCells}
         overlapArtistCells={props.overlapArtistCells}
         latestRunDate={props.latestRunDate}

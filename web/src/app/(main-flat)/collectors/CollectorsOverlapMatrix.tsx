@@ -5,7 +5,7 @@ import { useCallback, useMemo, useRef, useState, type CSSProperties } from "reac
 import { Chip, ChipGroup } from "@/components/ui/Chip";
 import { fetchApiJson } from "@/lib/api";
 import { formatInt } from "@/lib/format";
-import { COLLECTOR_COLORS } from "@/components/charts/CollectorComparisonChart";
+import { getCollectorColor } from "@/components/charts/CollectorComparisonChart";
 
 import { CompetitorOverlapArtistsModal } from "../competitors/CompetitorOverlapArtistsModal";
 import { CompetitorOverlapTracksModal } from "../competitors/CompetitorOverlapTracksModal";
@@ -16,7 +16,6 @@ import type {
   CollectorOverlapCell,
   CollectorOverlapTrackRow,
 } from "./collectorsTypes";
-import { COLLECTOR_ORDER } from "./collectorsTypes";
 import {
   buildOverlapArtistLookup,
   buildOverlapLookup,
@@ -94,14 +93,16 @@ function toArtistOverlapCells(cells: CollectorOverlapArtistCell[]): OverlapArtis
 }
 
 export function CollectorsOverlapMatrix(props: {
+  collectors: string[];
+  seriesColors: Record<string, string>;
   overlapCells: CollectorOverlapCell[];
   overlapArtistCells: CollectorOverlapArtistCell[];
   latestRunDate: string;
   useEntityPlaylistsForTotals: boolean;
 }) {
   const activeCollectors = useMemo(
-    () => COLLECTOR_ORDER.map((collector) => ({ collector, color: COLLECTOR_COLORS[collector] })),
-    [],
+    () => props.collectors.map((collector) => ({ collector, color: props.seriesColors[collector] ?? getCollectorColor(collector) })),
+    [props.collectors, props.seriesColors],
   );
 
   const overlapLookup = useMemo(

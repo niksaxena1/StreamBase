@@ -68,7 +68,7 @@ export function CollectorForecastModal({
         </div>
 
         {forecastError ? (
-          <div className="text-xs text-red-600 dark:text-red-400">
+          <div className="text-xs text-[var(--sb-negative, var(--sb-error))]">
             {forecastError}
           </div>
         ) : null}

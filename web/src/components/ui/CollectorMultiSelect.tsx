@@ -1,32 +1,29 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { COLLECTOR_COLORS } from "@/components/charts/CollectorComparisonChart";
-import { useMetric } from "@/components/metrics/MetricContext";
+import { getCollectorColor } from "@/components/charts/CollectorComparisonChart";
+
 
 const COLLECTORS = ["A", "K", "N", "PL", "TG", "NL"] as const;
 
 export function CollectorMultiSelect({
+  collectors = [...COLLECTORS],
+  seriesColors,
   selected,
   onChange,
 }: {
+  collectors?: string[];
+  seriesColors?: Record<string, string>;
   selected: string[];
   onChange: (collectors: string[]) => void;
 }) {
-  const { metric } = useMetric();
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [buttonWidth, setButtonWidth] = useState<number | undefined>();
 
-  const accentBg =
-    metric === "revenue"
-      ? "#10b981"
-      : metric === "tracks"
-        ? "#3b82f6"
-        : "var(--sb-accent)";
-  const accentText =
-    metric === "revenue" || metric === "tracks" ? "#fff" : "var(--sb-accent-text,#000)";
+  const accentBg = "var(--sb-accent)";
+  const accentText = "var(--sb-accent-text)";
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -70,7 +67,7 @@ export function CollectorMultiSelect({
   };
 
   const selectAll = () => {
-    onChange([...COLLECTORS]);
+    onChange([...collectors]);
   };
 
   const clearAll = () => {
@@ -150,9 +147,9 @@ export function CollectorMultiSelect({
 
           <div className="my-1 border-t" style={{ borderColor: "var(--sb-border-2)" }} />
 
-          {COLLECTORS.map((collector) => {
+          {collectors.map((collector) => {
             const isSelected = selected.includes(collector);
-            const color = COLLECTOR_COLORS[collector];
+            const color = seriesColors?.[collector] ?? getCollectorColor(collector);
 
             return (
               <button
