@@ -16,7 +16,9 @@ import { usePayoutRate } from "@/components/payout/PayoutRateContext";
 import { granularityLabel } from "@/components/ui/GranularitySelect";
 import type { Granularity } from "@/components/ui/GranularitySelect";
 import { aggregateCumulativeSeries, aggregateDailySeries } from "@/lib/granularity";
-import { dailyStreamValuesForDataset } from "@/lib/dailyStreams";
+import { getChartColor, getStreamSeriesColor, useThemeColors } from "@/components/charts/useThemeColors";
+import { finiteNumber, formatPlaylistDirection } from "./playlistPresentation";
+import { playlistDailyDelta } from "./playlistDailyDelta";
 
 type PlaylistDailyStatsRow = {
   date: string;
@@ -40,22 +42,24 @@ export function PlaylistMetricsClient(props: {
   datasetMode: "own" | "competitor";
 }) {
   const { streamPayoutPerStreamUsd } = usePayoutRate();
+  const colors = useThemeColors();
   const dailyRange = useDailyRange("sb:chart-range:playlist-daily-streams");
 
-  const cumulativeSeriesRaw = useMemo(() => props.history.map((r) => {
-    if (props.metric === "revenue") {
-      return { date: dataDateFromRunDate(r.date), value: Number(r.total_streams_cumulative ?? 0) * streamPayoutPerStreamUsd };
-    } else if (props.metric === "tracks") {
-      return { date: dataDateFromRunDate(r.date), value: Number(r.track_count ?? 0) };
-    } else {
-      return { date: dataDateFromRunDate(r.date), value: Number(r.total_streams_cumulative ?? 0) };
-    }
+  const cumulativeSeriesRaw = useMemo(() => props.history.flatMap((r) => {
+    const value = finiteNumber(props.metric === "tracks" ? r.track_count : r.total_streams_cumulative);
+    if (value == null) return [];
+    return [{ date: dataDateFromRunDate(r.date), value: props.metric === "revenue" ? value * streamPayoutPerStreamUsd : value }];
   }), [props.history, props.metric, streamPayoutPerStreamUsd]);
 
-  // Competitor daily values come from the stored membership-aware column; own
-  // catalog diffs cumulative totals. See @/lib/dailyStreams.
+  // Keep competitor's membership-aware stored delta; own catalog compares
+  // measured cumulative totals on consecutive dates without inventing a baseline.
   const dailyStreamValues = useMemo(
-    () => dailyStreamValuesForDataset(props.history, props.datasetMode),
+    () => props.history.map((row, index) => props.datasetMode === "competitor"
+      ? finiteNumber(row.daily_streams_net)
+      : playlistDailyDelta(
+        { date: row.date, value: row.total_streams_cumulative },
+        props.history[index + 1] ? { date: props.history[index + 1].date, value: props.history[index + 1].total_streams_cumulative } : null,
+      )),
     [props.history, props.datasetMode],
   );
 
@@ -64,7 +68,10 @@ export function PlaylistMetricsClient(props: {
 
     if (props.metric === "tracks") {
       const prev = idx < props.history.length - 1 ? props.history[idx + 1] : null;
-      const daily = prev ? Number(r.track_count ?? 0) - Number(prev.track_count ?? 0) : 0;
+      const daily = playlistDailyDelta(
+        { date: r.date, value: r.track_count },
+        prev ? { date: prev.date, value: prev.track_count } : null,
+      );
       return { date, daily };
     }
 
@@ -97,20 +104,15 @@ export function PlaylistMetricsClient(props: {
   const latestFromHistory = props.history[0] ?? null;
   const effectiveLatest = latestFromHistory ?? props.latest;
 
-  const latestValue = props.metric === "revenue" 
-    ? Number(effectiveLatest?.total_streams_cumulative ?? 0) * streamPayoutPerStreamUsd
-    : props.metric === "tracks"
-    ? (effectiveLatest?.track_count ?? 0)
-    : (effectiveLatest?.total_streams_cumulative ?? 0);
+  const latestMeasured = finiteNumber(props.metric === "tracks" ? effectiveLatest?.track_count : effectiveLatest?.total_streams_cumulative);
+  const latestValue = latestMeasured == null ? null : props.metric === "revenue" ? latestMeasured * streamPayoutPerStreamUsd : latestMeasured;
 
-  const latestDaily = (() => {
-    if (props.metric === "tracks") return 0; // shown via chart; daily is computed per-point above
-    const dailyStreams = dailyStreamValues[0] ?? 0;
-    return props.metric === "revenue" ? dailyStreams * streamPayoutPerStreamUsd : dailyStreams;
-  })();
+  const latestDaily = finiteNumber(dailyDescRaw[0]?.daily);
+  const dailyDisplay = formatPlaylistDirection(latestDaily);
 
-  // Use different colors based on metric: blue for tracks, emerald for revenue, accent stroke for streams
-  const chartColor = props.metric === "tracks" ? "#3b82f6" : props.metric === "revenue" ? "#10b981" : undefined;
+  const chartColor = props.metric === "streams"
+    ? getStreamSeriesColor(colors, { datasetMode: props.datasetMode })
+    : getChartColor(props.metric, colors);
   const chartAnnotations = props.metric === "tracks" ? [] : props.overrideAnnotations;
 
   return (
@@ -124,7 +126,7 @@ export function PlaylistMetricsClient(props: {
                 {cumulativeLabel}
               </div>
               <div className="mt-1 font-display text-3xl font-bold tracking-tight">
-                <AnimatedCounter value={latestValue} format={valueFormat} />
+                {latestValue == null ? "—" : <AnimatedCounter value={latestValue} format={valueFormat} />}
               </div>
             </div>
             <ChartCsvDownloadButton
@@ -153,8 +155,8 @@ export function PlaylistMetricsClient(props: {
               <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">
                 {dailyLabel}
               </div>
-              <div className="mt-1 font-display text-3xl font-bold tracking-tight">
-                <AnimatedCounter value={latestDaily} format={valueFormat} />
+              <div className="mt-1 font-display text-3xl font-bold tracking-tight" style={{ color: dailyDisplay.color }}>
+                {latestDaily == null || latestDaily === 0 ? "—" : <AnimatedCounter value={latestDaily} format={valueFormat} />}
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
