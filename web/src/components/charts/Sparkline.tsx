@@ -9,7 +9,7 @@ export const Sparkline = memo(function Sparkline({
   className,
   color,
   upColor,
-  mock = true,
+  mock = false,
 }: {
   data?: number[];
   trend?: "up" | "down" | "neutral";
@@ -22,7 +22,7 @@ export const Sparkline = memo(function Sparkline({
   const themeColors = useThemeColors();
 
   // If we have real data, use it
-  if (data && data.length >= 2) {
+  if (data && data.length >= 2 && data.every(Number.isFinite)) {
     const max = Math.max(...data);
     const min = Math.min(...data);
     const range = max - min || 1;
@@ -45,7 +45,7 @@ export const Sparkline = memo(function Sparkline({
     const last = data[data.length - 1];
     const isUp = last > first;
     const lineColor =
-      color || (isUp ? upColor ?? getChartColor("streams", themeColors) : trend === "down" ? "#ff4d4d" : "currentColor");
+      color || (isUp ? upColor ?? getChartColor("streams", themeColors) : trend === "down" ? "var(--sb-negative, var(--sb-error))" : "currentColor");
 
     return (
       <svg
@@ -84,9 +84,7 @@ export const Sparkline = memo(function Sparkline({
 
   if (!mock) {
     return (
-      <svg width="100%" height="100%" viewBox="0 0 80 30" preserveAspectRatio="none" className={["overflow-visible", className].filter(Boolean).join(" ")} aria-hidden="true">
-        <line x1="0" y1="15" x2="80" y2="15" stroke="var(--sb-muted)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-      </svg>
+      <span className={className} style={{ color: "var(--sb-muted)" }} title="No continuous history">—</span>
     );
   }
 
@@ -98,7 +96,7 @@ export const Sparkline = memo(function Sparkline({
   } as const;
 
   const lineColor =
-    color || (trend === "up" ? upColor ?? getChartColor("streams", themeColors) : trend === "down" ? "#ff4d4d" : "currentColor");
+    color || (trend === "up" ? upColor ?? getChartColor("streams", themeColors) : trend === "down" ? "var(--sb-negative, var(--sb-error))" : "currentColor");
 
   return (
     <svg

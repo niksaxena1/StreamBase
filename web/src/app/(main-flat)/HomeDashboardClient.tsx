@@ -24,9 +24,10 @@ import { aggregateCumulativeSeries, aggregateChartPoints } from "@/lib/granulari
 import { useSharedGranularity } from "@/lib/useSharedGranularity";
 
 import { useMetric } from "@/components/metrics/MetricContext";
-import { useThemeColors } from "@/components/charts/useThemeColors";
+import { getChartColor, getStreamSeriesColor, useThemeColors } from "@/components/charts/useThemeColors";
 import { LazyInteractiveChartSection } from "@/components/dashboard/LazyInteractiveChartSection";
-import { formatDateISO, formatInt } from "@/lib/format";
+import { nullableMetricValue } from "@/lib/directionFormat";
+import { formatDisplayDate, formatDateISO, formatInt } from "@/lib/format";
 import { dataDateFromRunDate } from "@/lib/sotDates";
 import { Alert } from "@/components/ui/Alert";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
@@ -55,6 +56,15 @@ import {
   dailyStreamValuesForMixedOwnHistory,
   trailingDailyAverage,
 } from "./home/homeUtils";
+
+function ScatterUnavailable({ section, message, onRetry }: { section: string; message: string; onRetry: () => void }) {
+  return (
+    <Alert variant="error" title="Data unavailable">
+      {section}: {message}
+      <button type="button" className="sb-control ml-2 rounded px-2 py-1 underline focus-visible:ring-2 focus-visible:ring-[var(--sb-accent)]" onClick={onRetry}>Retry</button>
+    </Alert>
+  );
+}
 
 function DeferredSectionSkeleton() {
   return <div className="sb-panel rounded-xl border p-3 h-[42px]" style={{ borderColor: "var(--sb-border)" }}><Skeleton className="h-4 w-40" /></div>;
@@ -177,13 +187,16 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
   const prevDiagnosticsRequestKeyRef = useRef<string | null>(null);
 
   const requestScatterData = useCallback(() => {
-    if (!props.trackScatterDeferred) return;
+    if (!props.trackScatterDeferred) {
+      if (props.trackScatterErrorMessage) router.refresh();
+      return;
+    }
     if (failedScatterRequestRef.current === scatterRequestKey) {
       failedScatterRequestRef.current = null;
       setScatterAttempt((attempt) => attempt + 1);
     }
     setScatterRequestedKey(scatterRequestKey);
-  }, [props.trackScatterDeferred, scatterRequestKey]);
+  }, [props.trackScatterDeferred, props.trackScatterErrorMessage, scatterRequestKey, router]);
 
   useEffect(() => {
     if (!primaryContentReady || !props.trackScatterDeferred || scatterRequested) return;
@@ -362,10 +375,7 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
   const series = useMemo(() => {
     const desc = props.history ?? [];
 
-    const safeNum = (n: unknown) => {
-      const v = Number(n ?? 0);
-      return Number.isFinite(v) ? v : 0;
-    };
+
 
     const dailyStreamValues = props.legacyHistoryEnabled
       ? dailyStreamValuesForMixedOwnHistory(desc)
@@ -381,54 +391,51 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
       }));
       const totalDesc = desc.map((r) => ({
         date: dataDateFromRunDate(r.date),
-        value: safeNum(r.total_streams_cumulative) * streamPayoutPerStreamUsd,
+        value: nullableMetricValue(r.total_streams_cumulative, streamPayoutPerStreamUsd),
       }));
-      const dailyValue = (dailyStreamValues[0] ?? 0) * streamPayoutPerStreamUsd;
+      const dailyValue = nullableMetricValue(dailyStreamValues[0], streamPayoutPerStreamUsd);
       return {
         daily: computeRollingAvg7(dailyDesc).slice(0, props.rangeDays),
         total: totalDesc.slice(0, props.rangeDays),
         dailyValue,
-        totalValue: safeNum(props.latest?.total_streams_cumulative) * streamPayoutPerStreamUsd,
+        totalValue: nullableMetricValue(props.latest?.total_streams_cumulative, streamPayoutPerStreamUsd),
         dailyTitle: `Revenue (${granularityLabel(granularity)})`,
         totalTitle: "Revenue (Total)",
         dailyValueLabel: "Revenue",
         totalValueLabel: "Revenue",
         valueFormat: "usd" as const,
         yTickFormat: "usd_compact" as const,
-        color: "#10b981",
+        color: getChartColor("revenue", themeColors),
       };
     }
 
     if (metric === "tracks") {
       const totalDesc = desc.map((r) => ({
         date: dataDateFromRunDate(r.date),
-        value: Number(r.track_count ?? 0),
+        value: nullableMetricValue(r.track_count),
       }));
       const dailyDeltaDesc = desc.map((r, idx) => {
         const prev = idx < desc.length - 1 ? desc[idx + 1] : null;
         const crossesArchiveSeam =
           props.legacyHistoryEnabled && prev && r.history_source !== prev.history_source;
-        const daily = prev && !crossesArchiveSeam
-          ? Number(r.track_count ?? 0) - Number(prev.track_count ?? 0)
+        const daily = prev && !crossesArchiveSeam && r.track_count != null && prev.track_count != null
+          ? r.track_count - prev.track_count
           : null;
         return { date: dataDateFromRunDate(r.date), value: daily };
       });
-      const dailyValue =
-        desc.length >= 2
-          ? Number(desc[0]?.track_count ?? 0) - Number(desc[1]?.track_count ?? 0)
-          : 0;
+      const dailyValue = nullableMetricValue(dailyDeltaDesc[0]?.value);
       return {
         daily: computeRollingAvg7(dailyDeltaDesc).slice(0, props.rangeDays),
         total: totalDesc.slice(0, props.rangeDays),
         dailyValue,
-        totalValue: Number(props.latest?.track_count ?? 0),
+        totalValue: nullableMetricValue(props.latest?.track_count),
         dailyTitle: `Track Change (${granularityLabel(granularity)})`,
         totalTitle: "Track Count",
         dailyValueLabel: "Tracks",
         totalValueLabel: "Tracks",
         valueFormat: "int" as const,
         yTickFormat: "int" as const,
-        color: "#3b82f6",
+        color: getChartColor("tracks", themeColors),
       };
     }
 
@@ -439,24 +446,25 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
     }));
     const totalDesc = desc.map((r) => ({
       date: dataDateFromRunDate(r.date),
-      value: safeNum(r.total_streams_cumulative),
+      value: nullableMetricValue(r.total_streams_cumulative),
     }));
-    const dailyValue = dailyStreamValues[0] ?? 0;
+    const dailyValue = nullableMetricValue(dailyStreamValues[0]);
     return {
       daily: computeRollingAvg7(dailyDesc).slice(0, props.rangeDays),
       total: totalDesc.slice(0, props.rangeDays),
       dailyValue,
-      totalValue: safeNum(props.latest?.total_streams_cumulative),
+      totalValue: nullableMetricValue(props.latest?.total_streams_cumulative),
       dailyTitle: `${granularityLabel(granularity)} Streams`,
       totalTitle: "Total Streams",
       dailyValueLabel: "Streams",
       totalValueLabel: "Total Streams",
       valueFormat: "int" as const,
       yTickFormat: "k" as const,
-      color: undefined,
+      color: getStreamSeriesColor(themeColors, { datasetMode: props.datasetMode }),
     };
   }, [
     metric,
+    themeColors,
     granularity,
     props.datasetMode,
     props.legacyHistoryEnabled,
@@ -592,7 +600,7 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
         >
           Archived Grafana history is included
           {props.legacyHistoryFirstDate && props.legacyHistoryLastDate
-            ? ` (${props.legacyHistoryFirstDate} to ${props.legacyHistoryLastDate})`
+            ? ` (${formatDisplayDate(props.legacyHistoryFirstDate)} to ${formatDisplayDate(props.legacyHistoryLastDate)})`
             : ""}
           . It is ISRC-normalized and kept separate from live snapshots; counter resets are excluded from archived daily totals.
         </div>
@@ -651,7 +659,9 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
         </div>
       ) : null}
 
-      <HomeConcentrationSection
+      {effectiveScatterState.errorMessage ? (
+        <ScatterUnavailable section="Concentration" message={effectiveScatterState.errorMessage} onRetry={requestScatterData} />
+      ) : (<HomeConcentrationSection
         trackScatterPoints={effectiveScatterState.points}
         trackScatterLoading={effectiveScatterState.loading}
         onRequestScatterData={requestScatterData}
@@ -660,7 +670,7 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
         competitorLabelKey={props.competitorLabelKey}
         competitorPlaylists={props.competitorPlaylists}
         primaryContentReady={primaryContentReady}
-      />
+      />)}
 
       <HomeScatterSection
         trackScatterPoints={effectiveScatterState.points}
@@ -671,18 +681,22 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
         datasetMode={props.datasetMode}
       />
 
-      <HomeMilestonesSection
+      {effectiveScatterState.errorMessage ? (
+        <ScatterUnavailable section="Milestones" message={effectiveScatterState.errorMessage} onRetry={requestScatterData} />
+      ) : (<HomeMilestonesSection
         trackScatterPoints={effectiveScatterState.points}
         trackScatterLoading={effectiveScatterState.loading}
         onRequestScatterData={requestScatterData}
-      />
+      />)}
 
       {props.datasetMode === "own" || hasTrendHistory ? (
-        <HomeDailyDistributionSection
+        effectiveScatterState.errorMessage ? (
+        <ScatterUnavailable section="Daily distribution" message={effectiveScatterState.errorMessage} onRetry={requestScatterData} />
+      ) : (<HomeDailyDistributionSection
           trackScatterPoints={effectiveScatterState.points}
           trackScatterLoading={effectiveScatterState.loading}
           onRequestScatterData={requestScatterData}
-        />
+        />)
       ) : null}
 
       {effectiveDiagnosticsState.loading ? <HomeDiagnosticsLoadingPanel /> : null}
@@ -731,13 +745,15 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
       <HomeHistorySection history={props.history.slice(0, props.rangeDays)} />
 
       {(props.datasetMode === "competitor" || (homeFiltersConfigured && homeFiltersEnabled)) ? (
-        <HomeFilterBuilderSection
+        effectiveScatterState.errorMessage ? (
+          <ScatterUnavailable section="Filters" message={effectiveScatterState.errorMessage} onRetry={requestScatterData} />
+        ) : (<HomeFilterBuilderSection
           trackScatterPoints={effectiveScatterState.points}
           trackScatterDataDate={effectiveScatterState.dataDate}
           trackScatterLoading={effectiveScatterState.loading}
           onRequestScatterData={requestScatterData}
           datasetMode={props.datasetMode}
-        />
+        />)
       ) : null}
     </div>
     </ChartStartDateOverride>

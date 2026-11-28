@@ -1,5 +1,6 @@
 "use client";
 
+import { useChartEntrance } from "@/lib/home/useChartEntrance";
 import {
   Area,
   getNiceTickValues,
@@ -120,7 +121,7 @@ export const DailyStreamsChart = memo(function DailyStreamsChart({
   const typical = typicalRange && !isCumulative && !ghost;
   const themeColors = useThemeColors();
   const phone = usePhoneChart();
-  const negativeColor = themeColors.isDark ? "#ef4444" : themeColors.error;
+  const negativeColor = "var(--sb-negative, var(--sb-error))";
   const labelColor = themeColors.isDark ? "var(--sb-muted)" : "var(--sb-chart-label)";
   const { containerProps, setTooltipValues, copyModal } = useChartCopyToClipboard({ valueLabel });
   const { weekHighlightDayUtc } = useWeekHighlight();
@@ -200,6 +201,7 @@ export const DailyStreamsChart = memo(function DailyStreamsChart({
     // annItemsByDate is derived from `annotations` below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adaptive.rowsDesc, annotations, enableWeekendDip, typical]);
+  const animateEntrance = useChartEntrance(!ghost && chartData.some(d => d.value != null && Number.isFinite(d.value)));
   const hasMA7 = showMA7 && rawChartData.some((d) => d.ma7 !== null && d.ma7 !== undefined);
   // Zoomed out past the daily limit with an explicit "Daily": the 7-day average is the bold line, daily values faint dots.
   const faintDaily = adaptive.forcedDaily && hasMA7;
@@ -556,7 +558,9 @@ export const DailyStreamsChart = memo(function DailyStreamsChart({
             connectNulls={false}
             dot={ghost ? false : dot}
             activeDot={ghost ? false : activeDot}
-            isAnimationActive={!ghost}
+            isAnimationActive={animateEntrance}
+            animationDuration={220}
+            animationEasing="ease-out"
           />
           {hasMA7 && (
             <Line

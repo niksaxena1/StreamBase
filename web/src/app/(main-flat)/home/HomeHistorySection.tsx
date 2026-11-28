@@ -1,6 +1,7 @@
 "use client";
 
 
+import { directionColor, formatDirection, nullableMetricValue } from "@/lib/directionFormat";
 import { useMetric } from "@/components/metrics/MetricContext";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
 import { GlassTable, TableRow, TableCell, EmptyState } from "@/components/ui/GlassTable";
@@ -27,10 +28,10 @@ export function HomeHistorySection(props: {
       className="rounded-xl border sb-panel p-3"
       style={{ borderColor: "var(--sb-border)" }}
     >
-      <summary className="cursor-pointer select-none">
+      <summary className="cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-2">
-            <span className="mt-0.5 flex-shrink-0 text-xs opacity-60">▸</span>
+            <span className="sb-details-chevron mt-0.5 flex-shrink-0 text-xs opacity-60">▸</span>
             <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">
               Recent History
             </div>
@@ -61,7 +62,7 @@ export function HomeHistorySection(props: {
           headers={[
             { label: "Date" },
             { label: "Tracks", align: "right" },
-            { label: "" },
+            { label: "Track change", align: "right" },
             { label: metric === "revenue" ? "Total Revenue" : "Total Streams", align: "right" },
             { label: metric === "revenue" ? "Daily Revenue" : "Daily Streams", align: "right" },
           ]}
@@ -69,27 +70,22 @@ export function HomeHistorySection(props: {
         >
           {(props.history ?? []).map((r, idx) => {
             const prev = idx < (props.history ?? []).length - 1 ? (props.history ?? [])[idx + 1] : null;
-            const trackDelta = prev ? Number(r.track_count ?? 0) - Number(prev.track_count ?? 0) : 0;
+            const trackDelta = prev?.track_count != null && r.track_count != null ? r.track_count - prev.track_count : null;
+            const dailyValue = nullableMetricValue(r.daily_streams_net, metric === "revenue" ? streamPayoutPerStreamUsd : 1);
             return (
               <TableRow key={r.date}>
                 <TableCell mono>{formatDateISO(dataDateFromRunDate(r.date))}</TableCell>
-                <TableCell numeric>{formatInt(r.track_count)}</TableCell>
-                <TableCell className="w-12 pl-1 pr-0 text-xs">
-                  {trackDelta !== 0 && (
-                    <span className={trackDelta > 0 ? "text-blue-600 dark:text-blue-400" : "text-red-600 dark:text-red-400"}>
-                      {trackDelta > 0 ? "+" : ""}{formatInt(trackDelta)}
-                    </span>
-                  )}
+                <TableCell numeric>{formatInt(nullableMetricValue(r.track_count))}</TableCell>
+                <TableCell numeric className="w-12 pl-1 pr-0 text-xs">
+                  <span style={{ color: directionColor(trackDelta) }}>{formatDirection(trackDelta)}</span>
                 </TableCell>
                 <TableCell numeric>
                   {metric === "revenue"
-                    ? formatUsd(Number(r.total_streams_cumulative ?? 0) * streamPayoutPerStreamUsd)
-                    : formatInt(r.total_streams_cumulative)}
+                    ? formatUsd(nullableMetricValue(r.total_streams_cumulative, streamPayoutPerStreamUsd))
+                    : formatInt(nullableMetricValue(r.total_streams_cumulative))}
                 </TableCell>
-                <TableCell numeric className={metric === "revenue" ? "font-medium" : "sb-positive font-medium"} style={metric === "revenue" ? { color: "#10b981" } : undefined}>
-                  {metric === "revenue"
-                    ? formatUsd(Number(r.daily_streams_net ?? 0) * streamPayoutPerStreamUsd)
-                    : formatInt(r.daily_streams_net)}
+                <TableCell numeric className="font-medium" style={{ color: directionColor(dailyValue) }}>
+                  {formatDirection(dailyValue, metric === "revenue" ? formatUsd : formatInt)}
                 </TableCell>
               </TableRow>
             );

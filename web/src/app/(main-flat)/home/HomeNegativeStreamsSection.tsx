@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
+import { directionColor, formatDirection, nullableMetricValue } from "@/lib/directionFormat";
 import Link from "@/components/shell/RouteLink";
 import { GlassTable, TableCell, TableRow, EmptyState } from "@/components/ui/GlassTable";
 import { formatInt, formatUsd, formatDisplayDate } from "@/lib/format";
@@ -61,15 +63,12 @@ export function HomeNegativeStreamsSection(props: {
 
   // Metric-aware formatters. "tracks" is treated the same as "streams".
   const isRevenue = metric === "revenue";
-  const formatMetricValue = (streams: number) =>
-    isRevenue ? formatUsd(streams * streamPayoutPerStreamUsd) : formatInt(streams);
+  const formatMetricValue = (streams: number | null) =>
+    isRevenue ? formatUsd(nullableMetricValue(streams, streamPayoutPerStreamUsd)) : formatInt(streams);
 
-  // Total streams is always positive — use accent positive colour.
-  const totalClass = isRevenue ? "font-medium" : "sb-positive font-medium";
-  const totalStyle = isRevenue ? ({ color: "#10b981" } as const) : undefined;
-
-  // Daily delta is always negative here — always red regardless of metric.
-  const dailyStyle = { color: "#ef4444" } as const;
+  // Unsigned totals use neutral text.
+  const totalClass = "font-medium";
+  const totalStyle = { color: "var(--sb-text)" };
 
   const columnLabel = isRevenue ? "DAILY REV Δ" : "DAILY Δ";
   const totalColumnLabel = isRevenue ? "TOTAL REV" : "TOTAL";
@@ -176,7 +175,7 @@ export function HomeNegativeStreamsSection(props: {
           ) : (
             sorted.map((row, idx) => (
               <TableRow key={`${row.isrc}-${row.date}-${idx}`}>
-                <TableCell>
+                <TableCell className="max-w-[28rem]">
                   <div className="flex items-center gap-2 min-w-0">
                     {row.album_image_url ? (
                       <PreviewableArtwork
@@ -193,9 +192,10 @@ export function HomeNegativeStreamsSection(props: {
                     <div className="min-w-0">
                       <Link
                         href={`/catalog?isrc=${encodeURIComponent(row.isrc)}`}
-                        className="font-medium transition-colors sb-link-hover block truncate"
+                        className="font-medium transition-colors sb-link-hover block max-w-[28rem] truncate"
+                        title={`${row.artist_names?.join(", ") || "Unknown artist"} – ${row.name || row.isrc} (${row.isrc})`}
                       >
-                        {row.name}
+                        {row.artist_names?.join(", ") || "Unknown artist"} – {row.name || row.isrc} ({row.isrc})
                       </Link>
                       <div className="text-[10px] opacity-50 truncate">
                         {row.artist_names && row.artist_names.length > 0
@@ -218,6 +218,7 @@ export function HomeNegativeStreamsSection(props: {
                               );
                             })
                           : "—"}
+                        {" · "}<CopyableIsrc inline isrc={row.isrc} className="font-mono" />
                       </div>
                     </div>
                   </div>
@@ -227,8 +228,8 @@ export function HomeNegativeStreamsSection(props: {
                   {formatDisplayDate(row.date)}
                 </TableCell>
 
-                <TableCell numeric style={dailyStyle} className="font-semibold">
-                  {formatMetricValue(row.daily_streams_delta)}
+                <TableCell numeric style={{ color: directionColor(row.daily_streams_delta) }} className="font-semibold">
+                  {formatDirection(row.daily_streams_delta, formatMetricValue)}
                 </TableCell>
 
                 <TableCell numeric className={totalClass} style={totalStyle}>

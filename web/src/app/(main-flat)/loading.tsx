@@ -1,7 +1,8 @@
 import { Activity } from "lucide-react";
 
 import { PageHeader } from "@/components/shell/PageHeader";
-import { ChartSkeleton, Skeleton, StatCardSkeleton } from "@/components/ui/Skeleton";
+import { HomeHeroSkeleton } from "@/components/dashboard/HomeHeroSkeleton";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 export default function Loading() {
   return (
@@ -16,13 +17,7 @@ export default function Loading() {
         }
         actions={<Skeleton className="h-9 w-40 rounded-lg" />}
       />
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCardSkeleton />
-        <StatCardSkeleton />
-        <StatCardSkeleton />
-        <StatCardSkeleton />
-      </div>
-      <ChartSkeleton height={260} />
+      <HomeHeroSkeleton />
     </div>
   );
 }

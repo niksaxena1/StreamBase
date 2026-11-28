@@ -135,7 +135,7 @@ export function ConcentrationFilterPicker(props: {
         className={[
           "flex items-center gap-1.5 text-xs px-2 py-1.5 rounded",
           "bg-white/20 dark:bg-white/10",
-          "border border-white/10",
+          "border border-[color:var(--sb-border)]",
           "outline-none focus:outline-none",
           "max-w-[200px] min-w-[120px]",
           "transition-colors hover:bg-white/30 dark:hover:bg-white/15",

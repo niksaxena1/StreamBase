@@ -183,12 +183,14 @@ export function EmptyStateCard({
 }
 
 export function TableRow({ children, className, style, ...props }: { children: ReactNode; className?: string; style?: React.CSSProperties } & ComponentProps<"tr">) {
+  const hasOwnBackground = style?.background != null || style?.backgroundColor != null ||
+    /(?:^|\s)(?:[\w:-]+:)*!?bg-/.test(className ?? "");
   return (
     <tr
       className={[
         "sb-table-row group transition-colors",
-        // Zebra striping and hover now use CSS variables for theme-aware contrast
-        "odd:sb-row-odd hover:sb-row-hover",
+        // Explicit row tints (including selection) own both their base and hover surface.
+        !hasOwnBackground && "sb-row-odd sb-row-hover",
         className,
       ].filter(Boolean).join(" ")}
       style={style}

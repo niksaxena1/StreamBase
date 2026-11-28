@@ -1,5 +1,6 @@
 "use client";
 
+import { directionColor, formatDirection } from "@/lib/directionFormat";
 import type { CSSProperties, ReactNode } from "react";
 import Link from "@/components/shell/RouteLink";
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
@@ -11,15 +12,9 @@ import { prettyDate, type ReleaseWeekTrack } from "./releaseWeeks";
 export const num = "tabular-nums";
 export const childRowClass = "bg-black/[0.02] dark:bg-white/[0.025]";
 
-export function tone(pct: number | null): string {
-  if (pct == null) return "#3b82f6";
-  if (pct <= -0.15) return "#ef4444";
-  if (pct <= -0.05) return "#f97316";
-  if (pct >= 0.05) return "#22c55e";
-  return "var(--sb-muted)";
-}
-export function pctText(pct: number | null) { return pct == null ? "new" : `${pct > 0 ? "+" : ""}${(pct * 100).toFixed(1)}%`; }
-export function changeText(value: number) { return `${value > 0 ? "+" : ""}${formatInt(value)}`; }
+export function tone(pct: number | null): string { return directionColor(pct); }
+export function pctText(pct: number | null) { return formatDirection(pct, n => `${(n * 100).toFixed(1)}%`); }
+export function changeText(value: number) { return formatDirection(value); }
 
 export function PctPill({ pct, empty }: { pct: number | null; empty?: string }) {
   if (pct == null && empty) return <span className="text-[11px] opacity-30">{empty}</span>;
@@ -38,10 +33,10 @@ export function PctPill({ pct, empty }: { pct: number | null; empty?: string }) 
 export function VsPoints({ ours, median }: { ours: number | null; median: number | null }) {
   if (ours == null || median == null) return <span className="text-[11px] opacity-30">—</span>;
   const pts = (ours - median) * 100;
-  const c = pts >= 2 ? "#22c55e" : pts <= -2 ? "#ef4444" : "var(--sb-muted)";
+  const c = directionColor(pts);
   return (
     <span className={`text-[11px] font-semibold ${num}`} style={{ color: c }} title="Our % change minus the competitors' median % change">
-      {pts > 0 ? "+" : ""}{pts.toFixed(1)} pts
+      {formatDirection(pts, n => `${n.toFixed(1)} pts`)}
     </span>
   );
 }
