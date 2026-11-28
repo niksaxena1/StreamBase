@@ -422,6 +422,7 @@ html[data-theme="dark"] .sb-glass-nav {
 
 .sb-modal--exiting {
   opacity: 0;
+  pointer-events: none;
 }
 
 .sb-modal-panel {
