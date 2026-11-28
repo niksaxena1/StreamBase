@@ -1,6 +1,6 @@
 "use client";
 
-import { ReactNode, useEffect, useRef } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 export function Modal({
@@ -25,6 +25,8 @@ export function Modal({
   maxWidthClassName?: string;
   showCloseButton?: boolean;
 }) {
+  const [isMounted, setIsMounted] = useState(open);
+  const exitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousActiveElement = useRef<HTMLElement | null>(null);
   // Keep a stable ref to onClose so the focus-trap effect doesn't re-run when
@@ -33,6 +35,21 @@ export function Modal({
   useEffect(() => {
     onCloseRef.current = onClose;
   });
+
+  // Reopening cancels the fallback; closing retains the portal through its
+  // transition, with a timeout if transitionend never arrives.
+  useEffect(() => {
+    if (exitTimeoutRef.current) clearTimeout(exitTimeoutRef.current);
+    if (open || !isMounted) return;
+    exitTimeoutRef.current = setTimeout(() => setIsMounted(false), 200);
+
+    return () => {
+      if (exitTimeoutRef.current) clearTimeout(exitTimeoutRef.current);
+    };
+  }, [open, isMounted]);
+
+  // Render-time adjustment makes reopening immediate after the prior exit.
+  if (open && !isMounted) setIsMounted(true);
 
   // Focus trap and keyboard handling — depends only on `open`, not `onClose`,
   // to prevent the effect re-running (and re-focusing) on every re-render while
@@ -85,7 +102,7 @@ export function Modal({
 
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open]);
 
   // Restore focus and handle overflow
   useEffect(() => {
@@ -104,23 +121,23 @@ export function Modal({
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!open && !isMounted) return null;
   if (typeof document === "undefined") return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 animate-[modal-fade-in_180ms_ease-out]"
+      className={`sb-modal fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4${open ? " animate-[modal-fade-in_180ms_ease-out]" : " sb-modal--exiting"}`}
       role="dialog"
       aria-modal="true"
       aria-label={typeof title === "string" ? title : "Modal"}
-      onMouseDown={() => onClose()}
+      onMouseDown={() => { if (open) onClose(); }}
       ref={dialogRef}
     >
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
 
       <div
         className={[
-          "relative w-full max-h-full flex flex-col overflow-hidden sb-glass shadow-2xl animate-[modal-scale-in_180ms_var(--sb-ease-out)]",
+          `sb-modal-panel relative w-full max-h-full flex flex-col overflow-hidden sb-glass shadow-2xl${open ? " animate-[modal-scale-in_180ms_var(--sb-ease-out)]" : ""}`,
           maxWidthClassName ?? "max-w-5xl",
         ].join(" ")}
         onMouseDown={(e) => e.stopPropagation()}
