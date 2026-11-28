@@ -8,6 +8,8 @@ import { useCurrencyDisplay } from "@/components/currency/CurrencyDisplayContext
 import { useMetric } from "@/components/metrics/MetricContext";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
 import { formatDateISO, formatInt, formatUsd } from "@/lib/format";
+import { Button } from "@/components/ui/Button";
+import { finiteNumber, formatPlaylistDirection, playlistTrackLabel } from "./playlistPresentation";
 
 export type CompetitorCurrentTrackRow = {
   isrc: string;
@@ -64,12 +66,9 @@ export function CompetitorCurrentTracksTable({ rows }: { rows: CompetitorCurrent
   const { streamPayoutPerStreamUsd } = usePayoutRate();
   useCurrencyDisplay();
   const [sort, setSort] = useState<SortState>({ key: "total", asc: false });
+  const [page, setPage] = useState(0);
 
   const displayMode = metric === "revenue" ? "revenue" : "streams";
-  const numberStyle =
-    displayMode === "revenue"
-      ? ({ color: "#10b981" } as const)
-      : ({ color: "var(--sb-positive)" } as const);
   const sortedRows = useMemo(() => {
     const next = [...rows];
     if (!sort) return next;
@@ -89,22 +88,28 @@ export function CompetitorCurrentTracksTable({ rows }: { rows: CompetitorCurrent
     });
     return next;
   }, [rows, sort]);
+  const pageSize = 100;
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(sortedRows.length / pageSize) - 1));
+  const pageStart = currentPage * pageSize;
+  const pageEnd = Math.min(pageStart + pageSize, sortedRows.length);
 
   function toggleSort(key: SortKey, defaultAsc: boolean) {
+    setPage(0);
     setSort((current) =>
       current?.key === key ? { key, asc: !current.asc } : { key, asc: defaultAsc },
     );
   }
 
-  function formatMetric(value: number | null | undefined, daily = false) {
-    if (value == null) return "—";
-    const metricValue = displayMode === "revenue" ? value * streamPayoutPerStreamUsd : value;
-    const formatted = displayMode === "revenue" ? formatUsd(metricValue) : formatInt(metricValue);
-    return daily && value > 0 ? `+${formatted}` : formatted;
+  function formatMetric(value: number | null | undefined) {
+    const measured = finiteNumber(value);
+    const metricValue = measured == null ? null : displayMode === "revenue" ? measured * streamPayoutPerStreamUsd : measured;
+    const format = displayMode === "revenue" ? formatUsd : formatInt;
+    return format(metricValue);
   }
 
   return (
-    <div className="sb-card overflow-x-auto">
+    <div className="sb-card overflow-hidden">
+      <div className="overflow-x-auto">
       <div className="min-w-[680px]">
       <div className="grid grid-cols-[minmax(220px,1fr)_110px_120px_120px] gap-3 border-b px-4 py-3 text-xs font-medium uppercase tracking-wider opacity-60"
         style={{ borderColor: "var(--sb-border)" }}
@@ -116,17 +121,24 @@ export function CompetitorCurrentTracksTable({ rows }: { rows: CompetitorCurrent
       </div>
 
       <div className="max-h-[560px] overflow-auto">
-        {sortedRows.slice(0, 100).map((row) => (
+        {!sortedRows.length ? <div className="px-4 py-10 text-center text-sm" style={{ color: "var(--sb-muted)" }}>No active tracks</div> : null}
+        {sortedRows.slice(pageStart, pageEnd).map((row) => {
+          const measuredDaily = finiteNumber(row.daily);
+          const daily = formatPlaylistDirection(
+            measuredDaily == null ? null : displayMode === "revenue" ? measuredDaily * streamPayoutPerStreamUsd : measuredDaily,
+            displayMode === "revenue" ? formatUsd : formatInt,
+          );
+          return (
           <div key={row.isrc} className="grid grid-cols-[minmax(220px,1fr)_110px_120px_120px] items-center gap-3 px-4 py-2 text-sm">
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 max-w-[28rem] items-center gap-3">
               {row.album_image_url ? (
-                <PreviewableArtwork src={row.album_image_url} alt={row.name} width={32} height={32} className="h-8 w-8 rounded-lg object-cover sb-ring" label={row.name} />
+                <PreviewableArtwork src={row.album_image_url} alt={row.name} width={32} height={32} className="h-8 w-8 shrink-0 rounded-lg object-cover sb-ring" label={row.name} />
               ) : (
-                <div className="h-8 w-8 rounded-lg bg-white/10 sb-ring" />
+                <div className="h-8 w-8 shrink-0 rounded-lg bg-white/10 sb-ring" />
               )}
               <div className="min-w-0">
-                <Link href={`/catalog?isrc=${encodeURIComponent(row.isrc)}`} className="block truncate font-medium transition-colors sb-link-hover">
-                  {row.name}
+                <Link href={`/catalog?isrc=${encodeURIComponent(row.isrc)}`} className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover" title={playlistTrackLabel(row)}>
+                  {playlistTrackLabel(row)}
                 </Link>
                 <div className="truncate text-xs opacity-60">
                   {(row.artist_names ?? []).map((artistName, idx) => {
@@ -142,20 +154,27 @@ export function CompetitorCurrentTracksTable({ rows }: { rows: CompetitorCurrent
               </div>
             </div>
             <div className="font-mono text-xs opacity-70">{row.release_date ? formatDateISO(row.release_date) : "—"}</div>
-            <div className="text-right font-mono text-xs font-medium" style={numberStyle}>{formatMetric(row.total)}</div>
+            <div className="text-right tabular-nums whitespace-nowrap font-mono text-xs font-medium">{formatMetric(row.total)}</div>
             <div
-              className="text-right font-mono text-xs font-medium"
-              style={
-                row.daily != null && row.daily < 0
-                  ? { color: "var(--sb-negative)" }
-                  : numberStyle
-              }
+              className="text-right tabular-nums whitespace-nowrap font-mono text-xs font-medium"
+              style={{ color: daily.color }}
             >
-              {formatMetric(row.daily, true)}
+              {daily.text}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
+      </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-xs" style={{ borderColor: "var(--sb-border)" }}>
+        <span className="tabular-nums" aria-live="polite">
+          {sortedRows.length ? `${formatInt(pageStart + 1)}–${formatInt(pageEnd)} of ${formatInt(sortedRows.length)}` : "0 of 0"}
+        </span>
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="ghost" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+          <Button type="button" variant="ghost" disabled={pageEnd >= sortedRows.length} onClick={() => setPage(currentPage + 1)}>Next</Button>
+        </div>
       </div>
     </div>
   );

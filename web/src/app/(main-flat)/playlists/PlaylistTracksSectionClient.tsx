@@ -15,6 +15,8 @@ import { downloadCsv, slugifyForFilename, todayIsoDate } from "@/lib/csv";
 import { readStoredBool, writeStoredBool } from "@/lib/storage";
 import { useLongPress } from "@/components/charts/useLongPress";
 import { SilentSortHeader } from "@/components/ui/SilentSortHeader";
+import { IconButton } from "@/components/ui/Button";
+import { finiteNumber, formatPlaylistDirection, playlistTrackLabel } from "./playlistPresentation";
 
 const PLAYLIST_TRACKS_STORAGE = {
   artistsOpen: "sb:playlists:details:artists_open",
@@ -61,18 +63,23 @@ type DebugCounts = {
   minValidFrom: string | null;
 };
 
-function fmtDelta(args: { mode: "streams" | "revenue"; value: number; streamPayoutPerStreamUsd: number }) {
-  if (args.mode === "revenue") return formatUsd(args.value * args.streamPayoutPerStreamUsd);
-  return formatInt(args.value);
+function fmtDelta(args: { mode: "streams" | "revenue"; value: number | null; streamPayoutPerStreamUsd: number }) {
+  const value = finiteNumber(args.value);
+  return formatPlaylistDirection(
+    value == null ? null : args.mode === "revenue" ? value * args.streamPayoutPerStreamUsd : value,
+    args.mode === "revenue" ? formatUsd : formatInt,
+  );
 }
 
-function fmtTotal(args: { mode: "streams" | "revenue"; value: number; streamPayoutPerStreamUsd: number }) {
-  if (args.mode === "revenue") return formatUsd(args.value * args.streamPayoutPerStreamUsd);
-  return formatInt(args.value);
+function fmtTotal(args: { mode: "streams" | "revenue"; value: number | null; streamPayoutPerStreamUsd: number }) {
+  const value = finiteNumber(args.value);
+  if (args.mode === "revenue") return formatUsd(value == null ? null : value * args.streamPayoutPerStreamUsd);
+  return formatInt(value);
 }
 
 export function PlaylistTracksSectionClient(props: {
   playlistKey: string;
+  membershipCount: number | null;
   latestRunDate: string | null;
   currentRows: PlaylistTopTrackRow[];
   addedLast7Days: PlaylistAddedRow[];
@@ -90,13 +97,6 @@ export function PlaylistTracksSectionClient(props: {
   const mode: "streams" | "revenue" = metric === "revenue" ? "revenue" : "streams";
   const dailyLabel = mode === "revenue" ? "Daily revenue" : "Daily streams";
   const totalLabel = mode === "revenue" ? "Total revenue" : "Total streams";
-
-  // Match global metric coloring used across the app.
-  // This table treats "tracks" as streams, so it uses the streams color for both.
-  const numberStyle =
-    metric === "revenue"
-      ? ({ color: "#10b981" } as const) // emerald-500
-      : ({ color: "var(--sb-positive)" } as const);
 
   // On mobile, the "Added" column is hidden. Long-pressing the "Release"
   // header toggles between showing release date and added date.
@@ -246,8 +246,8 @@ export function PlaylistTracksSectionClient(props: {
       artist_id: string | null;
       artist_name: string;
       tracks: number;
-      value_total: number;
-      value_daily: number;
+      value_total: number | null;
+      value_daily: number | null;
     };
 
     const byKey = new Map<string, ArtistAgg>();
@@ -256,10 +256,10 @@ export function PlaylistTracksSectionClient(props: {
       const ids = Array.isArray(t.artist_ids) ? t.artist_ids : [];
       const names = Array.isArray(t.artist_names) ? t.artist_names : [];
       const n = Math.max(ids.length, names.length);
-      const totalStreams = Number(t.total ?? 0);
-      const dailyStreams = Number(t.daily ?? 0);
-      const totalValue = mode === "revenue" ? totalStreams * streamPayoutPerStreamUsd : totalStreams;
-      const dailyValue = mode === "revenue" ? dailyStreams * streamPayoutPerStreamUsd : dailyStreams;
+      const totalStreams = finiteNumber(t.total);
+      const dailyStreams = finiteNumber(t.daily);
+      const totalValue = totalStreams == null ? null : mode === "revenue" ? totalStreams * streamPayoutPerStreamUsd : totalStreams;
+      const dailyValue = dailyStreams == null ? null : mode === "revenue" ? dailyStreams * streamPayoutPerStreamUsd : dailyStreams;
 
       for (let i = 0; i < n; i++) {
         const artist_id = (ids[i] ?? null) as string | null;
@@ -277,8 +277,8 @@ export function PlaylistTracksSectionClient(props: {
           });
         } else {
           prev.tracks += 1;
-          prev.value_total += totalValue;
-          prev.value_daily += dailyValue;
+          prev.value_total = prev.value_total == null || totalValue == null ? null : prev.value_total + totalValue;
+          prev.value_daily = prev.value_daily == null || dailyValue == null ? null : prev.value_daily + dailyValue;
         }
       }
     }
@@ -291,7 +291,9 @@ export function PlaylistTracksSectionClient(props: {
     const rows = [...artistRows];
     const state = artistSort;
     if (!state) {
-      rows.sort((a, b) => b.value_total - a.value_total);
+      rows.sort((a, b) => a.value_total == null || b.value_total == null
+        ? cmpNullableNumber(a.value_total, b.value_total)
+        : b.value_total - a.value_total);
       return rows;
     }
 
@@ -299,8 +301,8 @@ export function PlaylistTracksSectionClient(props: {
       let c = 0;
       if (state.key === "artist") c = a.artist_name.localeCompare(b.artist_name);
       else if (state.key === "tracks") c = a.tracks - b.tracks;
-      else if (state.key === "total") c = a.value_total - b.value_total;
-      else if (state.key === "daily") c = a.value_daily - b.value_daily;
+      else if (state.key === "total") c = cmpNullableNumber(a.value_total, b.value_total);
+      else if (state.key === "daily") c = cmpNullableNumber(a.value_daily, b.value_daily);
       if (c === 0) c = (a.artist_id ?? a.artist_name).localeCompare(b.artist_id ?? b.artist_name);
       return state.asc ? c : -c;
     });
@@ -439,17 +441,24 @@ export function PlaylistTracksSectionClient(props: {
         <div ref={leftColumnRef} className="space-y-3 lg:row-span-2">
           <div className="flex items-end justify-between px-1">
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold">Tracks currently in playlist</h2>
-              <button
+              <h2 className="text-sm font-semibold">Top 200 tracks</h2>
+              {finiteNumber(props.membershipCount) != null ? (
+                <span className="text-xs tabular-nums" style={{ color: "var(--sb-muted)" }}>
+                  {formatInt(props.currentRows.length)} of {formatInt(props.membershipCount)}
+                </span>
+              ) : null}
+              <IconButton
                 type="button"
+                size="xs"
                 onClick={exportCurrentTracks}
-                className="inline-flex items-center justify-center p-0 transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                variant="ghost"
+                className="h-7 w-7 shrink-0 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
                 title="Download as CSV"
                 aria-label="Download as CSV"
                 style={{ color: "var(--sb-muted)" }}
               >
                 <Download className="h-3.5 w-3.5" />
-              </button>
+              </IconButton>
             </div>
           </div>
           {hasStatsDate && props.debug ? (
@@ -548,14 +557,14 @@ export function PlaylistTracksSectionClient(props: {
               <TableRow key={t.isrc}>
                 <TableCell className="w-10 min-w-[40px]">
                   {t.album_image_url ? (
-                    <PreviewableArtwork src={t.album_image_url} alt="Album cover" width={32} height={32} className="h-8 w-8 rounded-lg object-cover sb-ring" />
+                    <PreviewableArtwork src={t.album_image_url} alt="Album cover" width={32} height={32} className="h-8 w-8 shrink-0 rounded-lg object-cover sb-ring" />
                   ) : (
-                    <div className="h-8 w-8 rounded-lg sb-ring bg-white/60" />
+                    <div className="h-8 w-8 shrink-0 rounded-lg sb-ring bg-white/60" />
                   )}
                 </TableCell>
-                <TableCell>
-                  <Link href={`/tracks/${t.isrc}`} className="font-medium transition-colors sb-link-hover">
-                    {t.name ?? t.isrc}
+                <TableCell className="max-w-[28rem]">
+                  <Link href={`/tracks/${t.isrc}`} className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover" title={playlistTrackLabel(t)}>
+                    {playlistTrackLabel(t)}
                   </Link>
                   {t.artist_names?.length ? (
                     <div className="mt-0.5 text-xs opacity-60">
@@ -566,13 +575,13 @@ export function PlaylistTracksSectionClient(props: {
                 <TableCell mono className="text-xs" style={{ color: "var(--sb-muted)" }}>
                   {showAddedOnMobile ? formatDateISO(t.valid_from) : formatDateISO(t.release_date)}
                 </TableCell>
-                <TableCell className="font-medium" style={numberStyle}>
-                  {t.daily === null ? "—" : fmtDelta({ mode, value: t.daily, streamPayoutPerStreamUsd })}
+                <TableCell numeric className="font-medium" style={{ color: fmtDelta({ mode, value: t.daily, streamPayoutPerStreamUsd }).color }}>
+                  {fmtDelta({ mode, value: t.daily, streamPayoutPerStreamUsd }).text}
                 </TableCell>
-                <TableCell className="font-medium" style={numberStyle}>
-                  {t.total === null ? "—" : fmtTotal({ mode, value: t.total, streamPayoutPerStreamUsd })}
+                <TableCell numeric className="font-medium">
+                  {fmtTotal({ mode, value: t.total, streamPayoutPerStreamUsd })}
                 </TableCell>
-                <TableCell mono className="text-xs hidden sm:table-cell">{formatDateISO(t.valid_from)}</TableCell>
+                <TableCell align="right" mono className="text-xs hidden sm:table-cell">{formatDateISO(t.valid_from)}</TableCell>
               </TableRow>
             ))}
             {hasStatsDate && !props.topErrMessage && !props.currentRows.length && (
@@ -585,16 +594,18 @@ export function PlaylistTracksSectionClient(props: {
           <div className="flex items-end justify-between px-1">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold">Tracks added (last 7 days)</h2>
-              <button
+              <IconButton
                 type="button"
+                size="xs"
                 onClick={exportAddedTracks}
-                className="inline-flex items-center justify-center p-0 transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                variant="ghost"
+                className="h-7 w-7 shrink-0 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
                 title="Download as CSV"
                 aria-label="Download as CSV"
                 style={{ color: "var(--sb-muted)" }}
               >
                 <Download className="h-3.5 w-3.5" />
-              </button>
+              </IconButton>
             </div>
             <div className="text-xs" style={{ color: "var(--sb-muted)" }}>
               Based on membership added date.
@@ -644,15 +655,15 @@ export function PlaylistTracksSectionClient(props: {
                       alt="Album cover"
                       width={32}
                       height={32}
-                      className="h-8 w-8 rounded-lg object-cover sb-ring"
+                      className="h-8 w-8 shrink-0 rounded-lg object-cover sb-ring"
                     />
                   ) : (
-                    <div className="h-8 w-8 rounded-lg sb-ring bg-white/60" />
+                    <div className="h-8 w-8 shrink-0 rounded-lg sb-ring bg-white/60" />
                   )}
                 </TableCell>
-                <TableCell>
-                  <Link href={`/tracks/${m.isrc}`} className="font-medium transition-colors sb-link-hover">
-                    {m.name ?? m.isrc}
+                <TableCell className="max-w-[28rem]">
+                  <Link href={`/tracks/${m.isrc}`} className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover" title={playlistTrackLabel(m)}>
+                    {playlistTrackLabel(m)}
                   </Link>
                   {m.artist_names?.length ? (
                     <div className="mt-0.5 text-xs opacity-60">
@@ -663,7 +674,7 @@ export function PlaylistTracksSectionClient(props: {
                 <TableCell mono className="text-xs" style={{ color: "var(--sb-muted)" }}>
                   {formatDateISO(m.release_date)}
                 </TableCell>
-                <TableCell mono className="text-xs">{formatDateISO(m.valid_from)}</TableCell>
+                <TableCell align="right" mono className="text-xs">{formatDateISO(m.valid_from)}</TableCell>
               </TableRow>
             ))}
             {!props.addedErrMessage && !props.addedLast7Days.length && (
@@ -679,16 +690,18 @@ export function PlaylistTracksSectionClient(props: {
           <div className="flex shrink-0 items-end justify-between px-1">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold">Tracks removed</h2>
-              <button
+              <IconButton
                 type="button"
+                size="xs"
                 onClick={exportRemovedTracks}
-                className="inline-flex items-center justify-center p-0 transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                variant="ghost"
+                className="h-7 w-7 shrink-0 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
                 title="Download as CSV"
                 aria-label="Download as CSV"
                 style={{ color: "var(--sb-muted)" }}
               >
                 <Download className="h-3.5 w-3.5" />
-              </button>
+              </IconButton>
             </div>
             <div className="text-xs" style={{ color: "var(--sb-muted)" }}>
               Most recent removals first.
@@ -745,14 +758,14 @@ export function PlaylistTracksSectionClient(props: {
                 <TableRow key={`${m.isrc}-${m.valid_from}-${idx}`}>
                   <TableCell>
                     {m.album_image_url ? (
-                      <PreviewableArtwork src={m.album_image_url} alt="Album cover" width={32} height={32} className="h-8 w-8 rounded-lg object-cover sb-ring" />
+                      <PreviewableArtwork src={m.album_image_url} alt="Album cover" width={32} height={32} className="h-8 w-8 shrink-0 rounded-lg object-cover sb-ring" />
                     ) : (
-                      <div className="h-8 w-8 rounded-lg sb-ring bg-white/60" />
+                      <div className="h-8 w-8 shrink-0 rounded-lg sb-ring bg-white/60" />
                     )}
                   </TableCell>
-                  <TableCell>
-                    <Link href={`/tracks/${m.isrc}`} className="font-medium transition-colors sb-link-hover">
-                      {m.name ?? m.isrc}
+                  <TableCell className="max-w-[28rem]">
+                    <Link href={`/tracks/${m.isrc}`} className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover" title={playlistTrackLabel(m)}>
+                      {playlistTrackLabel(m)}
                     </Link>
                     {m.artist_names?.length ? (
                       <div className="mt-0.5 text-xs opacity-60">
@@ -763,8 +776,8 @@ export function PlaylistTracksSectionClient(props: {
                   <TableCell mono className="text-xs" style={{ color: "var(--sb-muted)" }}>
                     {formatDateISO(m.release_date)}
                   </TableCell>
-                  <TableCell mono className="text-xs">{m.valid_to ? formatDateISO(m.valid_to) : "—"}</TableCell>
-                  <TableCell mono className="text-xs">{formatDateISO(m.valid_from)}</TableCell>
+                  <TableCell align="right" mono className="text-xs">{m.valid_to ? formatDateISO(m.valid_to) : "—"}</TableCell>
+                  <TableCell align="right" mono className="text-xs">{formatDateISO(m.valid_from)}</TableCell>
                 </TableRow>
               ))}
               {!props.removedErrMessage && !props.removed.length && (
@@ -781,33 +794,35 @@ export function PlaylistTracksSectionClient(props: {
         className="rounded-xl border sb-panel p-3"
         style={{ borderColor: "var(--sb-border)" }}
       >
-        <summary className="cursor-pointer select-none">
+        <summary className="list-none cursor-pointer select-none [&::-webkit-details-marker]:hidden">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-2">
-              <span className="mt-0.5 flex-shrink-0 text-xs opacity-60">▸</span>
+              <span aria-hidden="true" className="sb-details-chevron mt-0.5 flex-shrink-0 text-xs opacity-60">▸</span>
               <div className="flex items-center gap-2">
                 <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">Artists in playlist</div>
-                <button
+                <IconButton
                   type="button"
+                  size="xs"
                   onClick={(ev) => {
                     ev.preventDefault();
                     ev.stopPropagation();
                     exportArtists();
                   }}
-                  className="inline-flex items-center justify-center p-0 transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  variant="ghost"
+                  className="h-7 w-7 shrink-0 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
                   title="Download as CSV"
                   aria-label="Download as CSV"
                   style={{ color: "var(--sb-muted)" }}
                 >
                   <Download className="h-3.5 w-3.5" />
-                </button>
+                </IconButton>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
               {artistsOpen ? (
                 <div className="text-xs" style={{ color: "var(--sb-muted)" }}>
-                  From &ldquo;Tracks currently in playlist&rdquo; table
+                  Among the top 200 tracks
                 </div>
               ) : null}
             </div>
@@ -904,11 +919,11 @@ export function PlaylistTracksSectionClient(props: {
                 <TableCell numeric className="font-medium">
                   {formatInt(a.tracks)}
                 </TableCell>
-                <TableCell numeric className="font-medium" style={numberStyle}>
+                <TableCell numeric className="font-medium">
                   {mode === "revenue" ? formatUsd(a.value_total) : formatInt(a.value_total)}
                 </TableCell>
-                <TableCell numeric className="font-medium" style={numberStyle}>
-                  {mode === "revenue" ? formatUsd(a.value_daily) : formatInt(a.value_daily)}
+                <TableCell numeric className="font-medium" style={{ color: formatPlaylistDirection(a.value_daily).color }}>
+                  {formatPlaylistDirection(a.value_daily, mode === "revenue" ? formatUsd : formatInt).text}
                 </TableCell>
               </TableRow>
             ))}

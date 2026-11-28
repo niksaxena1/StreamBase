@@ -83,6 +83,7 @@ async function rpcRemovedTracks(svc: SupabaseClient, args: { playlistKey: string
 
 export async function PlaylistTracksSection(props: {
   playlistKey: string;
+  membershipCount: number | null;
   latestRunDate: string | null;
   prevRunDate: string | null;
   /**
@@ -97,6 +98,7 @@ export async function PlaylistTracksSection(props: {
     return (
       <PlaylistTracksSectionClient
         playlistKey={props.playlistKey}
+        membershipCount={props.membershipCount}
         latestRunDate={props.latestRunDate}
         currentRows={[]}
         addedLast7Days={[]}
@@ -243,6 +245,7 @@ export async function PlaylistTracksSection(props: {
   return (
     <PlaylistTracksSectionClient
       playlistKey={props.playlistKey}
+      membershipCount={props.membershipCount}
       latestRunDate={props.latestRunDate}
       currentRows={currentRowsWithRelease}
       addedLast7Days={addedLast7DaysWithRelease}

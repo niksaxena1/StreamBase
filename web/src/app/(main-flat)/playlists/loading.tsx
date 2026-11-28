@@ -1,7 +1,7 @@
 import { ListMusic } from "lucide-react";
 
 import { PageHeader } from "@/components/shell/PageHeader";
-import { ChartSkeleton, Skeleton, StatCardSkeleton, TableSkeleton } from "@/components/ui/Skeleton";
+import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
 
 export default function PlaylistsLoading() {
   return (
@@ -22,16 +22,21 @@ export default function PlaylistsLoading() {
         }
       />
       <Skeleton className="h-9 w-full max-w-md rounded-lg" />
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCardSkeleton />
-        <StatCardSkeleton />
-        <StatCardSkeleton />
-        <StatCardSkeleton />
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        {[0, 1].map((card) => (
+          <div key={card} className="sb-card p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-2">
+                <Skeleton className="h-3 w-32" />
+                <Skeleton className="h-9 w-40" />
+              </div>
+              <Skeleton className="h-7 w-16 rounded-full" />
+            </div>
+            <Skeleton className="mt-2 h-[220px] w-full rounded-lg" />
+          </div>
+        ))}
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <ChartSkeleton height={220} />
-        <TableSkeleton rows={5} cols={6} />
-      </div>
+      <TableSkeleton rows={5} cols={6} />
     </div>
   );
 }

@@ -371,7 +371,7 @@ async function PlaylistsPageContent({
           overrideAnnotations={[]}
           datasetMode="competitor"
         />
-        <CompetitorCurrentTracksTable rows={currentTrackRows} />
+        <CompetitorCurrentTracksTable key={effectivePlaylistKey} rows={currentTrackRows} />
         <PlaylistHistory30dDetails rows={hist as unknown as PlaylistHistoryRow[]} />
       </div>
     );
@@ -902,6 +902,7 @@ async function PlaylistsPageContent({
         >
           <PlaylistTracksSection
             playlistKey={playlistKey}
+            membershipCount={playlistTrackCountNumeric}
             latestRunDate={latestDate}
             prevRunDate={prevDate}
             cacheBuster={latestSourceRunId}

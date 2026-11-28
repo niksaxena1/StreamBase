@@ -51,9 +51,9 @@ export function PlaylistDashboardControls(props: {
   return (
     <FilterBar
       left={
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-col items-stretch gap-2 sm:flex-row sm:items-center">
           <div className="shrink-0 text-xs font-medium">Playlist</div>
-          <div className="sb-ring w-full min-w-[280px] max-w-[400px] rounded-xl bg-black/10 px-2.5 py-1.5 dark:bg-white/10">
+          <div className="sb-ring w-full min-w-0 max-w-[400px] rounded-xl bg-black/10 px-2.5 py-1.5 dark:bg-white/10">
             <Combobox
               ariaLabel="Select playlist"
               value={props.playlistKey}
