@@ -15,6 +15,7 @@ import { CACHE_TTL_1H, HOME_SCATTER_HARD_CAP } from "@/lib/constants";
 import { getRollbackDate, rollbackDataDateToRunDate } from "@/lib/rollback";
 import { SOT_DATA_LAG_DAYS, addDaysISO, dataDateFromRunDate } from "@/lib/sotDates";
 import { cachedQuery } from "@/lib/supabase/cache";
+import { loadHomeAnnotationMemberships } from "@/lib/home/homeAnnotationMemberships";
 import { fetchPagesUpTo } from "@/lib/library/paging";
 import { createPageScheduler, fetchOrderedPages, type PageScheduler } from "@/lib/supabase/orderedPages";
 import { supabaseService } from "@/lib/supabase/service";
@@ -1152,6 +1153,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
     return { selectedDataDate, scatter };
   })();
 
+  let annotationMembershipError: string | null = null;
   const overrideAnnotationsPromise: Promise<ManualOverrideAnnotation[]> = (async () => {
     if (datasetMode === "competitor" || diagnosticsOnly) return [];
     const hist = ((history as PlaylistDailyStatsRow[] | null) ?? []) as PlaylistDailyStatsRow[];
@@ -1180,24 +1182,13 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
 
     const metaPromise = fetchTrackMetaByIsrc(svc, isrcs);
 
-    const membershipPlaylistKeys =
-      playlistKey === "all_catalog" ? (["releases", "ext"] as const) : ([playlistKey] as const);
+    const membershipPromise = loadHomeAnnotationMemberships({ svc, playlistKey, startRunDate, endRunDate, isrcs });
 
-    const membershipPromise = cachedQuery(
-      async () =>
-        await svc
-          .from("playlist_memberships")
-          .select("playlist_key,isrc,valid_from,valid_to")
-          .in("playlist_key", [...membershipPlaylistKeys])
-          .in("isrc", isrcs)
-          .lte("valid_from", endRunDate)
-          .or(`valid_to.is.null,valid_to.gte.${startRunDate}`)
-          .limit(5000),
-      `home-memberships-for-overrides-${playlistKey}-${startRunDate}-${endRunDate}-${isrcs.length}`,
-      CACHE_TTL_1H,
-    );
-
-    const [metaByIsrc, { data: membershipRowsRaw }] = await Promise.all([metaPromise, membershipPromise]);
+    const [metaByIsrc, { data: membershipRowsRaw, error: membershipError }] = await Promise.all([metaPromise, membershipPromise]);
+    if (membershipError) {
+      annotationMembershipError = `Annotation membership data unavailable: ${membershipError.message}`;
+      return [];
+    }
 
     const membershipRows = (membershipRowsRaw ?? []) as PlaylistMembershipRow[];
     const membershipsByIsrc = new Map<string, PlaylistMembershipRow[]>();
@@ -1265,7 +1256,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
     history: (history as PlaylistDailyStatsRow[] | null) ?? [],
     entityHistory,
     playlistImageUrl: headerPlaylistImageUrl,
-    historyErrorMessage: historyErr?.message ?? null,
+    historyErrorMessage: [historyErr?.message, annotationMembershipError].filter(Boolean).join("; ") || null,
     trackScatterPoints: scatter.points,
     trackScatterErrorMessage: scatter.errorMessage,
     trackScatterDataDate: selectedDataDate,

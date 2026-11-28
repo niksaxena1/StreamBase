@@ -1,5 +1,8 @@
 "use client";
 
+import { directionColor, formatDirection } from "@/lib/directionFormat";
+import { useChartEntrance } from "@/lib/home/useChartEntrance";
+import { Chip, ChipGroup } from "@/components/ui/Chip";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import Link from "@/components/shell/RouteLink";
@@ -47,16 +50,6 @@ type ViewMode = "total" | "daily";
 type FilterMode = "all" | "artist" | "collector" | "playlist";
 
 const SECTION_TITLE = "STREAM CONCENTRATION";
-
-const HEADER_PILL_ACTIVE = "bg-black text-white dark:bg-white dark:text-black";
-const HEADER_PILL_IDLE = "text-black/70 hover:bg-white/70 dark:text-white/70 dark:hover:bg-white/20";
-
-function headerPill(active: boolean): string {
-  return [
-    "rounded-full px-2.5 py-1.5 text-[11px] font-medium transition",
-    active ? HEADER_PILL_ACTIVE : HEADER_PILL_IDLE,
-  ].join(" ");
-}
 
 function PlaylistMembershipCell({ playlists }: { playlists: TrackMemberPlaylist[] }) {
   if (!playlists.length) {
@@ -173,6 +166,7 @@ export function HomeConcentrationSection(props: {
   const [playlistIsrcs, setPlaylistIsrcs] = useState<Set<string> | null>(null);
   const [playlistLoading, setPlaylistLoading] = useState(false);
   const [showCurveModal, setShowCurveModal] = useState(false);
+  const animateEntrance = useChartEntrance(showCurveModal && !props.trackScatterLoading && props.trackScatterPoints.length > 0);
   // Distro/ISRC column toggle (default: show distro), same pattern as /catalog top-track tables.
   const [showIsrcInDistroCol, setShowIsrcInDistroCol] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
@@ -418,22 +412,17 @@ export function HomeConcentrationSection(props: {
   const chromeColor = useAccentChrome
     ? "var(--sb-accent)"
     : isRevenue
-      ? "#10b981"
+      ? "var(--sb-revenue)"
       : "var(--sb-positive)";
   const chromeTint = (pct: number) =>
     useAccentChrome
       ? `color-mix(in srgb, var(--sb-accent) ${pct}%, transparent)`
       : isRevenue
-        ? `color-mix(in srgb, #10b981 ${pct}%, transparent)`
+        ? `color-mix(in srgb, var(--sb-revenue) ${pct}%, transparent)`
         : `color-mix(in srgb, var(--sb-positive) ${pct}%, transparent)`;
   const thresholdChartColor = useAccentChrome ? colors.accent : colors.positive;
   const formatValue = (streams: number) =>
     isRevenue ? formatUsd(streams * streamPayoutPerStreamUsd) : formatInt(streams);
-  const valueStyle = isRevenue
-    ? ({ color: "#10b981" } as const)
-    : useAccentChrome
-      ? ({ color: "var(--sb-accent)" } as const)
-      : ({ color: "var(--sb-positive)" } as const);
   const valueClass = "font-medium";
 
   const concentrationValueLabel = useMemo(() => {
@@ -603,14 +592,10 @@ export function HomeConcentrationSection(props: {
                 onMouseDown={(ev) => ev.stopPropagation()}
                 onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); }}
               >
-                <div className="sb-ring flex items-center gap-0.5 rounded-full bg-white/60 p-0.5 dark:bg-white/10">
-                  <button type="button" onClick={() => setViewMode("total")} className={headerPill(viewMode === "total")}>
-                    TOTAL
-                  </button>
-                  <button type="button" onClick={() => setViewMode("daily")} className={headerPill(viewMode === "daily")}>
-                    DAILY
-                  </button>
-                </div>
+                <ChipGroup segmented aria-label="Concentration basis">
+                    <Chip segmented selected={viewMode === "total"} onClick={() => setViewMode("total")}>TOTAL</Chip>
+                    <Chip segmented selected={viewMode === "daily"} onClick={() => setViewMode("daily")}>DAILY</Chip>
+                  </ChipGroup>
 
                 <ConcentrationFilterPicker
                   artists={artists}
@@ -850,8 +835,8 @@ export function HomeConcentrationSection(props: {
                           <span className="text-xs opacity-30" style={{ color: "var(--sb-muted)" }}>—</span>
                         )}
                       </TableCell>
-                      <TableCell numeric className={valueClass} style={valueStyle}>
-                        {viewMode === "daily" ? `+${formatValue(val)}` : formatValue(val)}
+                      <TableCell numeric className={valueClass} style={{ color: viewMode === "daily" ? directionColor(val) : "var(--sb-text)" }}>
+                        {viewMode === "daily" ? formatDirection(val, formatValue) : formatValue(val)}
                       </TableCell>
                       <TableCell numeric className="text-xs font-mono" style={{ color: "var(--sb-muted)", opacity: 0.7 }}>
                         {sharePct.toFixed(1)}%
@@ -880,14 +865,10 @@ export function HomeConcentrationSection(props: {
           filterMode === "playlist" && selectedPlaylistName ? selectedPlaylistName : null,
         ].filter(Boolean).join(" · ")}
         headerCenter={
-          <div className="sb-ring flex items-center gap-0.5 rounded-full bg-white/60 p-0.5 dark:bg-white/10">
-            <button type="button" onClick={() => setViewMode("total")} className={headerPill(viewMode === "total")}>
-              TOTAL
-            </button>
-            <button type="button" onClick={() => setViewMode("daily")} className={headerPill(viewMode === "daily")}>
-              DAILY
-            </button>
-          </div>
+          <ChipGroup segmented aria-label="Concentration basis">
+                    <Chip segmented selected={viewMode === "total"} onClick={() => setViewMode("total")}>TOTAL</Chip>
+                    <Chip segmented selected={viewMode === "daily"} onClick={() => setViewMode("daily")}>DAILY</Chip>
+                  </ChipGroup>
         }
         maxWidthClassName="max-w-2xl"
       >
@@ -954,6 +935,7 @@ export function HomeConcentrationSection(props: {
 
                 {/* Perfect equality line (diagonal) */}
                 <Area
+                  isAnimationActive={false}
                   dataKey={() => null}
                   stroke="none"
                   fill="none"
@@ -966,7 +948,9 @@ export function HomeConcentrationSection(props: {
                   strokeWidth={2}
                   fill="url(#lorenzFill)"
                   dot={false}
-                  animationDuration={400}
+                  isAnimationActive={animateEntrance}
+                  animationDuration={220}
+                  animationEasing="ease-out"
                 />
 
                 {/* Threshold reference lines */}

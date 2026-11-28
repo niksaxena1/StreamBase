@@ -1,5 +1,6 @@
 "use client";
 
+import { directionColor, formatDirection } from "@/lib/directionFormat";
 import { useEffect, useMemo, useState } from "react";
 import Link from "@/components/shell/RouteLink";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
@@ -23,16 +24,11 @@ type SortKey = "track_count" | "weekday_avg" | "sat_dip_pct" | "sun_dip_pct" | "
 type ViewMode = "artists" | "tracks";
 
 function dipColor(pct: number | null): React.CSSProperties {
-  if (pct == null) return { color: "var(--sb-muted)" };
-  if (pct <= -15) return { color: "#ef4444" }; // red-500
-  if (pct <= -5) return { color: "#f97316" };  // orange-500
-  if (pct >= 5) return { color: "#22c55e" };   // green-500
-  return { color: "var(--sb-muted)" };
+  return { color: directionColor(pct) };
 }
 
 function formatDip(pct: number | null): string {
-  if (pct == null) return "—";
-  return `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`;
+  return formatDirection(pct, n => `${n.toFixed(1)}%`);
 }
 
 export function HomeWeekendDipsSection(props: {
@@ -110,8 +106,8 @@ export function HomeWeekendDipsSection(props: {
   if (!showWeekendDip || metric === "tracks") return null;
   const hasEnoughHistory = props.hasEnoughHistory ?? true;
 
-  const metricValueClass = metric === "revenue" ? "font-medium" : "sb-positive font-medium";
-  const metricValueStyle = metric === "revenue" ? ({ color: "#10b981" } as const) : undefined;
+  const metricValueClass = "font-medium";
+  const metricValueStyle = { color: "var(--sb-text)" };
   const formatMetricValue = (weekdayAvgStreams: number) => {
     if (metric === "revenue") return formatUsd(weekdayAvgStreams * streamPayoutPerStreamUsd);
     return formatInt(Math.round(weekdayAvgStreams));
@@ -192,7 +188,7 @@ export function HomeWeekendDipsSection(props: {
               className={[
                 "text-xs pl-2 pr-6 py-1 rounded w-24",
                 "bg-white/20 dark:bg-white/10",
-                "border border-white/10",
+                "border border-[color:var(--sb-border)]",
                 "outline-none focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0",
               ].join(" ")}
               style={{ color: "var(--sb-text)" }}

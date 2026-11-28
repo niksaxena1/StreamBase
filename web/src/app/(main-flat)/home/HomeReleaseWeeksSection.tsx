@@ -1,5 +1,6 @@
 "use client";
 
+import { getChartColor, useThemeColors } from "@/components/charts/useThemeColors";
 import { Fragment, useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { ChartCsvDownloadButton } from "@/components/charts/ChartCsvDownloadButton";
 import { EmptyState, GlassTable, TableCell, TableRow } from "@/components/ui/GlassTable";
@@ -93,6 +94,8 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
 }
 
 export function HomeReleaseWeeksSection() {
+  const colors = useThemeColors();
+  const warningColor = getChartColor("warning", colors);
   const [open, setOpen] = useState(false);
   const [compare, setCompare] = useState(false);
   const [ready, setReady] = useState(false);
@@ -381,9 +384,9 @@ export function HomeReleaseWeeksSection() {
               {grouped.resets.length > 0 ? (
                 <div
                   className="mt-3 rounded-lg border p-3"
-                  style={{ borderColor: "color-mix(in srgb, #f59e0b 35%, transparent)", background: "color-mix(in srgb, #f59e0b 6%, transparent)" }}
+                  style={{ borderColor: `color-mix(in srgb, ${warningColor} 35%, transparent)`, background: `color-mix(in srgb, ${warningColor} 6%, transparent)` }}
                 >
-                  <div className="mb-2 text-[11px] font-medium uppercase tracking-wider" style={{ color: "#f59e0b" }}>
+                  <div className="mb-2 text-[11px] font-medium uppercase tracking-wider" style={{ color: warningColor }}>
                     Counter resets · not counted in the totals
                   </div>
                   <div className="space-y-1.5">
@@ -394,7 +397,7 @@ export function HomeReleaseWeeksSection() {
                           <span className="font-medium">{track.artist_names?.join(", ") || "—"} – {track.name ?? "—"}</span>
                           <span className="ml-1.5 font-mono text-[10px] opacity-40">{track.isrc}</span>
                         </div>
-                        <span className={`font-semibold ${num}`} style={{ color: "#ef4444" }}>{formatInt(drop)}</span>
+                        <span className={`font-semibold ${num}`} style={{ color: "var(--sb-negative, var(--sb-error))" }}>{formatInt(drop)}</span>
                         <span className="w-14 text-right opacity-50">{dataDate ? prettyDate(dataDate, { year: false }) : ""}</span>
                       </div>
                     ))}

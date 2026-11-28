@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useDeferredValue } from "react";
+import { Chip, ChipGroup } from "@/components/ui/Chip";
 import { Calendar, Search, X } from "lucide-react";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
 
@@ -217,56 +218,14 @@ export function HomeScatterSection(props: {
                   ? "X: total revenue • Y: daily revenue"
                   : "X: total streams • Y: daily streams"}
               </div>
-              {/* Tracks / Artists toggle */}
-              <div className="flex items-center rounded-full bg-black/5 p-0.5 dark:bg-white/10">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setScatterView("tracks");
-                    setScatterFocusIsrc(null);
-                    setScatterFocusArtistId(null);
-                    setScatterQuery("");
-                  }}
-                  className={[
-                    "rounded-full px-2 py-1 text-[11px] font-medium transition",
-                    scatterView === "tracks"
-                      ? "bg-black text-white dark:bg-white dark:text-black"
-                      : "text-black/70 hover:bg-white/50 dark:text-white/70 dark:hover:bg-white/20",
-                  ].join(" ")}
-                >
-                  Tracks
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setScatterView("artists");
-                    setScatterFocusIsrc(null);
-                    setScatterFocusArtistId(null);
-                    setScatterQuery("");
-                  }}
-                  className={[
-                    "rounded-full px-2 py-1 text-[11px] font-medium transition",
-                    scatterView === "artists"
-                      ? "bg-black text-white dark:bg-white dark:text-black"
-                      : "text-black/70 hover:bg-white/50 dark:text-white/70 dark:hover:bg-white/20",
-                  ].join(" ")}
-                >
-                  Artists
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => setScatterLogScale((v) => !v)}
-                className={[
-                  "rounded-full px-2 py-1 text-[11px] font-medium transition",
-                  scatterLogScale
-                    ? "bg-black text-white dark:bg-white dark:text-black"
-                    : "text-black/70 hover:bg-white/70 dark:text-white/70 dark:hover:bg-white/20",
-                ].join(" ")}
-                title={scatterLogScale ? "Switch to linear scale" : "Switch to log scale"}
-              >
-                {scatterLogScale ? "Log" : "Linear"}
-              </button>
+              <ChipGroup segmented aria-label="Scatter grouping">
+                <Chip segmented selected={scatterView === "tracks"} onClick={() => { setScatterView("tracks"); setScatterFocusIsrc(null); setScatterFocusArtistId(null); setScatterQuery(""); }}>Tracks</Chip>
+                <Chip segmented selected={scatterView === "artists"} onClick={() => { setScatterView("artists"); setScatterFocusIsrc(null); setScatterFocusArtistId(null); setScatterQuery(""); }}>Artists</Chip>
+              </ChipGroup>
+              <ChipGroup segmented aria-label="Scatter scale">
+                <Chip segmented selected={!scatterLogScale} onClick={() => setScatterLogScale(false)}>Linear</Chip>
+                <Chip segmented selected={scatterLogScale} onClick={() => setScatterLogScale(true)}>Log</Chip>
+              </ChipGroup>
               {scatterView === "tracks" && scatterLogScale ? (
                 <button
                   type="button"
@@ -317,8 +276,9 @@ export function HomeScatterSection(props: {
 
       {openScatter && <div className="mt-3">
         {props.trackScatterErrorMessage ? (
-          <Alert variant="error" title="Track scatter query error">
+          <Alert variant="error" title="Data unavailable">
             {props.trackScatterErrorMessage}
+            <button type="button" className="sb-control ml-2 rounded px-2 py-1 underline focus-visible:ring-2 focus-visible:ring-[var(--sb-accent)]" onClick={onRequestScatterData}>Retry</button>
           </Alert>
         ) : null}
 

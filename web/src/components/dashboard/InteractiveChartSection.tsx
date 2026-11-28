@@ -15,6 +15,9 @@ import { filterDailySeriesFromIsoDate, downsampleSeries } from "@/components/cha
 import { buildDailyExportRows } from "@/components/charts/aggregateSeries";
 import { useChartViewport } from "@/components/charts/useChartViewport";
 
+import { directionColor } from "@/lib/directionFormat";
+import { continuousSparklineValues } from "@/lib/home/sparklineSeries";
+
 type ChartData = {
   date: string;
   value: number | null;
@@ -31,8 +34,8 @@ type ManualOverrideAnnotation = {
 type InteractiveChartSectionProps = {
   dailyStreamsData: ChartData[];
   totalStreamsData: ChartData[];
-  dailyStreamsValue: number;
-  totalStreamsValue: number;
+  dailyStreamsValue: number | null;
+  totalStreamsValue: number | null;
   rangeDays: number;
   dailyTitle?: string;
   totalTitle?: string;
@@ -121,22 +124,12 @@ export function InteractiveChartSection({
   }, [totalStreamsData, chartStartDateIso, adaptiveHistory]);
 
   const totalTrend = useMemo(
-    () =>
-      totalFiltered
-        .map((d) => (Number.isFinite(Number(d.value)) ? Number(d.value) : null))
-        .filter((n): n is number => n !== null)
-        .slice(0, 30)
-        .reverse(),
+    () => continuousSparklineValues(totalFiltered),
     [totalFiltered],
   );
 
   const dailyTrend = useMemo(
-    () =>
-      dailyFiltered
-        .map((d) => (Number.isFinite(Number(d.value)) ? Number(d.value) : null))
-        .filter((n): n is number => n !== null)
-        .slice(0, 30)
-        .reverse(),
+    () => continuousSparklineValues(dailyFiltered),
     [dailyFiltered],
   );
 
@@ -176,13 +169,14 @@ export function InteractiveChartSection({
       {/* KPI Row */}
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <button
+          aria-pressed={selectedChart === "total"}
           onClick={() => setSelectedChart("total")}
-          className="w-full text-left transition-opacity hover:opacity-80 focus:outline-none"
+          className="w-full rounded-[var(--sb-radius)] text-left hover:opacity-80 active:scale-[0.99] motion-reduce:active:scale-100 transition-transform duration-[140ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sb-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--sb-bg)]"
           type="button"
         >
           <StatCard
             title={totalTitle}
-            value={<AnimatedCounter value={totalStreamsValue} format={valueFormat} />}
+            value={totalStreamsValue != null && Number.isFinite(totalStreamsValue) ? <AnimatedCounter value={totalStreamsValue} format={valueFormat} /> : <span style={{ color: "var(--sb-muted)" }}>—</span>}
             subtitle="Lifetime"
             accent={selectedChart === "total"}
             accentColor={statRingColor}
@@ -191,18 +185,18 @@ export function InteractiveChartSection({
           />
         </button>
         <button
+          aria-pressed={selectedChart === "daily"}
           onClick={() => setSelectedChart("daily")}
-          className="w-full text-left transition-opacity hover:opacity-80 focus:outline-none"
+          className="w-full rounded-[var(--sb-radius)] text-left hover:opacity-80 active:scale-[0.99] motion-reduce:active:scale-100 transition-transform duration-[140ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sb-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--sb-bg)]"
           type="button"
         >
           <StatCard
             title={dailyTitle}
-            value={<AnimatedCounter value={dailyStreamsValue} format={valueFormat} />}
+            value={<span style={{ color: directionColor(dailyStreamsValue) }}>{dailyStreamsValue != null && Number.isFinite(dailyStreamsValue) && dailyStreamsValue !== 0 ? <AnimatedCounter value={dailyStreamsValue} format={valueFormat} /> : "—"}</span>}
             subtitle={`${rangeDays}d view`}
             accent={selectedChart === "daily"}
             accentColor={statRingColor}
             sparklineColor={sparklineColor}
-            trend="up"
             trendData={dailyTrend}
           />
         </button>
@@ -241,16 +235,10 @@ export function InteractiveChartSection({
             annotations={annotations}
             adaptiveView={adaptiveHistory ? currentView : undefined}
             firstLiveDateIso={firstLiveDateIso}
-            adaptiveRootLabel="All time"
+            adaptiveRootLabel="Loaded history"
             onNeedMoreData={onNeedMoreData}
           />
         </div>
-
-        {/* Decorative background glow (subtle) */}
-        <div
-          className="pointer-events-none absolute -right-14 -top-14 h-40 w-40 rounded-full opacity-15 blur-3xl"
-          style={{ background: "var(--sb-accent)" }}
-        />
       </SpotlightCard>
     </>
   );

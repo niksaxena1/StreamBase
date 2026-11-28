@@ -1,5 +1,6 @@
 "use client";
 
+import { directionColor, formatDirection, nullableMetricValue } from "@/lib/directionFormat";
 import Link from "@/components/shell/RouteLink";
 import { useEffect, useMemo, useState, useDeferredValue } from "react";
 import { Search, Settings, X } from "lucide-react";
@@ -100,8 +101,8 @@ export function HomeDailyDistributionSection(props: {
     const out: TrackStreamsXYPoint[] = [];
 
     for (const p of props.trackScatterPoints ?? []) {
-      const daily = Number(p?.daily_streams_delta ?? 0);
-      if (!Number.isFinite(daily) || daily < 0) continue;
+      const daily = nullableMetricValue(p.daily_streams_delta);
+      if (daily == null || !Number.isFinite(daily) || daily < 0) continue;
       const inBucket = bucket.max === null ? daily >= bucket.min : daily >= bucket.min && daily < bucket.max;
       if (!inBucket) continue;
 
@@ -128,8 +129,8 @@ export function HomeDailyDistributionSection(props: {
     artist_id: string | null;
     artist_name: string;
     track_count: number;
-    total_streams_cumulative: number;
-    daily_streams_delta: number;
+    total_streams_cumulative: number | null;
+    daily_streams_delta: number | null;
   };
 
   // Drill-down artists — aggregate daily streams per artist, then filter by aggregate
@@ -154,16 +155,16 @@ export function HomeDailyDistributionSection(props: {
         const existing = map.get(key);
         if (existing) {
           existing.track_count += 1;
-          existing.total_streams_cumulative += Number(p?.total_streams_cumulative ?? 0) || 0;
-          existing.daily_streams_delta += Number(p?.daily_streams_delta ?? 0) || 0;
+          existing.total_streams_cumulative = existing.total_streams_cumulative != null && nullableMetricValue(p.total_streams_cumulative) != null ? existing.total_streams_cumulative + p.total_streams_cumulative! : null;
+          existing.daily_streams_delta = existing.daily_streams_delta != null && nullableMetricValue(p.daily_streams_delta) != null ? existing.daily_streams_delta + p.daily_streams_delta! : null;
         } else {
           map.set(key, {
             key,
             artist_id: id ? String(id) : null,
             artist_name: label || (id ? String(id) : "Unknown artist"),
             track_count: 1,
-            total_streams_cumulative: Number(p?.total_streams_cumulative ?? 0) || 0,
-            daily_streams_delta: Number(p?.daily_streams_delta ?? 0) || 0,
+            total_streams_cumulative: nullableMetricValue(p.total_streams_cumulative),
+            daily_streams_delta: nullableMetricValue(p.daily_streams_delta),
           });
         }
       }
@@ -173,6 +174,7 @@ export function HomeDailyDistributionSection(props: {
     let out: DailyDistDrillArtistRow[] = [];
     for (const [, agg] of map) {
       const aggDaily = agg.daily_streams_delta;
+      if (aggDaily == null) continue;
       const inBucket = bucket.max === null ? aggDaily >= bucket.min : aggDaily >= bucket.min && aggDaily < bucket.max;
       if (!inBucket) continue;
       out.push(agg);
@@ -185,8 +187,8 @@ export function HomeDailyDistributionSection(props: {
 
     const payout = streamPayoutPerStreamUsd;
     out.sort((a, b) => {
-      const da = metric === "revenue" ? a.daily_streams_delta * payout : a.daily_streams_delta;
-      const db = metric === "revenue" ? b.daily_streams_delta * payout : b.daily_streams_delta;
+      const da = metric === "revenue" ? (a.daily_streams_delta ?? 0) * payout : (a.daily_streams_delta ?? 0);
+      const db = metric === "revenue" ? (b.daily_streams_delta ?? 0) * payout : (b.daily_streams_delta ?? 0);
       if (db !== da) return db - da;
       return a.artist_name.localeCompare(b.artist_name);
     });
@@ -392,18 +394,19 @@ export function HomeDailyDistributionSection(props: {
               {drillTrackPageItems.map((p) => {
                 const title = String(p?.name ?? "").trim() || String(p?.isrc ?? "");
                 const artists = (p?.artist_names ?? []).filter(Boolean);
-                const totalStreams = Number(p?.total_streams_cumulative ?? 0);
-                const dailyStreams = Number(p?.daily_streams_delta ?? 0);
-                const totalValue = metric === "revenue" ? totalStreams * streamPayoutPerStreamUsd : totalStreams;
-                const dailyValue = metric === "revenue" ? dailyStreams * streamPayoutPerStreamUsd : dailyStreams;
-                const cls = metric === "revenue" ? "font-medium" : "sb-positive font-medium";
+                const identity = p.name?.trim() ? `${artists.join(", ") || "Unknown artist"} – ${title} (${p.isrc})` : p.isrc;
+                const totalStreams = nullableMetricValue(p.total_streams_cumulative);
+                const dailyStreams = nullableMetricValue(p.daily_streams_delta);
+                const totalValue = nullableMetricValue(totalStreams, metric === "revenue" ? streamPayoutPerStreamUsd : 1);
+                const dailyValue = nullableMetricValue(dailyStreams, metric === "revenue" ? streamPayoutPerStreamUsd : 1);
+                const cls = "font-medium";
                 return (
                   <TableRow key={p.isrc}>
-                    <TableCell className="min-w-[260px]">
+                    <TableCell className="min-w-[260px] max-w-[28rem]">
                       <div className="flex items-center gap-2">
-                        {p.album_image_url ? <PreviewableArtwork src={p.album_image_url} alt="" width={36} height={36} className="h-9 w-9 rounded-md object-cover sb-ring" label={title} /> : <div className="h-9 w-9 rounded-md sb-ring bg-white/60 dark:bg-white/10" />}
+                        {p.album_image_url ? <PreviewableArtwork src={p.album_image_url} alt="" width={36} height={36} className="h-9 w-9 shrink-0 rounded-md object-cover sb-ring" label={title} /> : <div className="h-9 w-9 shrink-0 rounded-md sb-ring bg-white/60 dark:bg-white/10" />}
                         <div className="min-w-0">
-                          <Link href={`/catalog?isrc=${encodeURIComponent(p.isrc)}`} className="block truncate text-sm font-medium hover:underline" style={{ color: "var(--sb-text)" }} title={p.isrc}>{title}</Link>
+                          <Link href={`/catalog?isrc=${encodeURIComponent(p.isrc)}`} className="block max-w-[28rem] truncate text-sm font-medium hover:underline" style={{ color: "var(--sb-text)" }} title={identity}>{identity}</Link>
                           <div className="truncate text-[11px] opacity-70" style={{ color: "var(--sb-muted)" }}>
                             <CopyableIsrc isrc={p.isrc} className="font-mono" />
                           </div>
@@ -425,8 +428,8 @@ export function HomeDailyDistributionSection(props: {
                     <TableCell className="whitespace-nowrap text-sm font-mono opacity-70" style={{ color: "var(--sb-muted)" }}>
                       {formatDateISO((p as any)?.release_date ?? null)}
                     </TableCell>
-                    <TableCell numeric className={cls} style={metric === "revenue" ? { color: "#10b981" } : undefined}>{metric === "revenue" ? formatUsd(dailyValue) : formatInt(dailyValue)}</TableCell>
-                    <TableCell numeric className={cls} style={metric === "revenue" ? { color: "#10b981" } : undefined}>{metric === "revenue" ? formatUsd(totalValue) : formatInt(totalValue)}</TableCell>
+                    <TableCell numeric className={cls} style={{ color: directionColor(dailyValue) }}>{formatDirection(dailyValue, metric === "revenue" ? formatUsd : formatInt)}</TableCell>
+                    <TableCell numeric className={cls} style={{ color: "var(--sb-text)" }}>{metric === "revenue" ? formatUsd(totalValue) : formatInt(totalValue)}</TableCell>
                   </TableRow>
                 );
               })}
@@ -435,15 +438,15 @@ export function HomeDailyDistributionSection(props: {
           ) : (
             <GlassTable headers={[{ label: "Artist" }, { label: "Tracks", align: "right" }, { label: metric === "revenue" ? "Daily Revenue" : "Daily Streams", align: "right" }, { label: metric === "revenue" ? "Total Revenue" : "Total Streams", align: "right" }]} maxBodyHeightClassName="max-h-[60vh] overflow-auto">
               {drillArtistPageItems.map((a) => {
-                const totalStreams = Number(a.total_streams_cumulative ?? 0);
-                const dailyStreams = Number(a.daily_streams_delta ?? 0);
-                const totalValue = metric === "revenue" ? totalStreams * streamPayoutPerStreamUsd : totalStreams;
-                const dailyValue = metric === "revenue" ? dailyStreams * streamPayoutPerStreamUsd : dailyStreams;
-                const cls = metric === "revenue" ? "font-medium" : "sb-positive font-medium";
+                const totalStreams = nullableMetricValue(a.total_streams_cumulative);
+                const dailyStreams = nullableMetricValue(a.daily_streams_delta);
+                const totalValue = nullableMetricValue(totalStreams, metric === "revenue" ? streamPayoutPerStreamUsd : 1);
+                const dailyValue = nullableMetricValue(dailyStreams, metric === "revenue" ? streamPayoutPerStreamUsd : 1);
+                const cls = "font-medium";
                 const imageUrl = a.artist_id ? (dailyDistDrillArtistImagesById?.get(a.artist_id) ?? null) : null;
                 return (
                   <TableRow key={a.key}>
-                    <TableCell className="min-w-[260px]">
+                    <TableCell className="min-w-[260px] max-w-[28rem]">
                       <div className="flex items-center gap-2">
                         {imageUrl ? <PreviewableArtwork src={imageUrl} alt="" width={36} height={36} className="h-9 w-9 rounded-full object-cover sb-ring" label={a.artist_name} /> : <div className="h-9 w-9 rounded-full sb-ring bg-white/60 dark:bg-white/10" />}
                         <div className="min-w-0">
@@ -453,8 +456,8 @@ export function HomeDailyDistributionSection(props: {
                       </div>
                     </TableCell>
                     <TableCell numeric className="font-medium">{formatInt(a.track_count)}</TableCell>
-                    <TableCell numeric className={cls} style={metric === "revenue" ? { color: "#10b981" } : undefined}>{metric === "revenue" ? formatUsd(dailyValue) : formatInt(dailyValue)}</TableCell>
-                    <TableCell numeric className={cls} style={metric === "revenue" ? { color: "#10b981" } : undefined}>{metric === "revenue" ? formatUsd(totalValue) : formatInt(totalValue)}</TableCell>
+                    <TableCell numeric className={cls} style={{ color: directionColor(dailyValue) }}>{formatDirection(dailyValue, metric === "revenue" ? formatUsd : formatInt)}</TableCell>
+                    <TableCell numeric className={cls} style={{ color: "var(--sb-text)" }}>{metric === "revenue" ? formatUsd(totalValue) : formatInt(totalValue)}</TableCell>
                   </TableRow>
                 );
               })}
