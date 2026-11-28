@@ -22,7 +22,7 @@ export function CollectorDefaultRedirect({ collectors, defaultValue, loadingTitl
     router.replace(`${pathname}${collectorHref(new URLSearchParams(searchParams.toString()), collector)}`, { scroll: false });
   }, [collectors, defaultValue, pathname, router, searchParams]);
   return <div className="sb-card p-6" aria-busy="true">
-    <p>{loadingTitle}</p><p className="text-sm text-[var(--sb-text-muted, var(--sb-muted))]">{loadingSubtitle}</p>
+    <p>{loadingTitle}</p><p className="text-sm text-[var(--sb-text-muted,var(--sb-muted))]">{loadingSubtitle}</p>
     <a href={fallbackHref} className="sb-link-hover">Continue</a>
   </div>;
 }

@@ -94,9 +94,9 @@ function ContributionWaterfall({
             const nextX = 62 + (index + 1) * 104;
             return (
               <g key={step.key}>
-                <rect x={x} y={top} width={barWidth} height={barHeight} rx="4" fill={positive ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))"} opacity="0.78" />
+                <rect x={x} y={top} width={barWidth} height={barHeight} rx="4" fill={positive ? "var(--sb-positive)" : "var(--sb-negative,var(--sb-error))"} opacity="0.78" />
                 {index < steps.length - 1 ? <line x1={x + barWidth} x2={nextX} y1={y(step.end)} y2={y(step.end)} stroke="var(--sb-muted)" strokeOpacity="0.35" /> : null}
-                <text x={x + barWidth / 2} y={positive ? top - 6 : top + barHeight + 13} textAnchor="middle" fill={positive ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))"} fontSize="10" fontWeight="600">
+                <text x={x + barWidth / 2} y={positive ? top - 6 : top + barHeight + 13} textAnchor="middle" fill={positive ? "var(--sb-positive)" : "var(--sb-negative,var(--sb-error))"} fontSize="10" fontWeight="600">
                   {step.value >= 0 ? "+" : ""}{formatValue(step.value)}
                 </text>
                 <text x={x + barWidth / 2} y="218" textAnchor="middle" fill="var(--sb-muted)" fontSize="10">
@@ -164,7 +164,7 @@ export function CollectorDateBreakdownModal({
     >
       <div className="space-y-4">
         {breakdownError ? (
-          <div className="text-xs text-[var(--sb-negative, var(--sb-error))]">
+          <div className="text-xs text-[var(--sb-negative,var(--sb-error))]">
             {breakdownError}
           </div>
         ) : breakdownLoading ? (
@@ -259,12 +259,12 @@ export function CollectorDateBreakdownModal({
                         ) : (
                           <TrendingDown
                             className="h-3.5 w-3.5"
-                            style={{ color: "var(--sb-negative, var(--sb-error))" }}
+                            style={{ color: "var(--sb-negative,var(--sb-error))" }}
                           />
                         )}
                         <span
                           className="text-xs font-semibold"
-                          style={{ color: isUp ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))" }}
+                          style={{ color: isUp ? "var(--sb-positive)" : "var(--sb-negative,var(--sb-error))" }}
                         >
                           {isUp ? "+" : ""}
                           {deltaPct.toFixed(1)}%
@@ -371,7 +371,7 @@ export function CollectorDateBreakdownModal({
                             >
                               {trackDisplayName(t)}
                             </Link>
-                            <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
+                            <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted,var(--sb-muted))]" />
                           </TableCell>
                           <TableCell
                             numeric
@@ -379,7 +379,7 @@ export function CollectorDateBreakdownModal({
                             style={{
                               color:
                                 dailyStreams < 0
-                                  ? "var(--sb-negative, var(--sb-error))"
+                                  ? "var(--sb-negative,var(--sb-error))"
                                   : metric === "revenue"
                                     ? "var(--sb-revenue)"
                                     : "var(--sb-positive)",
@@ -486,7 +486,7 @@ function RosterChangesSection({
                 </span>
               )}
               {removals.length > 0 && (
-                <span style={{ color: "var(--sb-negative, var(--sb-error))" }}>
+                <span style={{ color: "var(--sb-negative,var(--sb-error))" }}>
                   &minus;{removals.length} track
                   {removals.length !== 1 ? "s" : ""} removed
                 </span>
@@ -494,7 +494,7 @@ function RosterChangesSection({
               <span> — cumulative impact: </span>
               <span
                 className="font-semibold"
-                style={{ color: isPositive ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))" }}
+                style={{ color: isPositive ? "var(--sb-positive)" : "var(--sb-negative,var(--sb-error))" }}
               >
                 {isPositive ? "+" : "−"}
                 {metric === "revenue"
@@ -528,7 +528,7 @@ function RosterChangesSection({
                       >
                         {trackDisplayName(t)}
                       </Link>
-                      <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
+                      <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted,var(--sb-muted))]" />
                     </div>
                     <div className="text-right flex-none">
                       <div
@@ -587,7 +587,7 @@ function RosterChangesSection({
                     <div className="text-right flex-none">
                       <div
                         className="text-xs font-semibold"
-                        style={{ color: "var(--sb-negative, var(--sb-error))" }}
+                        style={{ color: "var(--sb-negative,var(--sb-error))" }}
                       >
                         &minus;
                         {metric === "revenue"

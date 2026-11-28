@@ -34,7 +34,7 @@ import { makeHighlightDayDotRenderers } from "@/components/charts/rechartsRender
 import { useLongPress } from "@/components/charts/useLongPress";
 
 export const COLLECTOR_COLORS: Record<string, string> = {
-  A: "var(--sb-tracks)", K: "var(--sb-warning)", N: "var(--sb-negative, var(--sb-error))",
+  A: "var(--sb-tracks)", K: "var(--sb-warning)", N: "var(--sb-negative,var(--sb-error))",
   PL: "var(--sb-info)", TG: "var(--sb-revenue)", NL: "var(--sb-positive)",
 };
 
@@ -171,7 +171,7 @@ function CustomTooltip({
     if (granularity !== "weekly" && granularity !== "monthly") return null;
     const days = Number(dataPoint?.[`_days_${key}`]);
     const bucketDays = Number(dataPoint?.[`_bucketDays_${key}`]);
-    return days < bucketDays ? <span className="ml-1" style={{ color: "var(--sb-text-muted, var(--sb-muted))" }}>({days} of {bucketDays} days)</span> : null;
+    return days < bucketDays ? <span className="ml-1" style={{ color: "var(--sb-text-muted,var(--sb-muted))" }}>({days} of {bucketDays} days)</span> : null;
   };
   const isPercentageMode = mode === "percentage" && !!dataPoint;
   const isAnomaly = isPercentageMode && dataPoint?._anomaly === 1;
@@ -205,7 +205,7 @@ function CustomTooltip({
               ? "Combined Total"
               : (seriesLabels?.[seriesKey] ?? seriesKey);
           const displayName = isMA7 ? `${collectorName} MA7` : collectorName;
-          const color = entry.color || COLLECTOR_COLORS[seriesKey] || "var(--sb-text-muted, var(--sb-muted))";
+          const color = entry.color || COLLECTOR_COLORS[seriesKey] || "var(--sb-text-muted,var(--sb-muted))";
 
           if (isPercentageMode) {
             const absValue = Number(dataPoint[`_abs_${entry.dataKey}`] ?? 0);
@@ -235,7 +235,7 @@ function CustomTooltip({
                   <div className="ml-4 text-[10px]" style={{ color: "var(--sb-muted)" }}>
                     <span
                       className="font-medium"
-                      style={{ color: deltaPct >= 0 ? "var(--sb-positive)" : "var(--sb-negative, var(--sb-error))" }}
+                      style={{ color: deltaPct >= 0 ? "var(--sb-positive)" : "var(--sb-negative,var(--sb-error))" }}
                     >
                       {deltaPct >= 0 ? "+" : ""}
                       {deltaPct.toFixed(1)}%
@@ -898,11 +898,7 @@ export function CollectorComparisonChart({
                   type="monotone"
                   dataKey={`${MA7_DATA_KEY_PREFIX}${key}`}
                   stroke={
-                    mode === "combined"
-                      ? themeColors.isDark
-                        ? "var(--sb-text)"
-                        : "var(--sb-text)"
-                      : getLineColor(key)
+                    mode === "combined" ? themeColors.text : getLineColor(key)
                   }
                   strokeWidth={1.75}
                   strokeDasharray="5 5"

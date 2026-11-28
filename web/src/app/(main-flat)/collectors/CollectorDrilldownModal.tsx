@@ -155,7 +155,7 @@ export function CollectorDrilldownModal({
         </div>
 
         {drillError ? (
-          <div className="text-xs text-[var(--sb-negative, var(--sb-error))]">{drillError}</div>
+          <div className="text-xs text-[var(--sb-negative,var(--sb-error))]">{drillError}</div>
         ) : null}
 
         {drillKind === "playlists" ? (
@@ -545,7 +545,7 @@ function TrackDrillTable({
               >
                 {trackDisplayName(t)}
               </Link>
-              <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
+              <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted,var(--sb-muted))]" />
             </TableCell>
             <TableCell className="min-w-[220px]">
               {Array.isArray(t.artist_names) && t.artist_names.length ? (

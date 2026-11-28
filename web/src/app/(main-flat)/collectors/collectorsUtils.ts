@@ -685,5 +685,5 @@ export function computeTopTrackCards(collectorTracks: CollectorTrackRow[]) {
  */
 export function toneClass(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n) || n === 0) return "text-[var(--sb-muted)]";
-  return n < 0 ? "text-[var(--sb-negative, var(--sb-error))]" : "text-[var(--sb-positive)]";
+  return n < 0 ? "text-[var(--sb-negative,var(--sb-error))]" : "text-[var(--sb-positive)]";
 }

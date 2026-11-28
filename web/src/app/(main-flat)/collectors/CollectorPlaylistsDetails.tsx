@@ -107,7 +107,7 @@ export function CollectorPlaylistsDetails({
               </TableCell>
               <TableCell title={p.missing_streams_track_count ? "Missing catalog tracks for this date." : undefined}>
                 {p.missing_streams_track_count ? (
-                  <span className="text-[var(--sb-negative, var(--sb-error))] font-medium">
+                  <span className="text-[var(--sb-negative,var(--sb-error))] font-medium">
                     {formatInt(p.missing_streams_track_count)}
                   </span>
                 ) : (

@@ -180,7 +180,7 @@ export function CollectorTracksDetails({
                   >
                     {trackDisplayName(topTrackCards.bestDelta)}
                   </Link>
-                  <CopyableIsrc isrc={topTrackCards.bestDelta.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
+                  <CopyableIsrc isrc={topTrackCards.bestDelta.isrc} className="block text-[11px] text-[var(--sb-text-muted,var(--sb-muted))]" />
                 </div>
               </div>
             ) : (
@@ -226,7 +226,7 @@ export function CollectorTracksDetails({
                   >
                     {trackDisplayName(topTrackCards.bestTotal)}
                   </Link>
-                  <CopyableIsrc isrc={topTrackCards.bestTotal.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
+                  <CopyableIsrc isrc={topTrackCards.bestTotal.isrc} className="block text-[11px] text-[var(--sb-text-muted,var(--sb-muted))]" />
                 </div>
               </div>
             ) : (
@@ -277,7 +277,7 @@ export function CollectorTracksDetails({
         </div>
 
         {tracksError ? (
-          <div className="mt-3 text-xs text-[var(--sb-negative, var(--sb-error))]">{tracksError}</div>
+          <div className="mt-3 text-xs text-[var(--sb-negative,var(--sb-error))]">{tracksError}</div>
         ) : null}
         {tracksLoading ? (
           <div className="mt-3 text-xs" style={{ color: "var(--sb-muted)" }}>
@@ -370,7 +370,7 @@ export function CollectorTracksDetails({
                   >
                     {trackDisplayName(t)}
                   </Link>
-                  <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted, var(--sb-muted))]" />
+                  <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted,var(--sb-muted))]" />
                 </TableCell>
                 <TableCell className="hidden sm:table-cell">
                   {showIsrcInDistroCol ? (
