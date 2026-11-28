@@ -415,6 +415,25 @@ html[data-theme="dark"] .sb-glass-nav {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+.sb-modal {
+  opacity: 1;
+  transition: opacity 150ms var(--sb-ease-out);
+}
+
+.sb-modal--exiting {
+  opacity: 0;
+}
+
+.sb-modal-panel {
+  transform: scale(1);
+  transition: opacity 150ms var(--sb-ease-out), transform 150ms var(--sb-ease-out);
+}
+
+.sb-modal--exiting .sb-modal-panel {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
 @keyframes sb-popover-in {
   from { opacity: 0; transform: translateY(-3px) scale(0.99); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -1057,9 +1076,7 @@ html[data-sb-dataset-transition="true"]::after {
   animation: sb-dataset-scan 260ms var(--sb-ease-out) both;
 }
 
-/* ============================================================================
-   Accessibility: Respect prefers-reduced-motion
-   ============================================================================ */
+/* Reduced motion disables movement while preserving brief color and opacity fades. */
 
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -1070,9 +1087,9 @@ html[data-sb-dataset-transition="true"]::after {
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    animation: none !important;
+    transition-property: opacity, color, background-color, border-color !important;
+    transition-duration: 120ms !important;
   }
 
   .sb-skeleton {
@@ -1085,5 +1102,10 @@ html[data-sb-dataset-transition="true"]::after {
   
   .animate-badge-pop {
     animation: none;
+  }
+
+  .sb-modal-panel,
+  .sb-modal--exiting .sb-modal-panel {
+    transform: none;
   }
 }
