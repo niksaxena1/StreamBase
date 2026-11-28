@@ -109,7 +109,12 @@ export function CollectorsPageHeader({
               </Chip>
             ))}
           </ChipGroup>
-          <GranularitySelect value={granularity} onChange={onGranularityChange} />
+          <GranularitySelect value={granularity} onChange={(value) => {
+            onGranularityChange(value);
+            const params = new URLSearchParams(searchParams.toString());
+            params.set("granularity", value);
+            router.replace(`?${params.toString()}`, { scroll: false });
+          }} />
         </>
       }
     />

@@ -1,5 +1,8 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
+import { GRANULARITIES } from "./collectorsTypes";
+import type { Granularity } from "@/components/ui/GranularitySelect";
 import { useSharedGranularity } from "@/lib/useSharedGranularity";
 import { CollectorsPageHeader } from "./CollectorsPageHeader";
 import { CollectorsClient } from "./CollectorsClient";
@@ -36,7 +39,11 @@ export function CollectorsPageWrapper(props: {
   allCollectorsSeries: CollectorDailyData[];
   allCollectorsAllTime: CollectorDailyData[];
 }) {
-  const [granularity, setGranularity] = useSharedGranularity("sb:collectors:granularity");
+  const searchParams = useSearchParams();
+  const [storedGranularity, setGranularity] = useSharedGranularity("sb:collectors:granularity");
+  const urlGranularity = searchParams.get("granularity");
+  const granularity = GRANULARITIES.includes(urlGranularity as Granularity)
+    ? urlGranularity as Granularity : storedGranularity;
 
   return (
     <div className="space-y-4">

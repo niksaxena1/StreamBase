@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "@/components/shell/RouteLink";
 import { Search, X } from "lucide-react";
 
@@ -10,8 +11,8 @@ import { IconButton } from "@/components/ui/Button";
 import { ArtistLinks } from "@/components/ui/ArtistLinks";
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
-import { formatDateISO, formatInt, formatUsd2 } from "@/lib/format";
-import { toneClass } from "./collectorsUtils";
+import { formatDisplayDate, formatInt, formatUsd2 } from "@/lib/format";
+import { trackDisplayName, toneClass } from "./collectorsUtils";
 
 import type {
   Metric,
@@ -56,11 +57,15 @@ export function CollectorDrilldownModal({
   metric: Metric;
   payoutPerStreamUsd: number;
 }) {
+  const scope = `${drillCollector}|${drillKind}|${drillQuery}|${metric}|${open}`;
+  const [page, setPage] = useState({ scope, limit: 200 });
+  const visibleCount = page.scope === scope ? page.limit : 200;
+  const visibleItems = filteredSortedDrillItems.slice(0, visibleCount);
   const drillEffectiveMetric: Metric =
     drillKind === "tracks" && metric === "tracks" ? "streams" : metric;
   const drillIsTracksMetric = drillEffectiveMetric === "tracks";
   const drillIsRevenueMetric = drillEffectiveMetric === "revenue";
-  const drillTracksColorClass = "text-blue-600 dark:text-blue-400 font-medium";
+  const drillTracksColorClass = "text-[var(--sb-tracks)] font-medium";
   const drillRevenueNumberClass = "font-medium";
   const drillMetricNumberClass = drillIsTracksMetric
     ? drillTracksColorClass
@@ -92,15 +97,15 @@ export function CollectorDrilldownModal({
       subtitle={
         latestDate ? (
           <span>
-            Data date {formatDateISO(latestDate)}{" "}
+            Data date {formatDisplayDate(latestDate)}{" "}
             <span className="opacity-60" style={{ color: "var(--sb-muted)" }}>
               &bull;
             </span>{" "}
-            Run date <span className="font-mono">{formatDateISO(latestRunDate)}</span>
+            Run date <span className="font-mono">{formatDisplayDate(latestRunDate)}</span>
           </span>
         ) : (
           <span>
-            Run date <span className="font-mono">{formatDateISO(latestRunDate)}</span>
+            Run date <span className="font-mono">{formatDisplayDate(latestRunDate)}</span>
           </span>
         )
       }
@@ -142,7 +147,7 @@ export function CollectorDrilldownModal({
             className="text-xs whitespace-nowrap"
             style={{ color: "var(--sb-muted)" }}
           >
-            {formatInt(filteredSortedDrillItems.length)} shown
+            Showing {formatInt(visibleItems.length)} of {formatInt(filteredSortedDrillItems.length)}
             {drillQuery.trim()
               ? ` (filtered from ${formatInt(drillItemsCount)})`
               : ""}
@@ -150,12 +155,12 @@ export function CollectorDrilldownModal({
         </div>
 
         {drillError ? (
-          <div className="text-xs text-red-600 dark:text-red-400">{drillError}</div>
+          <div className="text-xs text-[var(--sb-negative,var(--sb-error))]">{drillError}</div>
         ) : null}
 
         {drillKind === "playlists" ? (
           <PlaylistDrillTable
-            items={filteredSortedDrillItems as DrillPlaylistItem[]}
+            items={visibleItems as DrillPlaylistItem[]}
             loading={drillLoading}
             isTracksMetric={drillIsTracksMetric}
             isRevenueMetric={drillIsRevenueMetric}
@@ -165,7 +170,7 @@ export function CollectorDrilldownModal({
           />
         ) : drillKind === "artists" ? (
           <ArtistDrillTable
-            items={filteredSortedDrillItems as DrillArtistItem[]}
+            items={visibleItems as DrillArtistItem[]}
             loading={drillLoading}
             isTracksMetric={drillIsTracksMetric}
             isRevenueMetric={drillIsRevenueMetric}
@@ -175,7 +180,7 @@ export function CollectorDrilldownModal({
           />
         ) : (
           <TrackDrillTable
-            items={filteredSortedDrillItems as DrillTrackItem[]}
+            items={visibleItems as DrillTrackItem[]}
             loading={drillLoading}
             isTracksMetric={drillIsTracksMetric}
             isRevenueMetric={drillIsRevenueMetric}
@@ -183,6 +188,12 @@ export function CollectorDrilldownModal({
             payoutPerStreamUsd={payoutPerStreamUsd}
           />
         )}
+
+        {visibleItems.length < filteredSortedDrillItems.length ? (
+          <button type="button" className="sb-control rounded-full px-4 py-2 text-xs" onClick={() => setPage({ scope, limit: visibleCount + 200 })}>
+            Show 200 more
+          </button>
+        ) : null}
 
         {!drillDone && !drillLoading ? (
           <div className="flex items-center justify-center pt-2">
@@ -289,6 +300,7 @@ function PlaylistDrillTable({
                 <div className="min-w-0">
                   <Link
                     href={`/playlists?playlist_key=${encodeURIComponent(String(p.playlist_key))}`}
+                    title={String(p.display_name ?? p.playlist_key)}
                     className="font-medium transition-colors sb-link-hover block truncate"
                   >
                     {String(p.display_name ?? p.playlist_key)}
@@ -409,6 +421,7 @@ function ArtistDrillTable({
                 <div className="min-w-0">
                   <Link
                     href={`/catalog?artist_id=${encodeURIComponent(String(a.artist_id))}`}
+                    title={String(a.name ?? a.artist_id)}
                     className="font-medium transition-colors sb-link-hover block truncate"
                   >
                     {String(a.name ?? a.artist_id)}
@@ -518,7 +531,7 @@ function TrackDrillTable({
                   width={32}
                   height={32}
                   className="h-8 w-8 rounded-lg object-cover sb-ring"
-                  label={String(t.name ?? t.isrc)}
+                  label={trackDisplayName(t)}
                 />
               ) : (
                 <div className="h-8 w-8 rounded-lg sb-ring bg-white/60 dark:bg-white/10" />
@@ -527,14 +540,17 @@ function TrackDrillTable({
             <TableCell>
               <Link
                 href={`/tracks/${encodeURIComponent(String(t.isrc))}`}
+                title={trackDisplayName(t)}
                 className="font-medium transition-colors sb-link-hover"
               >
-                {String(t.name ?? t.isrc)}
+                {trackDisplayName(t)}
               </Link>
+              <CopyableIsrc isrc={t.isrc} className="block text-[11px] text-[var(--sb-text-muted,var(--sb-muted))]" />
             </TableCell>
             <TableCell className="min-w-[220px]">
               {Array.isArray(t.artist_names) && t.artist_names.length ? (
                 <div
+                  title={(t.artist_names ?? []).join(", ")}
                   className="truncate text-xs opacity-70"
                   style={{ color: "var(--sb-text)" }}
                 >

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  aggregateByGranularity,
+  collectorHref,
+  deriveCollectors,
   aggregateMonthlyDelta,
   applyStreamsBasis,
   buildCollectorMetricSeries,
@@ -182,5 +185,64 @@ describe("streams basis (net / organic)", () => {
     // Cumulative series unchanged.
     expect(organic.streams.cumulative).toEqual(net.streams.cumulative);
     expect(organic.tracks).toEqual(net.tracks);
+  });
+});
+
+
+describe("aggregateByGranularity coverage metadata", () => {
+  const row = (date: string, collector = "A") => ({ date, collector, daily_streams_net: 10, est_revenue_daily_net: 1, track_count: 100 });
+
+  test("counts partial first/last months and a full middle month without projection", () => {
+    const rows = [row("2026-09-30"), ...Array.from({ length: 31 }, (_, i) => row(`2026-10-${String(i + 1).padStart(2, "0")}`)), row("2026-11-01"), row("2026-11-02")];
+    expect(aggregateByGranularity(rows, "monthly", ["A"], 0.1)).toMatchObject([
+      { date: "2026-09", daysWithData: 1, daysInBucket: 30, daily_streams_net: 10, est_revenue_daily_net: 1 },
+      { date: "2026-10", daysWithData: 31, daysInBucket: 31, daily_streams_net: 310, est_revenue_daily_net: 31 },
+      { date: "2026-11", daysWithData: 2, daysInBucket: 30, daily_streams_net: 20, est_revenue_daily_net: 2 },
+    ]);
+  });
+
+  test("counts distinct dates per collector and excludes unselected collectors", () => {
+    const data = [row("2026-11-01"), row("2026-11-01"), row("2026-11-03"), row("2026-11-01", "TG"), row("2026-11-01", "Z")];
+    expect(aggregateByGranularity(data, "monthly", ["A", "TG"], 1)).toMatchObject([
+      { collector: "A", daysWithData: 2, daysInBucket: 30, daily_streams_net: 30 },
+      { collector: "TG", daysWithData: 1, daysInBucket: 30, daily_streams_net: 10 },
+    ]);
+  });
+
+  test("uses seven days for ISO weeks across year boundaries", () => {
+    expect(aggregateByGranularity([row("2026-12-31"), row("2027-01-01"), row("2027-01-04")], "weekly", ["A"], 1)).toMatchObject([
+      { date: "2026-W53", daysWithData: 2, daysInBucket: 7 },
+      { date: "2027-W01", daysWithData: 1, daysInBucket: 7 },
+    ]);
+  });
+
+  test("recognizes full weeks and leap February", () => {
+    const week = Array.from({ length: 7 }, (_, i) => row(`2026-11-${String(i + 2).padStart(2, "0")}`));
+    expect(aggregateByGranularity(week, "weekly", ["A"], 1)[0]).toMatchObject({ daysWithData: 7, daysInBucket: 7 });
+    expect(aggregateByGranularity([row("2028-02-29")], "monthly", ["A"], 1)[0]).toMatchObject({ daysWithData: 1, daysInBucket: 29 });
+  });
+
+  test("provides calendar quarter/year lengths and leaves daily values untouched", () => {
+    const rows = [row("2028-02-29")];
+    expect(aggregateByGranularity(rows, "quarterly", ["A"], 1)[0]).toMatchObject({ daysWithData: 1, daysInBucket: 91 });
+    expect(aggregateByGranularity(rows, "yearly", ["A"], 1)[0]).toMatchObject({ daysWithData: 1, daysInBucket: 366 });
+    expect(aggregateByGranularity(rows, "daily", ["A"], 1)).toBe(rows);
+  });
+});
+
+describe("collector navigation and discovery", () => {
+  test("keeps observed known collectors ordered, then sorted unknown assignments", () => {
+    expect(deriveCollectors([{ collector: "Z" }, { collector: "TG" }, { collector: null }, { collector: " a " }, { collector: "B" }, { collector: "Z" }])).toEqual(["A", "TG", "B", "Z"]);
+  });
+
+  test("default and switched collectors preserve granularity, basis and repeated parameters", () => {
+    const original = new URLSearchParams("granularity=monthly&basis=organic&tag=a&tag=b&start=2026-11-01");
+    const next = new URLSearchParams(collectorHref(original, "NEW").slice(1));
+    expect(next.get("collector")).toBe("NEW");
+    expect(next.get("granularity")).toBe("monthly");
+    expect(next.get("basis")).toBe("organic");
+    expect(next.getAll("tag")).toEqual(["a", "b"]);
+    expect(next.get("start")).toBe("2026-11-01");
+    expect(original.has("collector")).toBe(false);
   });
 });

@@ -120,6 +120,25 @@ function getQuarter(date: Date): { year: number; quarter: number } {
   return { year: date.getUTCFullYear(), quarter: Math.floor(date.getUTCMonth() / 3) + 1 };
 }
 
+/** Keep known collectors in product order, then append new assignments alphabetically. */
+export function deriveCollectors(rows: Array<{ collector: string | null }>): string[] {
+  const found = new Set(rows.map((row) => (row.collector ?? "").trim().toUpperCase()).filter(Boolean));
+  return [
+    ...COLLECTOR_ORDER.filter((collector) => found.delete(collector)),
+    ...Array.from(found).sort(),
+  ];
+}
+
+export function collectorHref(params: URLSearchParams, collector: string): string {
+  const next = new URLSearchParams(params);
+  next.set("collector", collector);
+  return `?${next.toString()}`;
+}
+
+export function trackDisplayName(track: { artist_names?: string[] | null; name: string | null; isrc: string }): string {
+  return `${track.artist_names?.join(", ") || "Unknown artist"} – ${track.name || track.isrc}`;
+}
+
 export function aggregateByGranularity(
   data: CollectorDailyData[],
   granularity: Granularity,
@@ -138,6 +157,8 @@ export function aggregateByGranularity(
         firstTrackCount: number;
         lastTrackCount: number;
         lastDate: string;
+        dates: Set<string>;
+        daysInBucket: number;
       }
     >
   >();
@@ -183,8 +204,14 @@ export function aggregateByGranularity(
         firstTrackCount: Number(row.track_count ?? 0),
         lastTrackCount: Number(row.track_count ?? 0),
         lastDate: row.date,
+        dates: new Set([row.date.slice(0, 10)]),
+        daysInBucket: granularity === "weekly" ? 7
+          : granularity === "monthly" ? new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate()
+          : granularity === "quarterly" ? (Date.UTC(date.getUTCFullYear(), Math.floor(date.getUTCMonth() / 3) * 3 + 3, 1) - Date.UTC(date.getUTCFullYear(), Math.floor(date.getUTCMonth() / 3) * 3, 1)) / 86400000
+          : (Date.UTC(date.getUTCFullYear() + 1, 0, 1) - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000,
       });
     } else {
+      existing.dates.add(row.date.slice(0, 10));
       existing.streams += Number(row.daily_streams_net ?? 0);
       existing.revenue += Number(row.daily_streams_net ?? 0) * payoutPerStreamUsd;
       if (row.date > existing.lastDate) {
@@ -206,6 +233,8 @@ export function aggregateByGranularity(
         daily_streams_net: values.streams,
         est_revenue_daily_net: values.revenue,
         track_count: values.lastTrackCount - values.firstTrackCount,
+        daysWithData: values.dates.size,
+        daysInBucket: values.daysInBucket,
       });
     }
   }
@@ -400,7 +429,7 @@ export function buildCollectorSparklines(
   };
 
   const out = new Map<string, { streams: number[] | null; revenue: number[] | null; tracks: number[] | null }>();
-  for (const c of COLLECTOR_ORDER) {
+  for (const c of byCollector.keys()) {
     out.set(c, build(c));
   }
   for (const c of byCollector.keys()) {
@@ -656,5 +685,5 @@ export function computeTopTrackCards(collectorTracks: CollectorTrackRow[]) {
  */
 export function toneClass(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n) || n === 0) return "text-[var(--sb-muted)]";
-  return n < 0 ? "text-red-600 dark:text-red-400" : "sb-positive";
+  return n < 0 ? "text-[var(--sb-negative,var(--sb-error))]" : "text-[var(--sb-positive)]";
 }

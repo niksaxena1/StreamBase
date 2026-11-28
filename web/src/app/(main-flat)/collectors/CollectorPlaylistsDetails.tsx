@@ -5,7 +5,7 @@ import type { Dispatch, SetStateAction } from "react";
 
 import { GlassTable, TableCell, TableRow } from "@/components/ui/GlassTable";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
-import { formatDateISO, formatInt, formatUsd2 } from "@/lib/format";
+import { formatDisplayDate, formatInt, formatUsd2 } from "@/lib/format";
 import { toneClass } from "./collectorsUtils";
 
 import type { SelectedPlaylistMeta, TopPlaylistRow } from "./collectorsTypes";
@@ -47,7 +47,7 @@ export function CollectorPlaylistsDetails({
       <div className="mt-3">
         <div className="text-xs" style={{ color: "var(--sb-muted)" }}>
           Ranked by est. revenue (daily) on data date{" "}
-          {latestDate ? formatDateISO(latestDate) : "—"}
+          {latestDate ? formatDisplayDate(latestDate) : "—"}
         </div>
         <GlassTable
           headers={[
@@ -107,7 +107,7 @@ export function CollectorPlaylistsDetails({
               </TableCell>
               <TableCell title={p.missing_streams_track_count ? "Missing catalog tracks for this date." : undefined}>
                 {p.missing_streams_track_count ? (
-                  <span className="text-red-600 dark:text-red-400 font-medium">
+                  <span className="text-[var(--sb-negative,var(--sb-error))] font-medium">
                     {formatInt(p.missing_streams_track_count)}
                   </span>
                 ) : (
