@@ -100,6 +100,7 @@ export function PlaylistFollowerChart({
         yTickFormat="int"
         heightPx={280}
         ghost={ghost}
+        showPercentageLabels={false}
       />
     ) : (
       <DailyStreamsChart
@@ -109,6 +110,7 @@ export function PlaylistFollowerChart({
         heightPx={280}
         isCumulative
         ghost={ghost}
+        showPercentageLabels={false}
       />
     );
   return (

@@ -87,6 +87,7 @@ export const DailyStreamsChart = memo(function DailyStreamsChart({
   annotations,
   typicalRange = false,
   ghost = false,
+  showPercentageLabels = true,
   adaptiveView,
   firstLiveDateIso,
   onNeedMoreData,
@@ -106,6 +107,8 @@ export const DailyStreamsChart = memo(function DailyStreamsChart({
   typicalRange?: boolean;
   /** Faded backdrop layer (no tooltip, hidden axis labels). */
   ghost?: boolean;
+  /** Hide on-chart dip percentages while preserving their tooltip data. */
+  showPercentageLabels?: boolean;
   /**
    * Opt-in zoom / granularity / archived-boundary behaviour. Create it with `useChartViewport` in the host.
    * Ignored when the data is already bucketed by the page-level granularity control.
@@ -576,7 +579,7 @@ export const DailyStreamsChart = memo(function DailyStreamsChart({
               name="ma7"
             />
           )}
-          {!ghost && <DailyChartLabels phone={phone} showDips={enableWeekendDip} isDark={themeColors.isDark}
+          {!ghost && <DailyChartLabels phone={phone} showDips={enableWeekendDip && showPercentageLabels} isDark={themeColors.isDark}
             points={chartData.map(d => ({ date: d.date, value: d._rangeValue, ma7: d._rangeMa7, dip: d._weekendDipPct,
               edge: d._rangeEdge, maEdge: d._rangeMaEdge, partial: d.date === partialDate,
               capColor: (d.value ?? 0) < 0 ? negativeColor : effectiveColor, maCapColor: effectiveMaColor,

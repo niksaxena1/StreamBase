@@ -15,7 +15,8 @@ import { formatTooltipDateDaily } from "@/components/charts/chartUtils";
 import { buildAlertPreview } from "@/lib/playlistWatch/alertPreview";
 import { CollectionMembershipModal, CollectionsManagerModal, ColorDot } from "./CollectionsDialogs";
 import { CollectionAnalytics, CollectionChips, StatusSwitch } from "./CollectionsSection";
-import { COLLECTION_ALL, effectiveStatusFilter, normalizeStatusFilter, resolveSelection, selectionIdSet, sortCollections, statusMapForSelection, type CollectionSelection, type PlaylistWatchCollection, type StatusFilter } from "./collectionsModel";
+import { COLLECTION_ALL, collectionUrlValue, effectiveStatusFilter, normalizeStatusFilter, resolveSelection, selectionIdSet, sortCollections, statusMapForSelection, type CollectionSelection, type PlaylistWatchCollection, type StatusFilter } from "./collectionsModel";
+import { OwnerIdentity, ownerNameMatchesId } from "./OwnerIdentity";
 import { FollowerSparkline, MetricTile, PlaylistFollowerChart, StatusIcon, TrendValue } from "./PlaylistWatchVisuals";
 import { compareNullableMetric, effectiveSort, emptyAlertEditor, extractPlaylistIdForSummary, fmtDelta, formatCheckedAt, formatStatusDate, looksLikeSpotifyPlaylistInput, metricForSort, nextSortOnClick, type AlertEditorState, type ImportSummary, type OwnerModalTab, type OwnerProfile, type OwnerSpotifyPlaylistRow, type PlaylistWatchAlertEvent, type PlaylistWatchAlertRule, type PlaylistWatchFilter, type PlaylistWatchRow, type PlaylistWatchSort, type PlaylistWatchSortKey } from "./playlistWatchClientModel";
 
@@ -410,7 +411,7 @@ export function PlaylistWatchClient({
     setFilter(nextFilter);
     const params = new URLSearchParams();
     if (nextFilter === "archived") params.set("archived", "1");
-    if (collectionSelection !== COLLECTION_ALL) params.set("collection", collectionSelection);
+    if (collectionSelection !== COLLECTION_ALL) params.set("collection", collectionUrlValue(collectionSelection, collections));
     const chosenStatus = normalizeStatusFilter(rawStatus);
     if (chosenStatus !== "all") params.set("status", chosenStatus);
     const query = params.toString();
@@ -434,7 +435,7 @@ export function PlaylistWatchClient({
     // Keep the choice in the URL (shareable, survives refresh) without a server round trip.
     const url = new URL(window.location.href);
     if (next === COLLECTION_ALL) url.searchParams.delete("collection");
-    else url.searchParams.set("collection", next);
+    else url.searchParams.set("collection", collectionUrlValue(next, collections));
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
   }
 
@@ -596,101 +597,108 @@ export function PlaylistWatchClient({
 
   return (
     <div className="space-y-4 [&_a]:cursor-pointer [&_button:not(:disabled)]:cursor-pointer [&_button:disabled]:cursor-not-allowed [&_input[type='checkbox']]:cursor-pointer">
-      <div className="sb-card flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <ChipGroup segmented aria-label="Playlist watch filters">
-            <Chip segmented selected={filter === "active"} onClick={() => selectFilter("active")}>
-              Active <span className="font-mono opacity-70">{formatInt(activeCount)}</span>
-            </Chip>
-            <Chip segmented selected={filter === "favorites"} onClick={() => selectFilter("favorites")}>
-              Favorites <span className="font-mono opacity-70">{formatInt(favoriteCount)}</span>
-            </Chip>
-            <Chip segmented selected={filter === "archived"} onClick={() => selectFilter("archived")}>
-              Archived {includeArchived ? <span className="font-mono opacity-70">{formatInt(archivedCount)}</span> : null}
-            </Chip>
-          </ChipGroup>
-          {filter === "archived" ? (
-            <div className="hidden text-xs sm:block" style={{ color: "var(--sb-muted)" }}>
-              Archived playlists keep their history but are not tracked.
-            </div>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setTableMode((mode) => (mode === "alerts" ? "playlists" : "alerts"));
-              if (!alertsLoaded && !alertsLoading) void loadAlertRules();
-            }}
-            className="sb-ring inline-flex h-9 items-center gap-2 rounded-lg bg-white/60 px-3 text-sm font-semibold hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15"
-            style={{ color: "var(--sb-text)" }}
-            title={tableMode === "alerts" ? "Show playlist table" : "Show alert history"}
-          >
-            <BellRing className="h-4 w-4" aria-hidden />
-            <span>{tableMode === "alerts" ? "Playlists" : "Alert history"}</span>
-            {alertRules.length > 0 ? (
-              <span className="rounded bg-black/10 px-1.5 py-0.5 font-mono text-[10px] dark:bg-white/15">
-                {formatInt(alertRules.filter((rule) => rule.isActive).length)}
-              </span>
+      <div className="sb-card min-w-0 space-y-3 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <ChipGroup segmented aria-label="Playlist watch filters">
+              <Chip segmented selected={filter === "active"} onClick={() => selectFilter("active")}>
+                Active <span className="font-mono opacity-70">{formatInt(activeCount)}</span>
+              </Chip>
+              <Chip segmented selected={filter === "favorites"} onClick={() => selectFilter("favorites")}>
+                Favorites <span className="font-mono opacity-70">{formatInt(favoriteCount)}</span>
+              </Chip>
+              <Chip segmented selected={filter === "archived"} onClick={() => selectFilter("archived")}>
+                Archived {includeArchived ? <span className="font-mono opacity-70">{formatInt(archivedCount)}</span> : null}
+              </Chip>
+            </ChipGroup>
+            {filter === "archived" ? (
+              <div className="hidden text-xs sm:block" style={{ color: "var(--sb-muted)" }}>
+                Archived playlists keep their history but are not tracked.
+              </div>
             ) : null}
-          </button>
-          <button
-            type="button"
-            onClick={() => openAlertEditor(null)}
-            className="sb-ring grid h-9 w-9 place-items-center rounded-lg bg-white/60 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15"
-            style={{ color: "var(--sb-text)" }}
-            title="Create notification alert"
-            aria-label="Create notification alert"
-          >
-            <Bell className="h-4 w-4" aria-hidden />
-          </button>
-        {isAdmin ? (
-          <button
-            type="button"
-            disabled={busyKey === "add"}
-            onClick={() => {
-              setImportSummary(null);
-              if (message) setMessage(null);
-              setBulkAddOpen(true);
-            }}
-            className="sb-ring inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[var(--sb-accent)] disabled:opacity-40"
-            style={{
-              background: "var(--sb-accent)",
-              color: "var(--sb-accent-text,#000)",
-              boxShadow: "var(--sb-shadow-compact)",
-            }}
-          >
-            <Plus className="h-4 w-4 shrink-0" aria-hidden />
-            <span>{busyKey === "add" ? "Adding..." : "Add playlists"}</span>
-          </button>
-        ) : null}
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setTableMode((mode) => (mode === "alerts" ? "playlists" : "alerts"));
+                if (!alertsLoaded && !alertsLoading) void loadAlertRules();
+              }}
+              className="sb-ring inline-flex h-9 items-center gap-2 rounded-lg bg-white/60 px-3 text-sm font-semibold hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15"
+              style={{ color: "var(--sb-text)" }}
+              title={tableMode === "alerts" ? "Show playlist table" : "Show alert history"}
+            >
+              <BellRing className="h-4 w-4" aria-hidden />
+              <span>{tableMode === "alerts" ? "Playlists" : "Alert history"}</span>
+              {alertRules.length > 0 ? (
+                <span className="rounded bg-black/10 px-1.5 py-0.5 font-mono text-[10px] dark:bg-white/15">
+                  {formatInt(alertRules.filter((rule) => rule.isActive).length)}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              onClick={() => openAlertEditor(null)}
+              className="sb-ring grid h-9 w-9 place-items-center rounded-lg bg-white/60 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/15"
+              style={{ color: "var(--sb-text)" }}
+              title="Create notification alert"
+              aria-label="Create notification alert"
+            >
+              <Bell className="h-4 w-4" aria-hidden />
+            </button>
+          {isAdmin ? (
+            <button
+              type="button"
+              disabled={busyKey === "add"}
+              onClick={() => {
+                setImportSummary(null);
+                if (message) setMessage(null);
+                setBulkAddOpen(true);
+              }}
+              className="sb-ring inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3.5 text-sm font-semibold transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[var(--sb-accent)] disabled:opacity-40"
+              style={{
+                background: "var(--sb-accent)",
+                color: "var(--sb-accent-text,#000)",
+                boxShadow: "var(--sb-shadow-compact)",
+              }}
+            >
+              <Plus className="h-4 w-4 shrink-0" aria-hidden />
+              <span>{busyKey === "add" ? "Adding..." : "Add playlists"}</span>
+            </button>
+          ) : null}
+          </div>
         </div>
+        {tableMode === "playlists" ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t border-[color:var(--sb-border)] pt-3">
+            <CollectionChips
+              rows={playlists}
+              collections={collections}
+              selection={collectionSelection}
+              onSelect={selectCollection}
+              onManage={() => setCollectionsManagerOpen(true)}
+            />
+            {filter !== "archived" && collectionSelection !== "unassigned" && collections.length > 0 ? (
+              <StatusSwitch
+                rows={playlists}
+                collections={collections}
+                selection={collectionSelection}
+                status={statusFilter}
+                onChange={selectStatus}
+              />
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {tableMode === "playlists" ? (
         <div className="space-y-4">
-          <CollectionChips
-            rows={playlists}
-            collections={collections}
-            selection={collectionSelection}
-            onSelect={selectCollection}
-            onManage={() => setCollectionsManagerOpen(true)}
-          />
-          {filter !== "archived" && collectionSelection !== "unassigned" && collections.length > 0 ? (
-            <StatusSwitch
-              rows={playlists}
-              collections={collections}
-              selection={collectionSelection}
-              status={statusFilter}
-              onChange={selectStatus}
-            />
-          ) : null}
           {filter !== "archived" ? (
             <CollectionAnalytics
               rows={playlists}
               collections={collections}
               selection={collectionSelection}
               status={statusFilter}
+              onSelect={selectCollection}
             />
           ) : null}
         </div>
@@ -1003,6 +1011,7 @@ export function PlaylistWatchClient({
           sortedPlaylists.map((playlist) => (
             (() => {
               const recentAlert = recentPlaylistAlert(playlist.spotifyPlaylistId);
+              const scopedStatus = scopedStatuses.get(playlist.spotifyPlaylistId);
               return (
             <TableRow
               key={playlist.spotifyPlaylistId}
@@ -1061,40 +1070,30 @@ export function PlaylistWatchClient({
                       >
                         {playlist.displayName}
                       </button>
+                      {scopedStatus ? (
+                        <span
+                          className="shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none"
+                          style={{
+                            color: scopedStatus?.status === "live" ? "var(--sb-positive)" : "var(--sb-muted)",
+                            borderColor: "currentColor",
+                            background: "var(--sb-surface)",
+                          }}
+                        >
+                          {scopedStatus?.status === "live" ? "Live" : "Stopped"}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="flex min-w-0 items-center gap-1 truncate text-[11px]" style={{ color: "var(--sb-muted)" }}>
-                      {playlist.ownerSpotifyId ? (
-                        <button
-                          type="button"
-                          className="truncate hover:underline"
-                          title="Show other tracked playlists from this owner"
-                          data-row-action
-                          onClick={() => setSelectedOwnerId(playlist.ownerSpotifyId)}
-                        >
-                          {playlist.ownerName ?? "Unknown owner"}
-                        </button>
-                      ) : (
-                        <span className="truncate">{playlist.ownerName ?? "Unknown owner"}</span>
-                      )}
-                      <span className="opacity-40">-</span>
-                      {playlist.ownerSpotifyId ? (
-                        <a
-                          href={spotifyUserUrl(playlist.ownerSpotifyId) ?? undefined}
-                          target="_blank"
-                          rel="noreferrer"
-                          title="Open Spotify user"
-                          data-row-action
-                          className="shrink-0 font-mono hover:underline"
-                        >
-                          {playlist.ownerSpotifyId}
-                        </a>
-                      ) : (
-                        <span className="truncate">{playlist.spotifyPlaylistId}</span>
-                      )}
+                      <OwnerIdentity
+                        name={playlist.ownerName}
+                        spotifyId={playlist.ownerSpotifyId}
+                        fallbackId={playlist.spotifyPlaylistId}
+                        onSelect={setSelectedOwnerId}
+                      />
                     </div>
-                    {statusFilter === "stopped" && scopedStatuses.get(playlist.spotifyPlaylistId)?.changedAt ? (
+                    {statusFilter === "stopped" && scopedStatus?.changedAt ? (
                       <div className="truncate text-[11px]" style={{ color: "var(--sb-muted)" }}>
-                        Stopped since {formatStatusDate(scopedStatuses.get(playlist.spotifyPlaylistId)!.changedAt)}
+                        Stopped since {formatStatusDate(scopedStatus.changedAt)}
                       </div>
                     ) : null}
                   </div>
@@ -1595,7 +1594,7 @@ export function PlaylistWatchClient({
               <span className="block truncate font-display text-base font-semibold tracking-tight">
                 {ownerProfile?.displayName ?? selectedOwnerName ?? "Playlist owner"}
               </span>
-              {selectedOwnerId ? (
+              {selectedOwnerId && !ownerNameMatchesId(ownerProfile?.displayName ?? selectedOwnerName, selectedOwnerId) ? (
                 <span className="block truncate text-xs font-normal" style={{ color: "var(--sb-muted)" }}>
                   {selectedOwnerId}
                 </span>

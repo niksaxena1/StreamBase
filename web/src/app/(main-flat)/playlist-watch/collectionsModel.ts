@@ -70,13 +70,32 @@ export type CollectionCompareRow = CollectionTotals & {
   color: string | null;
 };
 
+/** Readable URL token; punctuation and whitespace collapse to a single hyphen. */
+export function collectionSlug(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/** Ambiguous, empty or reserved slugs keep the stable id in shareable links. */
+export function collectionUrlValue(
+  selection: CollectionSelection,
+  collections: readonly PlaylistWatchCollection[],
+): string {
+  const collection = collections.find((c) => c.id === selection);
+  if (!collection) return selection;
+  const slug = collectionSlug(collection.name);
+  if (!slug || slug === COLLECTION_ALL || slug === COLLECTION_UNASSIGNED) return collection.id;
+  const collides = collections.some((c) => c.id !== collection.id && (collectionSlug(c.name) === slug || c.id === slug));
+  return collides ? collection.id : slug;
+}
+
 export function normalizeSelection(
   value: string | null | undefined,
   collections: readonly PlaylistWatchCollection[],
 ): CollectionSelection {
   if (!value || value === COLLECTION_ALL) return COLLECTION_ALL;
   if (value === COLLECTION_UNASSIGNED) return COLLECTION_UNASSIGNED;
-  return collections.some((c) => c.id === value) ? value : COLLECTION_ALL;
+  if (collections.some((c) => c.id === value)) return value;
+  return collections.find((c) => collectionUrlValue(c.id, collections) === value)?.id ?? COLLECTION_ALL;
 }
 
 export function normalizeStatusFilter(value: string | null | undefined): StatusFilter {

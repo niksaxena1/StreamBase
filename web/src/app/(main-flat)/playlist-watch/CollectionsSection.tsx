@@ -70,7 +70,7 @@ export function CollectionChips({
   }, [live, shown]);
 
   return (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Collections">
+    <div className="flex min-w-0 flex-1 basis-[28rem] flex-wrap items-center gap-2" role="group" aria-label="Collections">
       <Chip selected={selection === COLLECTION_ALL} onClick={() => onSelect(COLLECTION_ALL)}>
         All <span className="font-mono opacity-70">{formatInt(live.length)}</span>
       </Chip>
@@ -134,7 +134,7 @@ export function StatusSwitch({
   const counts = useMemo(() => statusCounts(rows, collections, selection), [rows, collections, selection]);
   if (selection === COLLECTION_UNASSIGNED) return null;
   return (
-    <ChipGroup segmented aria-label="Ad status">
+    <ChipGroup segmented className="max-w-full shrink-0 flex-wrap" aria-label="Ad status">
       {STATUS_SEGMENTS.map((segment) => (
         <Chip key={segment.value} segmented selected={status === segment.value} onClick={() => onChange(segment.value)}>
           {segment.label} <span className="font-mono opacity-70">{formatInt(counts[segment.value])}</span>
@@ -149,11 +149,13 @@ export function CollectionAnalytics({
   collections,
   selection,
   status,
+  onSelect,
 }: {
   rows: PlaylistWatchRow[];
   collections: PlaylistWatchCollection[];
   selection: CollectionSelection;
   status: StatusFilter;
+  onSelect: (selection: CollectionSelection) => void;
 }) {
   const effectiveStatus = effectiveStatusFilter(status, selection);
   const selectedRows = useMemo(
@@ -214,12 +216,26 @@ export function CollectionAnalytics({
             maxBodyHeightClassName="max-h-[360px]"
           >
             {compareRows.map((row) => (
-              <TableRow key={row.id}>
+              <TableRow
+                key={row.id}
+                onClick={() => onSelect(row.id)}
+                className="cursor-pointer focus-within:outline-2 focus-within:outline-offset-[-2px] focus-within:outline-[var(--sb-accent)]"
+                style={selection === row.id ? { background: "color-mix(in srgb, var(--sb-accent) 12%, var(--sb-surface))", boxShadow: "inset 3px 0 var(--sb-accent)" } : undefined}
+              >
                 <TableCell>
-                  <span className="flex min-w-[120px] items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label={`Select ${row.name}`}
+                    aria-pressed={selection === row.id}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect(row.id);
+                    }}
+                    className="flex min-w-[120px] items-center gap-2 text-left focus-visible:outline-none"
+                  >
                     <ColorDot color={row.color} />
                     <span className="truncate font-medium">{row.name}</span>
-                  </span>
+                  </button>
                 </TableCell>
                 <TableCell numeric>{formatInt(row.playlistCount)}</TableCell>
                 <TableCell numeric>{row.followers === null ? MISSING : formatInt(row.followers)}</TableCell>
