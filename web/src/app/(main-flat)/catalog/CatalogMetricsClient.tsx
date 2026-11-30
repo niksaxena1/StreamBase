@@ -6,7 +6,6 @@ import { DailyStreamsWithMAChart } from "@/components/charts/DailyStreamsWithMAC
 import { DailyRangeToggle, useDailyRange } from "@/components/charts/DailyRangeControls";
 import { getChartColor, getStreamSeriesColor, useThemeColors } from "@/components/charts/useThemeColors";
 import { catalogDirection } from "./catalogDirection";
-import { formatDisplayDate } from "@/lib/format";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { ChartCsvDownloadButton } from "@/components/charts/ChartCsvDownloadButton";
 import { buildDailyExportRows, type ViewWindow } from "@/components/charts/aggregateSeries";
@@ -33,12 +32,12 @@ type DailyDataPoint = {
 };
 
 export function CatalogMetricsClient(props: {
-  latestCum: number;
+  latestCum: number | null;
   latestDate: string | null;
   rangeDays: number;
   cumSeriesAsc: ChartDataPoint[];
   dailyArtistDesc: DailyDataPoint[];
-  artist24h: number;
+  artist24h: number | null;
   artist7d: number;
   artist28d: number;
   artist30d: number;
@@ -147,24 +146,23 @@ export function CatalogMetricsClient(props: {
   const yTickFormat = metric === "revenue" ? "usd_compact" : metric === "streams" ? "k" : "int";
 
   const latestValue = metric === "revenue" 
-    ? props.latestCum * streamPayoutPerStreamUsd
+    ? props.latestCum == null ? null : props.latestCum * streamPayoutPerStreamUsd
     : metric === "tracks"
     ? props.trackCount
     : props.latestCum;
 
-  const latestDaily = metric === "revenue" ? props.artist24h * streamPayoutPerStreamUsd : props.artist24h;
+  const latestDaily = metric === "revenue" && props.artist24h != null ? props.artist24h * streamPayoutPerStreamUsd : props.artist24h;
 
   const chartColor = metric === "streams" ? getStreamSeriesColor(colors, { datasetMode: props.mode ?? "own" }) : getChartColor(metric, colors);
   const chartAnnotations = metric === "tracks" ? [] : props.overrideAnnotations;
 
   if (metric === "tracks") {
     return <div className="sb-card p-3">
-      <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">Current track count (snapshot)</div>
+      <div className="text-[11px] font-medium uppercase tracking-wider opacity-60">Current track count</div>
       <div className="mt-1 font-display text-3xl font-bold tracking-tight">
         {props.trackCount == null ? "\u2014" : <AnimatedCounter value={props.trackCount} format="int" />}
       </div>
       <div className="mt-1 text-xs" style={{ color: "var(--sb-muted)" }}>
-        {props.latestDate ? `As of ${formatDisplayDate(dataDateFromRunDate(props.latestDate))}. ` : ""}
         Historical track counts are unavailable.
       </div>
     </div>;
@@ -223,7 +221,7 @@ export function CatalogMetricsClient(props: {
                 Artist {dailyLabel}
               </div>
               <div className="mt-1 font-display text-3xl font-bold tracking-tight" style={{ color: catalogDirection(latestDaily).color }}>
-                {catalogDirection(latestDaily).value == null ? "\u2014" : <AnimatedCounter value={latestDaily} format={valueFormat} />}
+                {latestDaily == null || catalogDirection(latestDaily).value == null ? "\u2014" : <AnimatedCounter value={latestDaily} format={valueFormat} />}
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
