@@ -5,7 +5,7 @@ describe("catalogDirection", () => {
   it("preserves stream corrections and revenue signs", () => {
     expect(catalogDirection(-123).text).toBe("-123");
     expect(catalogDirection(-1.25, "revenue").text).toBe("-$1.25");
-    expect(catalogDirection(-123).color).toBe("var(--sb-negative)");
+    expect(catalogDirection(-123).color).toBe("var(--sb-negative,var(--sb-error))");
     expect(catalogDirection(123).text).toBe("+123");
     expect(catalogDirection(123).color).toBe("var(--sb-positive)");
   });

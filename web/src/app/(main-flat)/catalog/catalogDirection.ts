@@ -8,7 +8,7 @@ export function catalogDirection(value: number | null | undefined, metric: "stre
   return {
     value,
     text: `${value > 0 ? "+" : ""}${metric === "revenue" ? formatUsd(value) : formatInt(value)}`,
-    color: value < 0 ? "var(--sb-negative)" : "var(--sb-positive)",
+    color: value < 0 ? "var(--sb-negative,var(--sb-error))" : "var(--sb-positive)",
   };
 }
 
