@@ -68,7 +68,7 @@ export function CatalogPageClient(props: {
   mode?: "own" | "competitor";
   competitorLabelKey?: string | null;
   hasOnlyOneSnapshot?: boolean;
-  latestCum: number;
+  latestCum: number | null;
   latestDate: string | null;
   latestDataDate?: string | null;
   rangeDays: number;
@@ -76,7 +76,7 @@ export function CatalogPageClient(props: {
   /** Artist All history: the older part is fetched after the recent year renders. */
   olderArtistHistory?: OlderArtistHistoryTarget | null;
   dailyArtistDesc: DailyDataPoint[];
-  artist24h: number;
+  artist24h: number | null;
   artist7d: number;
   artist28d: number;
   artist30d: number;

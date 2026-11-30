@@ -162,7 +162,7 @@ export async function renderCompetitorCatalogContent({
         error: null,
       };
     },
-    `catalog-comp-context-v2-${competitorLabelKey ?? "none"}-rb${rollbackDate ?? "live"}`,
+    `catalog-comp-context-v3-${competitorLabelKey ?? "none"}-rb${rollbackDate ?? "live"}-${rangeDays}d`,
     CACHE_TTL_1H,
   );
   if (contextError) throw new Error(`Competitor catalog context unavailable: ${contextError.message}`);
@@ -390,13 +390,13 @@ export async function renderCompetitorCatalogContent({
         membershipView="current"
         competitorLabelKey={competitorLabelKey}
         hasOnlyOneSnapshot={hasOnlyOneSnapshot}
-        latestCum={cumSeriesAscRun.at(-1)?.value ?? 0}
+        latestCum={cumSeriesAscRun.find((point) => point.date === latestRunDate)?.value ?? null}
         latestDate={latestRunDate}
         latestDataDate={latestRunDate ? dataDateFromRunDate(latestRunDate) : null}
         rangeDays={rangeDays}
         cumSeriesAsc={cumSeriesAscRun}
         dailyArtistDesc={dailyArtistDesc}
-        artist24h={dailyArtistDesc[0]?.daily ?? 0}
+        artist24h={dailyArtistDesc.find((point) => point.date === latestRunDate)?.daily ?? null}
         artist7d={sumLastNDays(dailyArtistDesc, 7)}
         artist28d={sumLastNDays(dailyArtistDesc, 28)}
         artist30d={sumLastNDays(dailyArtistDesc, 30)}
