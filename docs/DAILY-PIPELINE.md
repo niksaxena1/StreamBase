@@ -187,6 +187,7 @@ GitHub's own `schedule:` triggers ran 6–8 hours late, so these workflows are s
 | `spotify_artist_image_refresh.yml` | `streambase-artist-image-refresh` | 15:00 on the first Friday of the month |
 | `rapidapi_stale_fix.yml` with `second_look=true` | `streambase-stale-second-look` | 17:30 daily |
 | `public.refresh_stream_source_quality(30)` (SQL only) | `streambase-source-quality` | 19:00 daily |
+| `competitor.` / `public.ensure_track_daily_streams_partitions(12)` (SQL only) | `streambase-ensure-stream-partitions` | 03:20 on the 15th: keeps daily stream partitions 12 months ahead (added 01 Dec 2026 after competitor ingest failed with "no partition found"; new competitor partitions get RLS enabled) |
 
 `ops.check_workflow_dispatches()` (every 15 min) records GitHub's reply in `ops.workflow_dispatches` and emails
 once per workflow per day if GitHub did not answer 204. `ops.check_db_size()` (04:00 daily) emails at most
