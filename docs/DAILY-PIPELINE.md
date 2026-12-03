@@ -188,6 +188,7 @@ GitHub's own `schedule:` triggers ran 6–8 hours late, so these workflows are s
 | `rapidapi_stale_fix.yml` with `second_look=true` | `streambase-stale-second-look` | 17:30 daily |
 | `public.refresh_stream_source_quality(30)` (SQL only) | `streambase-source-quality` | 19:00 daily |
 | `competitor.` / `public.ensure_track_daily_streams_partitions(12)` (SQL only) | `streambase-ensure-stream-partitions` | 03:20 on the 15th: keeps daily stream partitions 12 months ahead (added 01 Dec 2026 after competitor ingest failed with "no partition found"; new competitor partitions get RLS enabled) |
+| `competitor.refresh_release_week_summary_cache()` (SQL only) | `streambase-competitor-release-week-cache` | Hourly at :50: precomputes Home "Change by release week" vs Competitors for the latest competitor date (added 03 Dec 2026; the live query took ~5 s and the paged route hit the 8 s API timeout) |
 
 `ops.check_workflow_dispatches()` (every 15 min) records GitHub's reply in `ops.workflow_dispatches` and emails
 once per workflow per day if GitHub did not answer 204. `ops.check_db_size()` (04:00 daily) emails at most

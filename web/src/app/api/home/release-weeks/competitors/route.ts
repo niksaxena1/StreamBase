@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 /**
  * Competitor side of Home "Change by release week": per competitor + release date totals for the
  * same 7-day windows as the own-catalog section. Read-only, competitor schema only, admin/competitor
- * access only. Cached per run date (the competitor read is ~4-6 s; data changes once a day).
+ * access only. Reads rows precomputed hourly in competitor.release_week_summary_cache; also cached per run date.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -30,20 +30,12 @@ export async function GET(request: NextRequest) {
       loadCompetitorLabelsWithImages(),
       cachedQuery<CompetitorReleaseSummaryRow[]>(
         async () => {
-          const rows: CompetitorReleaseSummaryRow[] = [];
-          const size = 1000;
-          for (let offset = 0; ; offset += size) {
-            const { data, error } = await comp
-              .rpc("release_week_summary", { p_run_date: runDate })
-              .order("label_key")
-              .order("release_date")
-              .range(offset, offset + size - 1);
-            if (error) return { data: null, error };
-            const page = (data ?? []) as CompetitorReleaseSummaryRow[];
-            rows.push(...page);
-            if (page.length < size) break;
-          }
-          return { data: rows, error: null };
+          // One call: rows precomputed hourly by pg_cron (competitor.release_week_summary_cache),
+          // computed live only when that run date is not cached. Paging the live RPC re-ran its ~5 s
+          // query per 1,000-row page and hit PostgREST's 8 s statement timeout.
+          const { data, error } = await comp.rpc("release_week_summary_json", { p_run_date: runDate });
+          if (error) return { data: null, error };
+          return { data: (Array.isArray(data) ? data : []) as CompetitorReleaseSummaryRow[], error: null };
         },
         `home-release-weeks-competitors|date:${runDate}`,
         CACHE_TTL_24H,
