@@ -288,8 +288,8 @@ export function CompetitorTrendChart({
               {indexed ? <ReferenceLine y={INDEX_BASELINE} stroke={colors.muted} strokeOpacity={0.45} zIndex={DefaultZIndexes.line - 1} /> : null}
               {thursdays.map((date) => (
                 <ReferenceLine
-                  key={date} x={date} stroke={colors.muted} strokeOpacity={0.35}
-                  strokeDasharray="1 4" strokeLinecap="round" zIndex={DefaultZIndexes.line - 1}
+                  key={date} x={date} stroke={colors.muted} strokeOpacity={0.7}
+                  strokeDasharray="2 4" strokeLinecap="round" zIndex={DefaultZIndexes.line - 1}
                 />
               ))}
               <Tooltip

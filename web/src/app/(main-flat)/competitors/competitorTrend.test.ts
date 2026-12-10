@@ -61,14 +61,16 @@ describe("flagAnomalousDays", () => {
 });
 
 describe("prepareCompetitorTrend", () => {
-  it("uses four valid calendar days for MA7 and keeps missing dates as gaps", () => {
+  it("starts MA7 at the first full week, uses four valid days and keeps missing dates as gaps", () => {
     const input = [point("a", 1, 100), point("a", 2, 120), point("a", 3, -1), point("a", 5, 140),
       point("a", 6, 160), point("a", 7, 1), point("a", 9, 180), point("a", 10, 200)];
     const trend = prepareCompetitorTrend(input, ["a"], "ma7", "individual", day(1));
     expect(trend.rows.map((row) => row.values.get("a"))).toEqual([
-      null, null, null, null, null, 130, 130, null, null, 170,
+      130, null, null, 170,
     ]);
-    expect(trend.glitchCount).toBe(2);
+    expect(trend.rows[0].date).toBe(day(7));
+    // Only glitches on plotted dates are counted; day 3 sits before the first full week.
+    expect(trend.glitchCount).toBe(1);
   });
 
   it("leaves a gap in MA7 when a week of depressed counts leaves too few valid days", () => {

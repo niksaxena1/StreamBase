@@ -55,7 +55,8 @@ export function prepareCompetitorTrend(
   // The own catalog draws on top even after its selection order changes.
   const labels = new Set(selected);
   const competitorKeys = [...labels].filter((key) => !isOwnCatalogLabelKey(key));
-  const showCombined = competitorKeys.length >= 2;
+  // On an absolute scale the combined total would flatten every single label again.
+  const showCombined = mode === "indexed" && competitorKeys.length >= 2;
   const keys = [
     ...competitorKeys,
     ...(showCombined ? [ALL_COMPETITORS_LABEL_KEY] : []),
@@ -75,7 +76,17 @@ export function prepareCompetitorTrend(
         : point.daily_streams_net,
     };
   });
-  const visible = filterDailySeriesFromIsoDate(view === "ma7" ? smoothTrendSeriesMa7(clean) : clean, startDate);
+  // A label's first six days only have part of a week behind them, so their averages swing with the weekday mix.
+  const firstFullWindow = new Map<string, string>();
+  for (const point of clean) {
+    const full = addDaysISO(point.date, 6);
+    const known = firstFullWindow.get(point.label_key);
+    if (!known || full < known) firstFullWindow.set(point.label_key, full);
+  }
+  const smoothed = view === "ma7"
+    ? smoothTrendSeriesMa7(clean).filter((point) => point.date >= firstFullWindow.get(point.label_key)!)
+    : clean;
+  const visible = filterDailySeriesFromIsoDate(smoothed, startDate);
   const observations = view === "weekly"
     ? buildWeeklyLabelBuckets(visible)
     : visible.map((point) => ({ date: point.date, labelKey: point.label_key, streams: point.daily_streams_net }));
