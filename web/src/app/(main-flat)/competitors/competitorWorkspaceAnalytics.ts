@@ -22,6 +22,49 @@ function percentChange(value: number, baseline: number): number {
   return baseline > 0 ? ((value - baseline) / baseline) * 100 : 0;
 }
 
+/** Synthetic label key for the summed line of every selected competitor label. */
+export const ALL_COMPETITORS_LABEL_KEY = "__all_competitors__";
+
+/**
+ * One combined point per date across the given competitor labels, so own catalog can be
+ * benchmarked against competitors as a whole. A date is skipped unless every label has a
+ * point on it: a partial sum would read as a drop. Tracks under several labels count in each.
+ */
+export function buildAllCompetitorsSeries(
+  series: LabelDailyPoint[],
+  competitorLabelKeys: string[],
+): LabelDailyPoint[] {
+  if (competitorLabelKeys.length < 2) return [];
+  const wanted = new Set(competitorLabelKeys);
+  const byDate = new Map<string, LabelDailyPoint & { labels: number }>();
+  for (const point of series) {
+    if (!wanted.has(point.label_key)) continue;
+    const row = byDate.get(point.date) ?? {
+      date: point.date,
+      label_key: ALL_COMPETITORS_LABEL_KEY,
+      daily_streams_net: 0,
+      total_streams_cumulative: 0,
+      track_count: 0,
+      labels: 0,
+    };
+    row.daily_streams_net += Number(point.daily_streams_net ?? 0);
+    row.total_streams_cumulative += Number(point.total_streams_cumulative ?? 0);
+    row.track_count += Number(point.track_count ?? 0);
+    row.labels += 1;
+    byDate.set(point.date, row);
+  }
+  return [...byDate.values()]
+    .filter((row) => row.labels === wanted.size)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((row) => ({
+      date: row.date,
+      label_key: row.label_key,
+      daily_streams_net: row.daily_streams_net,
+      total_streams_cumulative: row.total_streams_cumulative,
+      track_count: row.track_count,
+    }));
+}
+
 /** Benchmark baselines use the first seven positive days inside this displayed window. */
 export const BENCHMARK_WINDOW_DAYS = 60;
 

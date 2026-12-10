@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ALL_COMPETITORS_LABEL_KEY,
+  buildAllCompetitorsSeries,
   buildBenchmarkRows,
   buildCatalogInsights,
   buildRankRows,
@@ -56,6 +58,24 @@ describe("competitor workspace series analytics", () => {
     expect(rows[1].a).toBeCloseTo(16.666, 2);
     expect(rows[1].b).toBeCloseTo(-16.666, 2);
     expect(rows[1].__median).toBe(0);
+  });
+});
+
+describe("all competitors combined series", () => {
+  it("sums every label per date and benchmarks like a label", () => {
+    const combined = buildAllCompetitorsSeries(series, ["a", "b"]);
+    expect(combined).toEqual([
+      { date: "2026-08-01", label_key: ALL_COMPETITORS_LABEL_KEY, daily_streams_net: 400, total_streams_cumulative: 4000, track_count: 25 },
+      { date: "2026-08-02", label_key: ALL_COMPETITORS_LABEL_KEY, daily_streams_net: 400, total_streams_cumulative: 4400, track_count: 30 },
+    ]);
+    const rows = buildBenchmarkRows([...series, ...combined], ["a", ALL_COMPETITORS_LABEL_KEY], "indexed");
+    expect(rows[1][ALL_COMPETITORS_LABEL_KEY]).toBeCloseTo(100, 5);
+  });
+
+  it("skips dates where a label is missing and needs two labels", () => {
+    const sparse = series.filter((point) => !(point.date === "2026-08-02" && point.label_key === "b"));
+    expect(buildAllCompetitorsSeries(sparse, ["a", "b"]).map((point) => point.date)).toEqual(["2026-08-01"]);
+    expect(buildAllCompetitorsSeries(series, ["a"])).toEqual([]);
   });
 });
 

@@ -23,6 +23,8 @@ import { isOwnCatalogLabelKey } from "@/lib/competitors/ownCatalog";
 import { readStoredString, writeStoredString } from "@/lib/storage";
 
 import {
+  ALL_COMPETITORS_LABEL_KEY,
+  buildAllCompetitorsSeries,
   buildBenchmarkRows,
   buildShareRows,
   type BenchmarkMode,
@@ -31,6 +33,7 @@ import { smoothLabelSeriesMa7 } from "./competitorMa7";
 import type { LabelDailyPoint, LabelRow } from "./competitorsTypes";
 import { labelColor } from "./competitorsUtils";
 
+const ALL_COMPETITORS_NAME = "All selected competitors";
 const BENCHMARK_MA7_STORAGE = "sb:competitors-benchmark-ma7";
 
 const MODE_LABEL: Record<BenchmarkMode, string> = {
@@ -65,7 +68,6 @@ export function CompetitorComparisonInsights({
       return !prev;
     });
   };
-  const benchmarkSeries = useMemo(() => (ma7On ? smoothLabelSeriesMa7(labelSeries) : labelSeries), [labelSeries, ma7On]);
   const activeLabels = useMemo(() => labels.filter((label) => label.is_active !== false), [labels]);
   const selectedLabels = useMemo(() => {
     const fromUrl = String(searchParams.get("labels") ?? "")
@@ -83,19 +85,26 @@ export function CompetitorComparisonInsights({
     () => selectedRows.filter((label) => !isOwnCatalogLabelKey(label.label_key)),
     [selectedRows],
   );
+  const competitorKeys = useMemo(() => competitorLabels.map((label) => label.label_key), [competitorLabels]);
+  // Combined line is summed from raw days first, then smoothed, so MA7 gaps match the per-label lines.
+  const benchmarkSeries = useMemo(() => {
+    const withAll = [...labelSeries, ...buildAllCompetitorsSeries(labelSeries, competitorKeys)];
+    return ma7On ? smoothLabelSeriesMa7(withAll) : withAll;
+  }, [competitorKeys, labelSeries, ma7On]);
+  const showAllCompetitors = competitorKeys.length >= 2;
   const benchmarkRows = useMemo(
     () =>
       buildBenchmarkRows(
         benchmarkSeries,
-        selectedLabels,
+        showAllCompetitors ? [...selectedLabels, ALL_COMPETITORS_LABEL_KEY] : selectedLabels,
         benchmarkMode,
-        competitorLabels.map((label) => label.label_key),
+        competitorKeys,
       ).slice(-60),
-    [benchmarkMode, benchmarkSeries, competitorLabels, selectedLabels],
+    [benchmarkMode, benchmarkSeries, competitorKeys, selectedLabels, showAllCompetitors],
   );
   const shareRows = useMemo(
-    () => buildShareRows(benchmarkSeries, competitorLabels.map((label) => label.label_key), 60),
-    [benchmarkSeries, competitorLabels],
+    () => buildShareRows(benchmarkSeries, competitorKeys, 60),
+    [benchmarkSeries, competitorKeys],
   );
 
   const referenceValue = benchmarkMode === "indexed" ? 100 : benchmarkMode === "median_growth" ? 0 : null;
@@ -146,7 +155,12 @@ export function CompetitorComparisonInsights({
               <Tooltip
                 contentStyle={tooltipStyle}
                 formatter={(value, name) => {
-                  const label = name === "__median" ? "Competitor median" : selectedRows.find((row) => row.label_key === name)?.display_name ?? name;
+                  const label =
+                    name === "__median"
+                      ? "Competitor median"
+                      : name === ALL_COMPETITORS_LABEL_KEY
+                        ? ALL_COMPETITORS_NAME
+                        : selectedRows.find((row) => row.label_key === name)?.display_name ?? name;
                   return [formatBenchmarkValue(Number(value ?? 0), benchmarkMode), label];
                 }}
               />
@@ -165,6 +179,20 @@ export function CompetitorComparisonInsights({
                   isAnimationActive={false}
                 />
               ))}
+              {showAllCompetitors ? (
+                <Line
+                  type="monotone"
+                  dataKey={ALL_COMPETITORS_LABEL_KEY}
+                  name={ALL_COMPETITORS_LABEL_KEY}
+                  stroke={colors.text}
+                  strokeWidth={3}
+                  strokeDasharray="6 4"
+                  dot={false}
+                  activeDot={{ r: 3 }}
+                  connectNulls
+                  isAnimationActive={false}
+                />
+              ) : null}
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -175,6 +203,12 @@ export function CompetitorComparisonInsights({
               {label.display_name}
             </span>
           ))}
+          {showAllCompetitors ? (
+            <span className="inline-flex items-center gap-1.5 text-[10px]" style={{ color: colors.muted }}>
+              <span className="h-0 w-3 border-t-2 border-dashed" style={{ borderColor: colors.text }} />
+              {ALL_COMPETITORS_NAME}
+            </span>
+          ) : null}
         </div>
       </section>
 
