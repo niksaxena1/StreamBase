@@ -126,6 +126,7 @@ export function CompetitorsWorkspace({ core }: { core: CompetitorsPageCoreProps 
               labels={core.labels}
               comparisonRows={core.comparisonRows}
               labelSeries={core.labelSeries}
+              labelSeriesErrors={core.labelSeriesErrors}
               latestDataDate={core.latestDataDate}
               latestRunDate={core.latestRunDate}
               selectedCompetitorLabelKey={core.selectedCompetitorLabelKey}

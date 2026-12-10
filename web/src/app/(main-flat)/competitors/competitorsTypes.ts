@@ -23,7 +23,18 @@ export type LabelDailyPoint = {
   track_count: number;
 };
 
-export type ComparisonMode = "combined" | "individual" | "percentage";
+export const COMPARISON_MODE_LABELS = {
+  indexed: "Indexed",
+  individual: "Individual",
+  combined: "Combined",
+  percentage: "Percentage",
+} as const;
+
+export type ComparisonMode = keyof typeof COMPARISON_MODE_LABELS;
+export type CompetitorTrendMode = Extract<ComparisonMode, "indexed" | "individual">;
+export type CompareView = "daily" | "ma7" | "weekly";
+export const COMPETITOR_CHART_EMPTY_MESSAGE = "Select at least one competitor to view the chart";
+export const COMPETITOR_CHART_MIN_HEIGHT = 260;
 
 export type LabelComparisonRow = {
   label: LabelRow;

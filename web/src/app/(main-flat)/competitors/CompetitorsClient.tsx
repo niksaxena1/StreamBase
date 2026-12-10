@@ -4,20 +4,13 @@ import { broadcastUniverseChange } from "@/components/shell/universeSyncEvents";
 
 import dynamic from "next/dynamic";
 import Link from "@/components/shell/RouteLink";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { useNavigationRouter as useRouter } from "@/components/shell/useNavigationRouter";
 import { Activity } from "lucide-react";
 
 import { ChartSkeleton } from "@/components/ui/Skeleton";
-
-const CollectorComparisonChart = dynamic(
-  () =>
-    import("@/components/charts/CollectorComparisonChart").then((m) => ({
-      default: m.CollectorComparisonChart,
-    })),
-  { loading: () => <ChartSkeleton height={260} />, ssr: false },
-);
+import { SectionErrorState } from "@/components/ui/DataStates";
 import { useChartStartDate } from "@/components/charts/ChartStartDateContext";
 import { filterDailySeriesFromIsoDate } from "@/components/charts/chartUtils";
 import { Sparkline } from "@/components/charts/Sparkline";
@@ -51,7 +44,11 @@ import {
 } from "./competitorComparisonAdapter";
 import { LabelMultiSelect } from "./LabelMultiSelect";
 import {
+  COMPARISON_MODE_LABELS,
+  COMPETITOR_CHART_EMPTY_MESSAGE,
+  COMPETITOR_CHART_MIN_HEIGHT,
   COMPETITORS_COMPARISON_STORAGE,
+  type CompareView,
   type ComparisonMode,
   type LabelComparisonRow,
   type LabelDailyPoint,
@@ -62,9 +59,38 @@ import { isOwnCatalogLabelKey } from "@/lib/competitors/ownCatalog";
 import { labelColor } from "./competitorsUtils";
 import { bucketLabelSeriesWeekly, smoothLabelSeriesMa7 } from "./competitorMa7";
 
+const CollectorComparisonChart = dynamic(
+  () => import("@/components/charts/CollectorComparisonChart").then((m) => m.CollectorComparisonChart),
+  { loading: () => <ChartSkeleton height={COMPETITOR_CHART_MIN_HEIGHT} />, ssr: false },
+);
+const CompetitorTrendChart = dynamic(
+  () => import("./CompetitorTrendChart").then((m) => m.CompetitorTrendChart),
+  { loading: () => <ChartSkeleton height={COMPETITOR_CHART_MIN_HEIGHT} />, ssr: false },
+);
+
 const COMPARE_VIEW_STORAGE = "sb:competitors-compare-view";
-type CompareView = "daily" | "ma7" | "weekly";
 const COMPARE_VIEW_LABEL: Record<CompareView, string> = { daily: "Daily", ma7: "MA7", weekly: "Weekly" };
+const COMPARISON_MODES = Object.keys(COMPARISON_MODE_LABELS) as ComparisonMode[];
+
+function parseComparisonMode(value: string | null): ComparisonMode | null {
+  return COMPARISON_MODES.find((mode) => mode === value) ?? null;
+}
+
+function parseSelectedLabels(value: string | null, active: Set<string>): string[] | null {
+  if (value == null) return null;
+  if (value === "") return [];
+  const keys = [...new Set(value.split(","))].filter((key) => active.has(key));
+  return keys.length ? keys : null;
+}
+
+function replaceComparisonQuery(updates: { labels?: string; mode?: ComparisonMode }) {
+  const url = new URL(window.location.href);
+  const before = url.search;
+  for (const [key, value] of Object.entries(updates)) url.searchParams.set(key, value);
+  if (url.search !== before) window.history.replaceState(null, "", url);
+}
+
+const subscribeToHydration = () => () => {};
 
 // TODO(competitor-history-depth): once we have >=60 days of competitor history
 // per label, add weekend-dip and spike callouts (parity with /home).
@@ -75,6 +101,7 @@ export function CompetitorsClient(props: {
   labels: LabelRow[];
   comparisonRows: LabelComparisonRow[];
   labelSeries: LabelDailyPoint[];
+  labelSeriesErrors: { competitors: boolean; ownCatalog: boolean };
   latestDataDate: string;
   latestRunDate: string;
   selectedCompetitorLabelKey: string | null;
@@ -85,41 +112,32 @@ export function CompetitorsClient(props: {
   const searchParams = useSearchParams();
   const { metric } = useMetric();
   const { streamPayoutPerStreamUsd } = usePayoutRate();
-  const { chartStartDateIso } = useChartStartDate();
+  const { chartStartDateIso, loading: chartStartLoading, error: chartStartError, refetch: refetchChartStart } = useChartStartDate();
   const labels = useMemo(() => applyResolvedLabelAccents(props.labels), [props.labels]);
   const activeLabels = useMemo(() => labels.filter((l) => l.is_active !== false), [labels]);
   const canCompare = activeLabels.length >= 2;
 
-  const [selectedLabels, setSelectedLabels] = useState<string[]>(() => {
-    const fromUrl = searchParams.get("labels");
-    if (fromUrl) {
-      const keys = fromUrl.split(",").filter((k) => activeLabels.some((l) => l.label_key === k));
-      if (keys.length) return keys;
-    }
-    const stored = readStoredString(COMPETITORS_COMPARISON_STORAGE.labels);
-    if (stored) {
-      const keys = stored.split(",").filter((k) => activeLabels.some((l) => l.label_key === k));
-      if (keys.length) return keys;
-    }
-    return activeLabels.map((l) => l.label_key);
-  });
+  // Server and first client render agree before browser-only preferences are read.
+  const hydrated = useSyncExternalStore(subscribeToHydration, () => true, () => false);
+  const activeLabelKeys = useMemo(() => new Set(activeLabels.map((label) => label.label_key)), [activeLabels]);
+  const urlLabels = searchParams.get("labels");
+  const selectedLabels = useMemo(() =>
+    parseSelectedLabels(urlLabels, activeLabelKeys)
+    ?? (hydrated ? parseSelectedLabels(readStoredString(COMPETITORS_COMPARISON_STORAGE.labels), activeLabelKeys) : null)
+    ?? [...activeLabelKeys],
+  [activeLabelKeys, hydrated, urlLabels]);
 
-  const [mode, setMode] = useState<ComparisonMode>(() => {
-    const urlMode = searchParams.get("mode");
-    if (urlMode === "combined" || urlMode === "individual" || urlMode === "percentage") return urlMode;
-    const stored = readStoredString(COMPETITORS_COMPARISON_STORAGE.mode);
-    if (stored === "combined" || stored === "individual" || stored === "percentage") return stored;
-    return "individual";
-  });
-
-  const [compareView, setCompareView] = useState<CompareView>(() => {
-    const stored = readStoredString(COMPARE_VIEW_STORAGE);
-    return stored === "daily" || stored === "ma7" || stored === "weekly" ? stored : "ma7";
-  });
-  const selectCompareView = useCallback((view: CompareView) => {
+  const urlMode = searchParams.get("mode");
+  const mode = parseComparisonMode(urlMode)
+    ?? (hydrated ? parseComparisonMode(readStoredString(COMPETITORS_COMPARISON_STORAGE.mode)) : null)
+    ?? "indexed";
+  const [chosenView, setCompareView] = useState<CompareView | null>(null);
+  const storedView = hydrated ? readStoredString(COMPARE_VIEW_STORAGE) : null;
+  const compareView = chosenView ?? (storedView === "daily" || storedView === "weekly" ? storedView : "ma7");
+  const selectCompareView = (view: CompareView) => {
     setCompareView(view);
     writeStoredString(COMPARE_VIEW_STORAGE, view);
-  }, []);
+  };
 
   const [comparisonBaseline, setComparisonBaseline] = useState<"ma7" | "yday">("ma7");
   const [activeLabelKey, setActiveLabelKey] = useState<string | null>(props.selectedCompetitorLabelKey);
@@ -135,36 +153,32 @@ export function CompetitorsClient(props: {
   }, [props.selectedCompetitorLabelKey]);
 
   useEffect(() => {
-    writeStoredString(COMPETITORS_COMPARISON_STORAGE.labels, selectedLabels.join(","));
+    if (!hydrated) return;
+    const labels = selectedLabels.join(",");
+    writeStoredString(COMPETITORS_COMPARISON_STORAGE.labels, labels);
     writeStoredString(COMPETITORS_COMPARISON_STORAGE.mode, mode);
-  }, [mode, selectedLabels]);
-
-  useEffect(() => {
-    const labelsStr = selectedLabels.join(",");
-    const t = window.setTimeout(() => {
-      const params = new URLSearchParams(searchParams.toString());
-      if (params.get("labels") === labelsStr && params.get("mode") === mode) return;
-      params.set("labels", labelsStr);
-      params.set("mode", mode);
-      router.replace(`?${params.toString()}`, { scroll: false });
-    }, 300);
-    return () => window.clearTimeout(t);
-  }, [mode, router, searchParams, selectedLabels]);
+    if (urlLabels !== labels || urlMode !== mode) replaceComparisonQuery({ labels, mode });
+  }, [hydrated, mode, selectedLabels, urlLabels, urlMode]);
 
   const effectiveMode: ComparisonMode =
     !canCompare && mode === "percentage" ? "individual" : mode;
+  const trendMode = effectiveMode === "indexed" || effectiveMode === "individual";
+  const historyUnavailable = selectedLabels.some((key) =>
+    isOwnCatalogLabelKey(key) ? props.labelSeriesErrors.ownCatalog : props.labelSeriesErrors.competitors,
+  );
 
   const seriesColors = useMemo(() => buildSeriesColorMap(labels), [labels]);
   const seriesLabels = useMemo(() => buildSeriesLabelMap(labels), [labels]);
 
   const comparisonChartData = useMemo(() => {
+    if (effectiveMode !== "combined" && effectiveMode !== "percentage") return [];
     // Smooth the full series first so the first visible days are full 7-day means.
     const source = compareView === "ma7" ? smoothLabelSeriesMa7(props.labelSeries) : props.labelSeries;
     const filtered = filterDailySeriesFromIsoDate(source, chartStartDateIso);
     // The chart expects pre-bucketed rows for non-daily granularities.
     if (compareView === "weekly") return bucketLabelSeriesWeekly(filtered);
     return labelSeriesToCollectorDailyData(filtered);
-  }, [chartStartDateIso, compareView, props.labelSeries]);
+  }, [chartStartDateIso, compareView, effectiveMode, props.labelSeries]);
 
   const sparkByLabel = useMemo(
     () => buildSparkByLabel(props.labelSeries, chartStartDateIso, streamPayoutPerStreamUsd),
@@ -523,17 +537,17 @@ export function CompetitorsClient(props: {
       <div className="sb-card p-4 space-y-4">
         <section className="relative space-y-3 overflow-visible">
           <div className="flex flex-col gap-3">
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2">
                   <Activity className="h-3.5 w-3.5 opacity-60" />
                   <div className="text-xs font-medium uppercase tracking-wide opacity-70">Competitor Comparison</div>
                 </div>
                 <div className="mt-1 text-xs" style={{ color: "var(--sb-muted)" }}>
-                  Compare revenue, streams, and track change over time
+                  {trendMode ? "Compare stream trends over time" : "Compare revenue, streams, and track change over time"}
                 </div>
               </div>
-              <div className="flex flex-col items-end gap-2">
+              <div className="ml-auto flex flex-col items-end gap-2">
                 <ChipGroup segmented aria-label="Chart view">
                   {(["daily", "ma7", "weekly"] as const).map((v) => (
                     <Chip key={v} segmented selected={compareView === v} onClick={() => selectCompareView(v)}>
@@ -541,22 +555,26 @@ export function CompetitorsClient(props: {
                     </Chip>
                   ))}
                 </ChipGroup>
-                <ChipGroup segmented>
-                  {(["combined", "individual", "percentage"] as const).map((m) => (
+                <ChipGroup segmented aria-label="Chart mode">
+                  {COMPARISON_MODES.map((m) => (
                     <Chip
                       key={m}
                       segmented
                       selected={effectiveMode === m}
-                      onClick={() => setMode(m)}
+                      onClick={() => replaceComparisonQuery({ mode: m })}
                       disabled={m === "percentage" && !canCompare}
                     >
-                      {m === "combined" ? "Combined" : m === "individual" ? "Individual" : "Percentage"}
+                      {COMPARISON_MODE_LABELS[m]}
                     </Chip>
                   ))}
                 </ChipGroup>
 
                 <div className="flex flex-wrap items-center" style={{ gap: "0.2rem" }}>
-                  <LabelMultiSelect labels={labels} selected={selectedLabels} onChange={setSelectedLabels} />
+                  <LabelMultiSelect
+                    labels={labels}
+                    selected={selectedLabels}
+                    onChange={(keys) => replaceComparisonQuery({ labels: keys.join(",") })}
+                  />
                 </div>
               </div>
             </div>
@@ -567,39 +585,65 @@ export function CompetitorsClient(props: {
               </p>
             ) : null}
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {effectiveMode !== "combined" && selectedLabels.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-3">
-                  {activeLabels
-                    .filter((l) => selectedLabels.includes(l.label_key))
-                    .map((label, index) => (
-                      <div key={label.label_key} className="flex items-center gap-1.5 text-xs">
-                        <span
-                          className="inline-block h-2 w-2 rounded-full"
-                          style={{ backgroundColor: seriesColors[label.label_key] ?? labelColor(label, index) }}
-                        />
-                        <span style={{ color: "var(--sb-text)" }}>{label.display_name}</span>
-                      </div>
-                    ))}
-                </div>
-              ) : (
-                <div />
-              )}
-            </div>
+            {effectiveMode === "percentage" && selectedLabels.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-3">
+                {activeLabels
+                  .filter((l) => selectedLabels.includes(l.label_key))
+                  .map((label) => (
+                    <div key={label.label_key} className="flex items-center gap-1.5 text-xs">
+                      <span
+                        className="inline-block h-2 w-2 rounded-full"
+                        style={{ backgroundColor: seriesColors[label.label_key] }}
+                      />
+                      <span style={{ color: "var(--sb-text)" }}>{label.display_name}</span>
+                    </div>
+                  ))}
+              </div>
+            ) : null}
 
-            <div className="mt-2 min-h-[260px]">
-              <CollectorComparisonChart
-                data={comparisonChartData}
-                selectedCollectors={selectedLabels}
-                mode={effectiveMode}
-                metric={chartMetric}
-                heightPx={260}
-                granularity={compareView === "weekly" ? "weekly" : "daily"}
-                seriesColors={seriesColors}
-                seriesLabels={seriesLabels}
-                emptyStateMessage="Select at least one competitor to view the chart"
-                onDateClick={handleDateClick}
+            {trendMode && historyUnavailable ? (
+              <SectionErrorState
+                title="Stream history is incomplete"
+                message="Some selected stream history could not be loaded."
+                retry={() => router.refresh()}
               />
+            ) : null}
+            {trendMode && chartStartError ? (
+              <SectionErrorState
+                title="Couldn’t load the chart start date"
+                message="The chart uses the last available start date."
+                retry={refetchChartStart}
+              />
+            ) : null}
+
+            <div className="mt-2" style={{ minHeight: COMPETITOR_CHART_MIN_HEIGHT }}>
+              {trendMode ? (
+                chartStartLoading && selectedLabels.length > 0 ? <ChartSkeleton height={COMPETITOR_CHART_MIN_HEIGHT} /> : (
+                  <CompetitorTrendChart
+                    series={props.labelSeries}
+                    selected={selectedLabels}
+                    mode={effectiveMode}
+                    view={compareView}
+                    startDate={chartStartDateIso}
+                    seriesColors={seriesColors}
+                    seriesLabels={seriesLabels}
+                    onDateClick={handleDateClick}
+                  />
+                )
+              ) : (
+                <CollectorComparisonChart
+                  data={comparisonChartData}
+                  selectedCollectors={selectedLabels}
+                  mode={effectiveMode}
+                  metric={chartMetric}
+                  heightPx={COMPETITOR_CHART_MIN_HEIGHT}
+                  granularity={compareView === "weekly" ? "weekly" : "daily"}
+                  seriesColors={seriesColors}
+                  seriesLabels={seriesLabels}
+                  emptyStateMessage={COMPETITOR_CHART_EMPTY_MESSAGE}
+                  onDateClick={handleDateClick}
+                />
+              )}
             </div>
           </div>
         </section>

@@ -24,6 +24,7 @@ function percentChange(value: number, baseline: number): number {
 
 /** Synthetic label key for the summed line of every selected competitor label. */
 export const ALL_COMPETITORS_LABEL_KEY = "__all_competitors__";
+export const ALL_COMPETITORS_NAME = "All selected competitors";
 
 /**
  * One combined point per date across the given competitor labels, so own catalog can be

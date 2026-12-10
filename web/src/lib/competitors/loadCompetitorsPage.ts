@@ -23,7 +23,7 @@ import { addDaysISO, dataDateFromRunDate, runDateFromDataDate } from "@/lib/sotD
 import { capRunDate, getRollbackDate, rollbackDataDateToRunDate } from "@/lib/rollback";
 import { cachedQueries } from "@/lib/supabase/cache";
 import { fetchAllPages } from "@/lib/library/paging";
-import { isMissingPostgresFunctionError } from "@/lib/supabase/rpcErrors";
+import { isMissingPostgresFunctionError, queryErrorMessage } from "@/lib/supabase/rpcErrors";
 import {
   buildOwnCatalogComparisonRow,
   mapOwnCatalogSeries,
@@ -72,6 +72,7 @@ export type CompetitorsPageCoreProps = {
   labels: LabelRow[];
   comparisonRows: LabelComparisonRow[];
   labelSeries: LabelDailyPoint[];
+  labelSeriesErrors: { competitors: boolean; ownCatalog: boolean };
   latestDataDate: string;
   latestRunDate: string;
   selectedCompetitorLabelKey: string | null;
@@ -206,18 +207,20 @@ export async function loadCompetitorsPageCore(user: User): Promise<CompetitorsPa
               .in("playlist_key", playlistKeys)
           : { data: [] as AnchoredStatRow[], error: null },
       labelSeries: async () => {
-        let rpc;
         try {
           const rows = await fetchAllPages((from, to) => comp.rpc("label_daily_series", {
             p_start_date: seriesStartRun,
             p_end_date: latestRunDate,
           }).order("date", { ascending: true }).order("label_key", { ascending: true }).range(from, to));
-          rpc = { data: rows, error: null };
+          return { data: rows, error: null };
         } catch (error) {
-          rpc = { data: null, error: error as any };
+          if (!isMissingPostgresFunctionError(error) || playlistKeys.length === 0) {
+            const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+              ? error.code
+              : undefined;
+            return { data: null, error: { message: queryErrorMessage(error), code } };
+          }
         }
-        if (!rpc.error) return rpc;
-        if (!isMissingPostgresFunctionError(rpc.error) || playlistKeys.length === 0) return rpc;
         return await comp
           .from("playlist_daily_stats")
           .select("date,playlist_key,daily_streams_net,total_streams_cumulative,track_count")
@@ -437,6 +440,10 @@ export async function loadCompetitorsPageCore(user: User): Promise<CompetitorsPa
       labels: labelsWithOwn,
       comparisonRows,
       labelSeries: mergedLabelSeries,
+      labelSeriesErrors: {
+        competitors: Boolean(dataResults.labelSeries.error),
+        ownCatalog: Boolean(dataResults.ownCatalogSeries.error),
+      },
       latestDataDate,
       latestRunDate,
       selectedCompetitorLabelKey,

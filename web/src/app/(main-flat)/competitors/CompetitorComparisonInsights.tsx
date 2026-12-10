@@ -24,6 +24,7 @@ import { readStoredString, writeStoredString } from "@/lib/storage";
 
 import {
   ALL_COMPETITORS_LABEL_KEY,
+  ALL_COMPETITORS_NAME,
   buildAllCompetitorsSeries,
   buildBenchmarkRows,
   buildShareRows,
@@ -33,7 +34,6 @@ import { smoothLabelSeriesMa7 } from "./competitorMa7";
 import type { LabelDailyPoint, LabelRow } from "./competitorsTypes";
 import { labelColor } from "./competitorsUtils";
 
-const ALL_COMPETITORS_NAME = "All selected competitors";
 const BENCHMARK_MA7_STORAGE = "sb:competitors-benchmark-ma7";
 
 const MODE_LABEL: Record<BenchmarkMode, string> = {
