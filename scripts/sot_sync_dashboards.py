@@ -701,11 +701,17 @@ def run_sync(
     pending_tasks = []
     for task in tasks:
         snapshot = snapshots.get(task.playlist_key) if snapshots else None
-        if state and state.should_skip(task, snapshot, full=full):
+        exported = snapshots.exported_count(task.playlist_key) if snapshots and snapshot else None
+        if state and state.should_skip(task, snapshot, full=full, exported_count=exported):
             print(f"[skip-unchanged] {task.playlist_key}")
             skipped_unchanged += 1
             state.persist()
         else:
+            if state and snapshot and exported is not None and exported != snapshot.tracks_total:
+                print(
+                    f"[sync-dashboard-gap] {task.playlist_key}: last export {exported} tracks, "
+                    f"Spotify {snapshot.tracks_total}; syncing"
+                )
             pending_tasks.append((task, snapshot))
 
     # All-unchanged runs need neither Playwright nor a SOT login/navigation.

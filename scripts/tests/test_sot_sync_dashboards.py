@@ -238,6 +238,7 @@ def state_run(tmp_path, monkeypatch):
     playwright = MagicMock()
     source = Mock()
     source.get.return_value = PlaylistSnapshot("current", 1)
+    source.exported_count.return_value = 1
     source_factory = Mock(return_value=source)
     dashboard = Mock(return_value={"one"})
     playlist = Mock(return_value=["one"])
@@ -312,6 +313,15 @@ def test_changed_identity_or_full_runs_and_checkpoints(state_run, change):
     assert entry["snapshot_id"] == state_run.source.get.return_value.snapshot_id
     assert entry["dashboard_name"] == state_run.task.dashboard_name
     assert entry["sot_playlist_id"] == state_run.task.sot_playlist_id
+
+
+def test_dashboard_gap_syncs_even_when_snapshot_unchanged(state_run, capsys):
+    state_run.seed()
+    state_run.source.exported_count.return_value = 0
+    assert state_run.run() == 0
+    state_run.dashboard.assert_called_once()
+    assert "[sync-dashboard-gap] test: last export 0 tracks, Spotify 1" in capsys.readouterr().out
+    assert state_run.summary()["skipped_unchanged"] == 0
 
 
 def test_state_feature_disabled_makes_no_snapshot_calls(state_run):

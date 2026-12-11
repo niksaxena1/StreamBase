@@ -153,17 +153,53 @@ def test_dataset_resolution(config, dataset, expected):
 def test_skip_requires_snapshot_and_matching_task(tmp_path, task):
     state = SyncState(str(tmp_path / "state.json"))
     snapshot = PlaylistSnapshot("current", 2)
-    assert not state.should_skip(task, snapshot)
+    assert not state.should_skip(task, snapshot, exported_count=2)
     state.complete(task, snapshot, successful=True, track_count=2)
-    assert state.should_skip(task, snapshot)
-    assert not state.should_skip(task, None)
-    assert not state.should_skip(task, PlaylistSnapshot("changed", 2))
-    assert not state.should_skip(task, snapshot, full=True)
+    assert state.should_skip(task, snapshot, exported_count=2)
+    assert not state.should_skip(task, None, exported_count=2)
+    assert not state.should_skip(task, PlaylistSnapshot("changed", 2), exported_count=2)
+    assert not state.should_skip(task, snapshot, full=True, exported_count=2)
     for field in ("dashboard_name", "sot_playlist_id"):
         saved = state.entries[task.playlist_key][field]
         state.entries[task.playlist_key][field] = "changed"
-        assert not state.should_skip(task, snapshot)
+        assert not state.should_skip(task, snapshot, exported_count=2)
         state.entries[task.playlist_key][field] = saved
+
+
+@pytest.mark.parametrize("exported", [None, 1, 3])
+def test_skip_requires_dashboard_export_to_match_spotify(tmp_path, task, exported):
+    # 11 Dec 2026: TG InMa's snapshot looked unchanged while its dashboard lacked a track.
+    state = SyncState(str(tmp_path / "state.json"))
+    snapshot = PlaylistSnapshot("current", 2)
+    state.complete(task, snapshot, successful=True, track_count=2)
+    assert not state.should_skip(task, snapshot, exported_count=exported)
+
+
+@pytest.mark.parametrize("dataset", ["own", "competitor"])
+def test_exported_count_reads_newest_row_once(monkeypatch, credentials, dataset):
+    db, _, _ = mock_http(monkeypatch, [
+        {"playlist_key": "label", "date": "2026-12-11", "track_count": 34},
+        {"playlist_key": "label", "date": "2026-12-10", "track_count": 30},
+        {"playlist_key": "other", "date": "2026-12-11", "track_count": None},
+    ])
+    source = SpotifySnapshots(dataset)
+    assert source.exported_count("label") == 34
+    assert source.exported_count("other") is None
+    assert source.exported_count("missing") is None
+    db.assert_called_once()
+    args, kwargs = db.call_args
+    assert "/rest/v1/playlist_daily_stats?select=playlist_key,date,track_count&" in args[1]
+    assert "date=gte." in args[1]
+    assert kwargs["headers"].get("Accept-Profile") == ("competitor" if dataset == "competitor" else None)
+
+
+def test_exported_count_failure_means_unknown(monkeypatch, credentials, capsys):
+    db, _, _ = mock_http(monkeypatch)
+    db.side_effect = requests.Timeout("timeout")
+    source = SpotifySnapshots("own")
+    assert source.exported_count("label") is None
+    assert source.exported_count("label") is None
+    assert "exported count lookup failed" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("successful,snapshot,count,recorded", [

@@ -5,7 +5,7 @@ import os
 import tempfile
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
@@ -36,8 +36,38 @@ class SpotifySnapshots:
     def __init__(self, dataset: str):
         self.dataset = dataset
         self.playlist_ids = None
+        self.exported_counts = None
         self.token = None
         self.token_expires_at = 0.0
+
+    def exported_count(self, playlist_key: str) -> Optional[int]:
+        """Newest ingested dashboard track count (last 7 days); None means 'unknown, sync'."""
+        url = (os.environ.get("SUPABASE_URL") or "").strip()
+        key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+        if not url or not key:
+            return None
+        try:
+            if self.exported_counts is None:
+                db = Postgrest(
+                    url, key, schema="competitor" if self.dataset == "competitor" else None,
+                    timeout_s=15, max_retries=1,
+                )
+                since = (datetime.now(timezone.utc).date() - timedelta(days=7)).isoformat()
+                rows = db.select_all(
+                    "playlist_daily_stats", "playlist_key,date,track_count", f"date=gte.{since}",
+                    order="date.desc",
+                )
+                counts = {}
+                for row in rows:
+                    count = row.get("track_count")
+                    if row.get("playlist_key") not in counts and type(count) is int:
+                        counts[row["playlist_key"]] = count
+                self.exported_counts = counts
+            return self.exported_counts.get(playlist_key)
+        except Exception as exc:
+            warn(f"{playlist_key}: exported count lookup failed ({type(exc).__name__})")
+            self.exported_counts = {}
+            return None
 
     def get(self, playlist_key: str) -> Optional[PlaylistSnapshot]:
         """A missing or unusable signal always means doing the regular SOT sync."""
@@ -121,10 +151,21 @@ class SyncState:
         except Exception as exc:
             warn(f"cannot read state ({type(exc).__name__})")
 
-    def should_skip(self, task, snapshot: Optional[PlaylistSnapshot], *, full: bool = False) -> bool:
+    def should_skip(
+        self, task, snapshot: Optional[PlaylistSnapshot], *, full: bool = False,
+        exported_count: Optional[int] = None,
+    ) -> bool:
+        """Skip only when Spotify is unchanged AND the last dashboard export held every track.
+
+        `exported_count` is the newest track count StreamBase ingested from the dashboard
+        export. A playlist whose snapshot looks unchanged can still have a dashboard that
+        is missing tracks (11 Dec 2026: TG InMa skipped for days while its dashboard
+        lacked one track), so a count that differs from Spotify, or is unknown, syncs.
+        """
         entry = self.entries.get(task.playlist_key)
         return bool(
             not full and snapshot is not None and isinstance(entry, dict)
+            and exported_count is not None and exported_count == snapshot.tracks_total
             and entry.get("snapshot_id") == snapshot.snapshot_id
             and entry.get("dashboard_name") == task.dashboard_name
             and entry.get("sot_playlist_id") == task.sot_playlist_id
