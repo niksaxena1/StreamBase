@@ -25,6 +25,8 @@ import {
   catalogSelectionHref,
   deriveArtists,
   sumLastNDays,
+  catalogRunBounds,
+  exactDayValue,
   type CatalogArtistSeriesRow,
   type CatalogSearchParams,
   type TrackRow,
@@ -280,10 +282,10 @@ export async function renderCompetitorCatalogContent({
   }
   const artistTracks = competitorTracks.filter((t) => (t.spotify_artist_ids ?? []).includes(effectiveArtistId));
   const selectedIsrc = defaultCatalogIsrc(requestedIsrc || null, artistTracks, "competitor");
-  const startRunDate = latestRunDate ? addDays(latestRunDate, -rangeDays) : null;
+  const { startRunDate, endRunDate: chartEndRunDate } = catalogRunBounds(latestRunDate, rangeDays, sp.start, sp.end);
   const maPaddedStartRunDate = startRunDate ? addDays(startRunDate, -MA7_LOOKBACK_DAYS) : null;
   const artistIsrcs = artistTracks.map((t) => t.isrc);
-  const compArtistCacheKey = `catalog-comp-artist-v2-${competitorLabelKey ?? "none"}-${effectiveArtistId}-${latestRunDate ?? "none"}-${rangeDays}-ov${competitorOverrideVersion}`;
+  const compArtistCacheKey = `catalog-comp-artist-v3-${competitorLabelKey ?? "none"}-${effectiveArtistId}-${startRunDate ?? "none"}-${chartEndRunDate ?? "none"}-ov${competitorOverrideVersion}`;
   const [{ data: artistSeriesRaw, error: artistSeriesError }, { data: todayRowsRaw, error: todayError }, { data: prevRowsRaw, error: prevError }] = await Promise.all([
     latestRunDate && maPaddedStartRunDate && artistIsrcs.length
       ? cachedQuery(
@@ -292,7 +294,7 @@ export async function renderCompetitorCatalogContent({
               labelKey: competitorLabelKey!,
               artistId: effectiveArtistId,
               startDate: maPaddedStartRunDate,
-              endDate: latestRunDate,
+              endDate: chartEndRunDate!,
             }),
           `${compArtistCacheKey}-series`,
           CACHE_TTL_1H,
@@ -300,14 +302,14 @@ export async function renderCompetitorCatalogContent({
       : Promise.resolve({ data: [], error: null }),
     latestRunDate && artistIsrcs.length
       ? cachedQuery(
-          async () => fetchCompetitorTrackDay(comp as unknown as SupabaseClient, artistIsrcs, latestRunDate),
+          async () => fetchCompetitorTrackDay(comp as unknown as SupabaseClient, artistIsrcs, chartEndRunDate!),
           `${compArtistCacheKey}-today`,
           CACHE_TTL_1H,
         )
       : Promise.resolve({ data: [], error: null }),
     latestRunDate && artistIsrcs.length
       ? cachedQuery(
-          async () => fetchCompetitorTrackDay(comp as unknown as SupabaseClient, artistIsrcs, addDays(latestRunDate, -1)),
+          async () => fetchCompetitorTrackDay(comp as unknown as SupabaseClient, artistIsrcs, addDays(chartEndRunDate!, -1)),
           `${compArtistCacheKey}-prev`,
           CACHE_TTL_1H,
         )
@@ -339,9 +341,10 @@ export async function renderCompetitorCatalogContent({
     .filter((r) => r.streams_cumulative != null && Number.isFinite(r.streams_cumulative))
     .map((r) => ({ date: r.date, value: r.streams_cumulative! }))
     .sort((a, b) => a.date.localeCompare(b.date));
-  const cumSeriesAscRun = startRunDate ? cumSeriesAscRunFull.filter((p) => p.date >= startRunDate) : cumSeriesAscRunFull;
+  const cumSeriesAscRun = startRunDate ? cumSeriesAscRunFull.filter((p) => p.date >= startRunDate && p.date <= (chartEndRunDate ?? p.date)) : cumSeriesAscRunFull;
   const dailyArtistAscRunFull = dailyFromCumulativeAsc(cumSeriesAscRunFull);
-  const dailyArtistDesc = computeDailyRollingAvg7([...dailyArtistAscRunFull].reverse());
+  const dailyArtistDesc = computeDailyRollingAvg7([...dailyArtistAscRunFull].reverse())
+    .filter((p) => (!startRunDate || p.date >= startRunDate) && (!chartEndRunDate || p.date <= chartEndRunDate));
   const trackSeriesResult =
     selectedIsrc && latestRunDate && maPaddedStartRunDate
       ? await cachedQuery(
@@ -350,7 +353,7 @@ export async function renderCompetitorCatalogContent({
                 .select("date,streams_cumulative", { count: "exact" })
                 .eq("isrc", selectedIsrc)
                 .gte("date", maPaddedStartRunDate)
-                .lte("date", latestRunDate)
+                .lte("date", chartEndRunDate!)
                 .order("date", { ascending: false }).range(from, to)), error: null }),
             `catalog-comp-track-series-v2-${selectedIsrc}-${maPaddedStartRunDate}-${latestRunDate}-ov${competitorOverrideVersion}`,
             CACHE_TTL_1H,
@@ -358,6 +361,7 @@ export async function renderCompetitorCatalogContent({
       : { data: [], error: null };
   if (trackSeriesResult.error) throw new Error(`Competitor track history unavailable: ${trackSeriesResult.error.message}`);
   const trackCumDesc = (trackSeriesResult.data ?? [])
+    .filter((r) => r.date <= (chartEndRunDate ?? r.date))
     .filter((r) => r.streams_cumulative != null && Number.isFinite(r.streams_cumulative))
     .map((r) => ({ date: r.date, value: r.streams_cumulative! }));
   const trackDailyAsc = dailyFromCumulativeAsc([...trackCumDesc].reverse());
@@ -390,13 +394,13 @@ export async function renderCompetitorCatalogContent({
         membershipView="current"
         competitorLabelKey={competitorLabelKey}
         hasOnlyOneSnapshot={hasOnlyOneSnapshot}
-        latestCum={cumSeriesAscRun.find((point) => point.date === latestRunDate)?.value ?? null}
-        latestDate={latestRunDate}
-        latestDataDate={latestRunDate ? dataDateFromRunDate(latestRunDate) : null}
+        latestCum={cumSeriesAscRun.find((point) => point.date === chartEndRunDate)?.value ?? null}
+        latestDate={chartEndRunDate}
+        latestDataDate={chartEndRunDate ? dataDateFromRunDate(chartEndRunDate) : null}
         rangeDays={rangeDays}
         cumSeriesAsc={cumSeriesAscRun}
         dailyArtistDesc={dailyArtistDesc}
-        artist24h={dailyArtistDesc.find((point) => point.date === latestRunDate)?.daily ?? null}
+        artist24h={exactDayValue(dailyArtistDesc, chartEndRunDate)}
         artist7d={sumLastNDays(dailyArtistDesc, 7)}
         artist28d={sumLastNDays(dailyArtistDesc, 28)}
         artist30d={sumLastNDays(dailyArtistDesc, 30)}
@@ -426,7 +430,7 @@ export async function renderCompetitorCatalogContent({
         trackDailyWithMaDesc={trackDailyWithMaDesc}
         trackOverrideAnnotations={[]}
         artistOverrideAnnotations={[]}
-        track24h={trackDailyWithMaDesc[0]?.daily ?? 0}
+        track24h={exactDayValue(trackDailyWithMaDesc, chartEndRunDate)}
         track7d={sumLastNDays(trackDailyWithMaDesc, 7)}
         track28d={sumLastNDays(trackDailyWithMaDesc, 28)}
         track30d={sumLastNDays(trackDailyWithMaDesc, 30)}

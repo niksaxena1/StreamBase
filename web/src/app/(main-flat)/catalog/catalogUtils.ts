@@ -3,6 +3,10 @@ import type { TopTrack } from "./catalogTypes";
 export type TopSortKey = "name" | "release" | "total" | "daily";
 export type SortState = { key: TopSortKey; asc: boolean } | null;
 
+export function showConcentrationDivider(sort: SortState, metric: "total" | "daily") {
+  return sort == null || (sort.key === metric && !sort.asc);
+}
+
 export function toggleSort(setter: (next: SortState) => void, current: SortState, key: TopSortKey) {
   const defaultAsc = key === "name" ? true : key === "release" ? false : false;
   if (!current || current.key !== key) {

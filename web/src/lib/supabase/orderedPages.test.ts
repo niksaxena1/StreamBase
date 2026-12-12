@@ -95,6 +95,14 @@ describe("ordered counted pages", () => {
     })).rejects.toThrow("page failed");
   });
 
+  it("does not turn a database page error into a successful empty page", async () => {
+    await expect(fetchOrderedPages({
+      pageSize: 2,
+      maxRows: 10,
+      fetchPage: async () => ({ data: null, count: null, error: { message: "database timeout" } }),
+    })).rejects.toThrow("database timeout");
+  });
+
   it("shares the four-page limit across labels", async () => {
     const schedule = createPageScheduler(4);
     let active = 0;

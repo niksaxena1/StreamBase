@@ -21,11 +21,12 @@ export function createPageScheduler(concurrency = 4): PageScheduler {
 export async function fetchOrderedPages<T>(args: {
   pageSize: number;
   maxRows: number;
-  fetchPage: (offset: number, withCount: boolean) => PromiseLike<{ data: T[] | null; count?: number | null }>;
+  fetchPage: (offset: number, withCount: boolean) => PromiseLike<{ data: T[] | null; count?: number | null; error?: { message: string } | null }>;
 }): Promise<T[]> {
   const { pageSize, maxRows, fetchPage } = args;
   if (maxRows <= 0) return [];
   const first = await fetchPage(0, true);
+  if (first.error) throw new Error(first.error.message);
   const out = [...(first.data ?? [])];
   if (out.length < pageSize) return out;
 
@@ -33,7 +34,8 @@ export async function fetchOrderedPages<T>(args: {
   if (count == null || !Number.isFinite(count) || count < out.length) {
     // Older endpoints may omit Content-Range. Preserve the sequential fallback.
     for (let offset = pageSize; offset < maxRows; offset += pageSize) {
-      const { data } = await fetchPage(offset, false);
+      const { data, error } = await fetchPage(offset, false);
+      if (error) throw new Error(error.message);
       const rows = data ?? [];
       out.push(...rows);
       if (rows.length < pageSize) break;
@@ -47,7 +49,8 @@ export async function fetchOrderedPages<T>(args: {
   for (let offset = pageSize; offset < end; offset += pageSize * 4) {
     const offsets = Array.from({ length: Math.min(4, Math.ceil((end - offset) / pageSize)) }, (_, i) => offset + i * pageSize);
     const pages = await Promise.all(offsets.map((from) => fetchPage(from, false)));
-    for (const { data } of pages) {
+    for (const { data, error } of pages) {
+      if (error) throw new Error(error.message);
       const rows = data ?? [];
       out.push(...rows);
       if (rows.length < pageSize) return out;
@@ -57,7 +60,8 @@ export async function fetchOrderedPages<T>(args: {
   // these pages are in flight. A full final page needs the original sequential
   // continuation, bounded by page starts just as in the legacy loop.
   for (let offset = end; offset < maxRows; offset += pageSize) {
-    const { data } = await fetchPage(offset, false);
+    const { data, error } = await fetchPage(offset, false);
+    if (error) throw new Error(error.message);
     const rows = data ?? [];
     out.push(...rows);
     if (rows.length < pageSize) break;

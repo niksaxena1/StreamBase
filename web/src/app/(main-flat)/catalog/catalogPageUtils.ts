@@ -1,4 +1,5 @@
 // Row types + pure helpers for the server-rendered catalog page (`page.tsx`).
+import { runDateFromDataDate } from "@/lib/sotDates";
 
 /** Extra days to load before the chart range so MA7 matches home (window uses days before the first visible day). */
 export const MA7_LOOKBACK_DAYS = 7;
@@ -90,6 +91,18 @@ export function addDays(iso: string, delta: number): string {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + delta);
   return d.toISOString().slice(0, 10);
+}
+
+export function catalogRunBounds(latestRunDate: string | null, rangeDays: number, start?: string, end?: string) {
+  if (!latestRunDate) return { startRunDate: null, endRunDate: null };
+  const selectedEnd = end ? runDateFromDataDate(end) : null;
+  const endRunDate = selectedEnd && selectedEnd < latestRunDate ? selectedEnd : latestRunDate;
+  const selectedStart = start ? runDateFromDataDate(start) : null;
+  return { startRunDate: selectedStart ?? addDays(endRunDate, -(rangeDays - 1)), endRunDate };
+}
+
+export function exactDayValue<T extends { date: string; daily: number | null }>(rows: readonly T[], date: string | null) {
+  return date ? rows.find((row) => row.date === date)?.daily ?? null : null;
 }
 
 export function deriveArtists(rows: TrackRow[]) {

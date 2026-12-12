@@ -101,7 +101,7 @@ export function LibraryPageClient({
   distributors: LibraryDistributor[];
   streams: LibraryStream[];
   /** Tracks with territory gaps from the daily scan, joined to rows by ISRC. */
-  territoryGaps?: LibraryTerritoryGap[];
+  territoryGaps?: LibraryTerritoryGap[] | null;
   today: string;
 }) {
   const toolbarRef = useRef<HTMLDivElement>(null);

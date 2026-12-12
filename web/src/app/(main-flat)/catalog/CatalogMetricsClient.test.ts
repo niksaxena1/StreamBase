@@ -10,6 +10,7 @@ vi.mock("@/components/charts/DailyStreamsWithMAChart", () => ({ DailyStreamsWith
 vi.mock("@/components/charts/ChartCsvDownloadButton", () => ({ ChartCsvDownloadButton: () => null }));
 vi.mock("@/components/charts/DailyRangeControls", () => ({ useDailyRange: () => ({}), DailyRangeToggle: () => null }));
 vi.mock("@/components/charts/useChartViewport", () => ({ useChartViewport: () => ({ window: null }) }));
+vi.mock("@/components/charts/ChartStartDateContext", () => ({ useChartStartDate: () => ({ chartStartDateIso: "2023-01-01" }) }));
 vi.mock("@/components/charts/useThemeColors", () => ({
   useThemeColors: () => ({}), getChartColor: () => "var(--sb-accent)", getStreamSeriesColor: () => "var(--sb-accent)",
 }));
@@ -46,6 +47,20 @@ it("converts measured totals and daily gains to revenue", () => {
   const html = renderToStaticMarkup(createElement(CatalogMetricsClient, { ...props, latestCum: 1000, artist24h: 100 }));
   expect(html).toContain("counter:3:usd");
   expect(html).toContain("counter:0.3:usd");
+});
+
+it("shows the latest weekly cumulative total and sums its daily header", () => {
+  const days = ["2026-11-09", "2026-11-08", "2026-11-07", "2026-11-06", "2026-11-05", "2026-11-04"];
+  const html = renderToStaticMarkup(createElement(CatalogMetricsClient, {
+    ...props,
+    granularity: "weekly",
+    latestCum: 1500,
+    cumSeriesAsc: days.map((date, index) => ({ date, value: 1450 + (5 - index) * 10 })).reverse(),
+    dailyArtistDesc: days.map((date) => ({ date, daily: 10, ma7: 10 })),
+    artist24h: 10,
+  }));
+  expect(html).toContain("counter:1500:int");
+  expect(html).toContain("counter:60:int");
 });
 
 it("labels metadata counts as current even when the selected snapshot is historical", () => {

@@ -12,6 +12,7 @@ import {
   bucketStartIso,
   buildAdaptiveSeries,
   buildDailyExportRows,
+  filterDailyExportRowsFromStart,
   formatAdaptiveTick,
   formatAdaptiveTooltipDate,
   formatWindowLabel,
@@ -424,5 +425,10 @@ describe("buildDailyExportRows", () => {
       { date: "2026-02-01", total: null, daily: null, archived: false },
       { date: "2026-02-02", total: 99, daily: 5, archived: false },
     ]);
+  });
+
+  it("keeps CSV exports within the visible chart start date", () => {
+    expect(filterDailyExportRowsFromStart([{ date: "2026-10-31" }, { date: "2026-11-01" }], "2026-11-01"))
+      .toEqual([{ date: "2026-11-01" }]);
   });
 });

@@ -8,6 +8,7 @@ import { fetchOrderedPages } from "@/lib/supabase/orderedPages";
 import { dataDateFromRunDate } from "@/lib/sotDates";
 import { CACHE_TTL_1H, API_LOOKUP_PAGE_SIZE, API_LOOKUP_TRACK_MAX, API_LOOKUP_LIMIT_500 } from "@/lib/constants";
 import { logWarn } from "@/lib/logger";
+import { recentStreamFloor } from "@/lib/streamHistoryBounds";
 import { isMissingPostgresFunctionError } from "@/lib/supabase/rpcErrors";
 import type { RequestAppContext } from "@/lib/requestAppContext.server";
 
@@ -39,11 +40,8 @@ export async function fetchCompetitorTrackDay(sb: SupabaseClient, isrcs: string[
  * (`track_streams_monthly_cold`) with the service role. Returns null when it cannot be determined.
  */
 async function fetchCompactFrom(sb: SupabaseClient): Promise<string | null> {
-  const { data } = await cachedQuery(
-    async () => await sb.rpc("stream_compact_from"),
-    "stream-compact-from-v1",
-    CACHE_TTL_1H,
-  );
+  const { data, error } = await sb.rpc("stream_compact_from");
+  if (error) throw new Error(`Could not load compact stream history boundary: ${error.message}`);
   return typeof data === "string" ? data.slice(0, 10) : null;
 }
 
@@ -54,7 +52,7 @@ export async function fetchAllTrackSeries(
   const recent = await fetchOrderedPages<{ date: string; streams_cumulative: number | null }>({
     pageSize: API_LOOKUP_PAGE_SIZE,
     maxRows: args.maxRows ?? API_LOOKUP_TRACK_MAX,
-    fetchPage: (from, withCount) => {
+    fetchPage: async (from, withCount) => {
       const query = sb
       .from("track_daily_streams_effective_public")
       .select("date,streams_cumulative")
@@ -63,10 +61,19 @@ export async function fetchAllTrackSeries(
       .lte("date", args.endDate)
       .order("date", { ascending: false })
       .range(from, from + API_LOOKUP_PAGE_SIZE - 1);
-      return withCount ? query.setHeader("Prefer", "count=exact") : query;
+      const result = await (withCount ? query.setHeader("Prefer", "count=exact") : query);
+      if (result.data == null && !result.error) throw new Error("Track history returned no page data; please retry.");
+      return result;
     },
   });
-  const compactFrom = await fetchCompactFrom(sb);
+  let compactFrom: string | null;
+  try {
+    compactFrom = await fetchCompactFrom(sb);
+  } catch (error) {
+    if (args.startDate >= recentStreamFloor()) return recent;
+    throw error;
+  }
+  if (!compactFrom && args.startDate < recentStreamFloor()) throw new Error("Could not determine compact stream history boundary; please retry.");
   if (!compactFrom || args.startDate >= compactFrom) return recent;
   const cold = await sb.rpc("stream_cold_range", {
     p_start: args.startDate,
@@ -74,13 +81,19 @@ export async function fetchAllTrackSeries(
     p_isrcs: [args.isrc],
   });
   if (cold.error) {
-    logWarn("catalog.track_series.cold_failed", { message: cold.error.message });
-    return recent;
+    throw new Error(`Cold track history unavailable: ${cold.error.message}`);
   }
+  if (!Array.isArray(cold.data)) throw new Error("Cold track history returned no data; please retry.");
   const older = ((cold.data ?? []) as Array<{ date: string; streams_cumulative: number | null }>)
     .map((r) => ({ date: r.date, streams_cumulative: r.streams_cumulative }))
     .sort((a, b) => b.date.localeCompare(a.date));
   return [...recent, ...older];
+}
+
+export function fetchCatalogTopTrackRanking<T>(
+  fetchPage: Parameters<typeof fetchCompleteCatalogPages<T>>[0],
+): Promise<T[]> {
+  return fetchCompleteCatalogPages(fetchPage);
 }
 
 /** Every RPC keeps its original date predicates; HTTP pages never exceed 1,000 dates. */
