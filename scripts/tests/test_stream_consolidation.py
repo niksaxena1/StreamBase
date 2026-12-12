@@ -162,9 +162,10 @@ class FakePG:
             return list(self.obs)
         raise AssertionError(table)
 
-    def upsert(self, table, rows, _on):
+    def upsert(self, table, rows, _on, **kwargs):
         if table == "track_daily_stream_overrides":
             self.writes.extend(rows)
+            return rows if kwargs.get("return_representation") else None
         elif table == "stream_consolidation_rejects":
             self.rejects.extend(rows)
         return rows
@@ -253,3 +254,32 @@ def test_second_look_skips_overridden_and_recovered_tracks_and_marks_note(monkey
     assert [w["isrc"] for w in pg.writes] == ["C"]
     assert pg.writes[0]["note"] == "stale-fix: Beat Analytics auto; second-look"
     assert summaries[-1][1]["second_look"] is True
+
+
+def test_retry_recomputes_when_automatic_overrides_were_saved_before_prior_cascade(monkeypatch):
+    pg = FakePG(
+        overrides=[{"isrc": isrc, "note": "stale-fix: Beat Analytics auto"} for isrc in ("A", "B", "C")],
+        history=GROWING,
+    )
+    run_main(monkeypatch, pg, {"beat": {}, "mm": {}})
+    assert [name for name, _ in pg.rpcs if name == "spotibase_recompute_playlist_daily_stats_cascade"] == [
+        "spotibase_recompute_playlist_daily_stats_cascade"
+    ]
+
+
+def test_override_flush_uses_atomic_conflict_ignore_and_only_reports_inserted_rows():
+    class ConflictPG:
+        def __init__(self):
+            self.options = None
+
+        def upsert(self, table, rows, conflict, **kwargs):
+            self.options = (table, rows, conflict, kwargs)
+            # A concurrent manual write already owns the unique date/ISRC key.
+            return []
+
+    pg = ConflictPG()
+    pending = [{"isrc": "A", "streams": 11_000, "stale": 10_000, "provider": "Beat Analytics"}]
+    inserted = rapid.flush_override_batch(pg, RUN.isoformat(), pending)
+    assert inserted == []
+    assert pending == []
+    assert pg.options[3] == {"ignore_duplicates": True, "return_representation": True}

@@ -182,8 +182,11 @@ jobs:
           RUN_DATE=$(python3 -c "import json; d=json.load(open('.artifacts/stale_fix_summary.json')); print(d.get('run_date', '?'))" 2>/dev/null || echo "?")
           ATTEMPTED=$(python3 -c "import json; d=json.load(open('.artifacts/stale_fix_summary.json')); print(d.get('attempted', 0))" 2>/dev/null || echo "0")
 
-          # Failures-only email policy: a run that fixed every stale track sends nothing.
-          if [ "$STATUS" = "partial_runtime_limit" ]; then
+          # Explicit mock previews always send, independently of normal failure-only notifications.
+          if [ "${{ github.event.inputs.mock_email_preview }}" = "true" ]; then
+            SHOULD_NOTIFY="true"
+            SUBJECT="[StreamBase] Auto-fix mock email preview"
+          elif [ "$STATUS" = "partial_runtime_limit" ]; then
             SHOULD_NOTIFY="true"
             SUBJECT="[StreamBase] Auto-fix partial: ${FIXED} stale track(s) corrected before runtime limit"
           elif [ "$SECOND_LOOK" = "true" ]; then
