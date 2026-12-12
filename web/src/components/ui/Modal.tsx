@@ -2,6 +2,7 @@
 
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { isTopmostDialog } from "./modalStack";
 
 export function Modal({
   open,
@@ -77,6 +78,8 @@ export function Modal({
     }, 0);
 
     function onKeyDown(e: KeyboardEvent) {
+      const openDialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'));
+      if (!isTopmostDialog(openDialogs, dialogRef.current)) return;
       if (e.key === "Escape") {
         onCloseRef.current();
         return;

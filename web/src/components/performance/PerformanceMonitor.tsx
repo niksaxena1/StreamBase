@@ -106,9 +106,15 @@ export function PerformanceMonitor() {
   }, [pathname]);
 
   useEffect(() => {
+    const onProgrammaticNavigation = (event: Event) => {
+      const detail = (event as CustomEvent<{ href?: string }>).detail;
+      if (detail?.href && detail.href !== window.location.pathname + window.location.search) markClientNavigation();
+    };
+    document.addEventListener("sb:navigation-start", onProgrammaticNavigation);
     document.addEventListener("click", onDocumentClick, true);
     window.addEventListener("popstate", markClientNavigation);
     return () => {
+      document.removeEventListener("sb:navigation-start", onProgrammaticNavigation);
       document.removeEventListener("click", onDocumentClick, true);
       window.removeEventListener("popstate", markClientNavigation);
     };

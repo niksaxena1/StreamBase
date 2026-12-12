@@ -12,7 +12,7 @@ import { useKeyboardShortcutsSafe } from "@/components/keyboard";
 import { triggerRouteLoadingBarStart } from "@/lib/navigation/loadingBar";
 import { logError } from "@/lib/logger";
 import { fetchApiJson } from "@/lib/api";
-import { formatSearchHoverStat } from "@/components/shell/searchBarFormat";
+import { formatSearchHoverStat, searchResultSubtitle, searchResultsMatchQuery } from "@/components/shell/searchBarFormat";
 import type { DatasetMode } from "@/lib/datasetMode";
 import { readSearchRecentsJson, writeSearchRecentsJson } from "@/lib/datasetModeNavigation";
 
@@ -22,7 +22,7 @@ type SearchResult = {
   name: string;
   subtitle?: string;
   imageUrl?: string;
-  trackCount?: number;
+  trackCount?: number | null;
   firstArtistId?: string | null;
   artistIds?: string[] | null;
   artistNames?: string[] | null;
@@ -38,7 +38,7 @@ type RecentItem = {
   name: string;
   subtitle?: string;
   imageUrl?: string;
-  trackCount?: number;
+  trackCount?: number | null;
   firstArtistId?: string | null;
 };
 
@@ -79,6 +79,7 @@ function ResultItem({
   navigateTo,
   hoveredResultStats,
   loadingStats,
+  statsErrors,
   metric,
   streamPayoutPerStreamUsd,
   router,
@@ -95,6 +96,7 @@ function ResultItem({
   navigateTo: (r: SearchResult) => void;
   hoveredResultStats: Record<string, SearchStats>;
   loadingStats: Record<string, boolean>;
+  statsErrors: Record<string, boolean>;
   metric: string;
   streamPayoutPerStreamUsd: number;
   router: ReturnType<typeof useRouter>;
@@ -107,12 +109,7 @@ function ResultItem({
   const stats = hoveredResultStats[statsKey];
   const isLoadingStats = loadingStats[statsKey];
 
-  const subtitle =
-    result.type === "artist" || result.type === "playlist"
-      ? `${result.trackCount || 0} track${result.trackCount !== 1 ? "s" : ""}`
-      : result.artistNames?.length
-        ? result.artistNames.join(", ")
-        : result.subtitle ?? "";
+  const subtitle = searchResultSubtitle(result.type, result.trackCount, result.subtitle || (result.artistNames?.length ? result.artistNames.join(", ") : undefined));
 
   return (
     <div
@@ -192,7 +189,7 @@ function ResultItem({
                 : "var(--sb-accent)",
         }}
       >
-        {isLoadingStats ? "…" : stats ? formatSearchHoverStat(metric, stats.streams, streamPayoutPerStreamUsd) : ""}
+        {isLoadingStats ? "…" : stats ? formatSearchHoverStat(metric, stats.streams, streamPayoutPerStreamUsd) : statsErrors[statsKey] ? "Unavailable" : ""}
       </div>
     </div>
   );
@@ -202,9 +199,13 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [resultsQuery, setResultsQuery] = useState("");
+  const [searchError, setSearchError] = useState(false);
+  const resultsAreCurrent = searchResultsMatchQuery(resultsQuery, query);
+  const isSearching = query.trim().length >= 2 && !searchError && !resultsAreCurrent;
   const [hoveredResultStats, setHoveredResultStats] = useState<Record<string, SearchStats>>({});
   const [loadingStats, setLoadingStats] = useState<Record<string, boolean>>({});
+  const [statsErrors, setStatsErrors] = useState<Record<string, boolean>>({});
   const [recents, setRecents] = useState<RecentItem[]>([]);
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -218,6 +219,7 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
     setResults([]);
     setHoveredResultStats({});
     setLoadingStats({});
+    setStatsErrors({});
     setQuery("");
   }, [datasetMode]);
 
@@ -261,33 +263,29 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
   // Debounced search (only while palette is open).
   useEffect(() => {
     if (!open) return;
-
-    if (!query.trim()) {
-      setResults([]);
-      return;
-    }
+    setSearchError(false);
 
     if (query.trim().length < 2) {
       setResults([]);
+      setResultsQuery("");
       return;
     }
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
-      setIsLoading(true);
       try {
         const data = await fetchApiJson<{ results: SearchResult[] }>(
           `/api/search?q=${encodeURIComponent(query)}`,
           { signal: controller.signal },
         );
         setResults(data.results || []);
+        setResultsQuery(query.trim().toLowerCase());
       } catch (error) {
         // Ignore aborts; log others.
         if ((error as any)?.name !== "AbortError") {
           logError("Search error", error);
+          setSearchError(true);
         }
-      } finally {
-        setIsLoading(false);
       }
     }, 250);
 
@@ -299,15 +297,16 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
 
   const grouped = useMemo(() => {
     // Apply type filter
+    const currentResults = resultsAreCurrent ? results : [];
     const filtered = typeFilter === "all" 
-      ? results 
-      : results.filter((r) => r.type === typeFilter);
+      ? currentResults
+      : currentResults.filter((r) => r.type === typeFilter);
     
     const tracks = filtered.filter((r) => r.type === "track");
     const artists = filtered.filter((r) => r.type === "artist");
     const playlists = filtered.filter((r) => r.type === "playlist");
     return { tracks, artists, playlists, all: filtered };
-  }, [results, typeFilter]);
+  }, [results, resultsAreCurrent, typeFilter]);
 
   const orderedResults = useMemo(() => {
     // UX: always prefer Artists first (then Tracks), regardless of backend ordering.
@@ -396,6 +395,7 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
     }
 
     setLoadingStats((prev) => ({ ...prev, [key]: true }));
+    setStatsErrors((prev) => ({ ...prev, [key]: false }));
 
     fetchApiJson<{ streams: number }>(
       `/api/search-stats?type=${result.type}&id=${encodeURIComponent(result.id)}`,
@@ -403,7 +403,7 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
       .then((data) => {
         setHoveredResultStats((prev) => ({ ...prev, [key]: data }));
       })
-      .catch((error) => logError("Failed to fetch stats", error))
+      .catch((error) => { logError("Failed to fetch stats", error); setStatsErrors((prev) => ({ ...prev, [key]: true })); })
       .finally(() => {
         setLoadingStats((prev) => ({ ...prev, [key]: false }));
       });
@@ -426,6 +426,7 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
       e.preventDefault();
       setActiveIndex((i) => Math.max(i - 1, 0));
     } else if (e.key === "Enter") {
+      if (query.trim() && !resultsAreCurrent) return;
       e.preventDefault();
       const item = visibleItems[activeIndex] as any;
       if (!item) return;
@@ -588,8 +589,10 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
                   <div className="px-3 py-3 text-sm opacity-60">No recent searches yet.</div>
                 )}
               </div>
-            ) : isLoading ? (
+            ) : isSearching ? (
               <div className="px-3 py-3 text-sm opacity-60">Searching…</div>
+            ) : searchError ? (
+              <div className="px-3 py-3 text-sm opacity-60">Search failed. Try again.</div>
             ) : grouped.all.length ? (
               <div className="p-1">
                 {/* When filtering by specific type, show flat list without headers */}
@@ -606,6 +609,7 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
                         navigateTo={navigateTo}
                         hoveredResultStats={hoveredResultStats}
                         loadingStats={loadingStats}
+                        statsErrors={statsErrors}
                         metric={metric}
                         streamPayoutPerStreamUsd={streamPayoutPerStreamUsd}
                         router={router}
@@ -643,6 +647,7 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
                               navigateTo={navigateTo}
                               hoveredResultStats={hoveredResultStats}
                               loadingStats={loadingStats}
+                              statsErrors={statsErrors}
                               metric={metric}
                               streamPayoutPerStreamUsd={streamPayoutPerStreamUsd}
                               router={router}

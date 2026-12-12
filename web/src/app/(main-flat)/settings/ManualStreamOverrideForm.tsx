@@ -11,6 +11,7 @@ import { InlineDatePicker } from "@/components/ui/InlineDatePicker";
 import { showToast } from "@/lib/toast";
 import { formatDateISO } from "@/lib/format";
 import { nextPendingTotals, suggestionOverrideFields, type PendingTotals } from "./manualOverrideModel";
+import { useSettingsTracks } from "@/lib/settings/SettingsTracksContext";
 
 type Track = {
   isrc: string;
@@ -22,7 +23,6 @@ type Track = {
 type ManualStreamOverrideFormProps = {
   addStreamOverride: (formData: FormData) => Promise<{ error: string | null; recomputeError: string | null }>;
   retryRecompute: (date: string) => Promise<{ error: string | null }>;
-  tracks: Track[];
   defaultRunDate?: string | null;
   /** Optional: if provided, only these run dates are selectable. */
   runDateOptions?: string[];
@@ -37,11 +37,11 @@ type ManualStreamOverrideFormProps = {
 export function ManualStreamOverrideForm({
   addStreamOverride,
   retryRecompute,
-  tracks,
   defaultRunDate,
   runDateOptions,
   suggestions,
 }: ManualStreamOverrideFormProps) {
+  const { all: tracks } = useSettingsTracks();
   const [runDate, setRunDate] = useState<string>(defaultRunDate ?? "");
   const [selectedIsrc, setSelectedIsrc] = useState<string>("");
   const [streams, setStreams] = useState<string>("");

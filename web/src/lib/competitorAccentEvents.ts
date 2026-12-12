@@ -16,3 +16,7 @@ export function dispatchCompetitorLabelChange(detail: CompetitorAccentEventDetai
   window.dispatchEvent(new CustomEvent(COMPETITOR_LABEL_EVENT, { detail }));
   dispatchCompetitorAccent(detail);
 }
+
+export function competitorSelectionRollback(labelKey: string | null, accentHex: string | null): CompetitorAccentEventDetail {
+  return { labelKey, accentHex };
+}

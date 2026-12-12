@@ -8,6 +8,7 @@ import { hasStreamBaseAccess, type AppAccess } from "@/lib/appAccess";
 import type { DatasetMode } from "@/lib/datasetMode";
 import { navShortcutItemsForMode } from "@/lib/datasets";
 import { triggerRouteLoadingBarStart } from "@/lib/navigation/loadingBar";
+import { isTextEntryTarget } from "./keyboardTarget";
 
 type ShortcutHandler = () => void;
 
@@ -122,11 +123,8 @@ export function KeyboardShortcutsProvider({
 
     function handleKeyDown(e: KeyboardEvent) {
       // Ignore if user is typing in an input/textarea/contenteditable
-      const target = e.target as HTMLElement;
-      const isInput =
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable;
+      const isInput = isTextEntryTarget(e.target);
+      if (e.defaultPrevented) return;
 
       // Allow Escape to work even in inputs (for closing modals)
       if (e.key === "Escape") {

@@ -19,6 +19,7 @@ import { CompetitorAccentStyle } from "@/components/shell/CompetitorAccentStyle"
 import { BrandLink } from "@/components/shell/BrandLink";
 import { APP_SHORT_NAME } from "@/lib/pageTitle";
 import { PerformanceMonitor } from "@/components/performance/PerformanceMonitor";
+import { searchUniverseKey } from "@/components/shell/searchBarFormat";
 import { ShellScrollState } from "@/components/shell/ShellScrollState";
 import { UniverseSync } from "@/components/shell/UniverseSync";
 import { MutationRefresh } from "@/components/shell/MutationRefresh";
@@ -107,7 +108,7 @@ export function AppShell(props: {
 
                 {playlistWatchOnly ? null : (
                   <div className="sb-glass-search min-w-0 flex-1 sm:w-64 sm:flex-initial lg:w-80 xl:w-96">
-                    <SearchBar datasetMode={datasetMode} />
+                    <SearchBar key={searchUniverseKey(datasetMode, props.competitorLabelKey)} datasetMode={datasetMode} />
                   </div>
                 )}
 

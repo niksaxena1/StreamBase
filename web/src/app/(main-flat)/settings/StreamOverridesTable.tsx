@@ -12,6 +12,7 @@ import { downloadCsv, todayIsoDate } from "@/lib/csv";
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
 import { showToast } from "@/lib/toast";
 import { formatDisplayDate } from "@/lib/format";
+import { useSettingsTracks } from "@/lib/settings/SettingsTracksContext";
 
 interface StreamOverride {
   id: number;
@@ -32,7 +33,6 @@ interface Track {
 
 interface StreamOverridesTableProps {
   overrides: StreamOverride[];
-  tracks: Track[];
   removeStreamOverride: (formData: FormData) => Promise<void>;
   onDownloadClick?: () => void;
 }
@@ -49,9 +49,9 @@ function formatDateDisplay(ymd: string): string {
 
 export function StreamOverridesTable({
   overrides,
-  tracks,
   removeStreamOverride,
 }: StreamOverridesTableProps) {
+  const { all: tracks } = useSettingsTracks();
   const [searchTerm, setSearchTerm] = useState("");
   const [filterDate, setFilterDate] = useState("");
   const [sortColumn, setSortColumn] = useState<SortColumn>("date");
@@ -429,17 +429,17 @@ export function StreamOverridesTable({
 
 interface StreamOverridesTableDownloadButtonProps {
   overrides: StreamOverride[];
-  tracks: Track[];
   onDownload?: () => void;
   disabled?: boolean;
 }
 
 export function StreamOverridesTableDownloadButton(props: StreamOverridesTableDownloadButtonProps) {
+  const { all: tracks, loading, error } = useSettingsTracks();
   const isrcToTrack = useMemo(() => {
     const map = new Map<string, Track>();
-    props.tracks.forEach((t) => map.set(t.isrc, t));
+    tracks.forEach((t) => map.set(t.isrc, t));
     return map;
-  }, [props.tracks]);
+  }, [tracks]);
 
   const handleClick = () => {
     props.onDownload?.();
@@ -470,7 +470,7 @@ export function StreamOverridesTableDownloadButton(props: StreamOverridesTableDo
     <IconButton
       type="button"
       onClick={handleClick}
-      disabled={props.disabled || !props.overrides || props.overrides.length === 0}
+      disabled={props.disabled || loading || Boolean(error) || !props.overrides || props.overrides.length === 0}
       title="Download stream overrides as CSV"
       aria-label="Download stream overrides as CSV"
       variant="ghost"

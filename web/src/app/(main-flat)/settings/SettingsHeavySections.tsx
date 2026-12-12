@@ -4,6 +4,7 @@ import { HealthExclusionsSection, type ExclusionTabConfig } from "./HealthExclus
 import { ManualStreamOverrideForm } from "./ManualStreamOverrideForm";
 import { StreamOverridesTable, StreamOverridesTableDownloadButton } from "./StreamOverridesTable";
 import { SettingsRetryButton } from "./SettingsRetryButton";
+import { SettingsTracksProvider, SettingsTrackStatus } from "@/lib/settings/SettingsTracksContext";
 
 export async function SettingsHeavySections(props: {
   latestRunDate: string | null;
@@ -46,7 +47,7 @@ export async function SettingsHeavySections(props: {
       exclusions: heavy.exclusions,
       addAction: props.addHealthExclusion,
       removeAction: props.removeHealthExclusion,
-      formTracks: heavy.allTracks,
+      trackSource: "all",
       notePlaceholder: "Intentional non-catalog track",
     },
     {
@@ -67,7 +68,7 @@ export async function SettingsHeavySections(props: {
       exclusions: heavy.enrichmentExclusions,
       addAction: props.addEnrichmentExclusion,
       removeAction: props.removeEnrichmentExclusion,
-      formTracks: heavy.unenrichedTracks,
+      trackSource: "unenriched",
       notePlaceholder: "Intentional: skip enrichment for this track",
       allowMulti: true,
       submitLabel: "Exclude selected",
@@ -87,7 +88,7 @@ export async function SettingsHeavySections(props: {
       exclusions: heavy.staleExclusions,
       addAction: props.addStaleExclusion,
       removeAction: props.removeStaleExclusion,
-      formTracks: heavy.allTracks,
+      trackSource: "all",
       notePlaceholder: "Intentional: this track's streams may not update daily",
       allowMulti: true,
       submitLabel: "Exclude selected",
@@ -95,7 +96,8 @@ export async function SettingsHeavySections(props: {
   ];
 
   return (
-    <>
+    <SettingsTracksProvider>
+      <SettingsTrackStatus />
       <div id="exclusions" className="scroll-mt-14">
         <CollapsibleSection
           title={
@@ -108,7 +110,7 @@ export async function SettingsHeavySections(props: {
           storageKey="sb-settings-exclusions"
           defaultOpen={false}
         >
-          <HealthExclusionsSection tabs={exclusionTabs} playlists={props.allPlaylists} allTracks={heavy.allTracks} />
+          <HealthExclusionsSection tabs={exclusionTabs} playlists={props.allPlaylists} />
         </CollapsibleSection>
       </div>
 
@@ -126,13 +128,12 @@ export async function SettingsHeavySections(props: {
           storageKey="sb-settings-overrides"
           defaultOpen={false}
           actions={
-            <StreamOverridesTableDownloadButton overrides={heavy.streamOverrides} tracks={heavy.allTracks} disabled={Boolean(heavy.streamOverridesError)} />
+            <StreamOverridesTableDownloadButton overrides={heavy.streamOverrides} disabled={Boolean(heavy.streamOverridesError)} />
           }
         >
           <ManualStreamOverrideForm
             addStreamOverride={props.addStreamOverride}
             retryRecompute={props.retryRecompute}
-            tracks={heavy.allTracks}
             defaultRunDate={props.latestRunDate}
             runDateOptions={props.runDateOptions}
             suggestions={heavy.overrideSuggestions}
@@ -145,12 +146,11 @@ export async function SettingsHeavySections(props: {
           ) : <div className="mt-3">
             <StreamOverridesTable
               overrides={heavy.streamOverrides}
-              tracks={heavy.allTracks}
               removeStreamOverride={props.removeStreamOverride}
             />
           </div>}
         </CollapsibleSection>
       </div>
-    </>
+    </SettingsTracksProvider>
   );
 }

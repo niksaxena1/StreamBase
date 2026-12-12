@@ -1,4 +1,7 @@
 import { NextRequest } from "next/server";
+import { searchQueryDigest } from "@/lib/search/searchCacheKey";
+import { requireData } from "@/lib/supabase/requireData";
+import { applyPlaylistTrackCounts } from "@/components/shell/searchBarFormat";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { cachedQuery } from "@/lib/supabase/cache";
@@ -22,11 +25,6 @@ type SearchResult = {
   artistNames?: string[] | null;
 };
 
-function hashKey(input: string): string {
-  let h = 5381;
-  for (let i = 0; i < input.length; i++) h = ((h << 5) + h) ^ input.charCodeAt(i);
-  return (h >>> 0).toString(16);
-}
 
 export async function GET(request: NextRequest) {
   try {
@@ -42,29 +40,31 @@ export async function GET(request: NextRequest) {
     }
 
     const svc = supabaseService();
-    const { data: settings } = await svc
+    const { data: settings, error: settingsError } = await svc
       .from("user_settings")
       .select("dataset_mode,competitor_label_key")
       .eq("user_id", auth.user.id)
       .maybeSingle();
+    requireData({ data: settings, error: settingsError }, "dataset settings");
     const datasetMode = normalizeDatasetMode(settings?.dataset_mode);
     let competitorLabelKey =
       typeof settings?.competitor_label_key === "string" && settings.competitor_label_key.trim()
         ? settings.competitor_label_key.trim()
         : null;
     if (datasetMode === "competitor" && !competitorLabelKey) {
-      const { data: labels } = await svc
+      const { data: labels, error: labelsError } = await svc
         .schema("competitor")
         .from("labels")
         .select("label_key,display_name")
         .eq("is_active", true)
         .order("display_name", { ascending: true });
+      if (labelsError) throw labelsError;
       competitorLabelKey = resolveCompetitorLabelKey(
         null,
         (labels ?? []) as Array<{ label_key: string; display_name: string }>,
       );
     }
-    const { data: latestRun } = await cachedQuery(
+    const { data: latestRun, error: latestRunError } = await cachedQuery(
       async () =>
         datasetMode === "competitor"
           ? await svc
@@ -83,10 +83,11 @@ export async function GET(request: NextRequest) {
       `search-latest-ingestion-run-${datasetMode}`,
       600,
     );
+    if (latestRunError) throw latestRunError;
     const latestRunDate = (latestRun as { run_date?: string } | null)?.run_date ?? "none";
 
     const query = queryRaw.toLowerCase();
-    const key = `search-${datasetMode}-${competitorLabelKey ?? "none"}-${hashKey(query)}-${latestRunDate}`;
+    const key = `search-${datasetMode}-${competitorLabelKey ?? "none"}-${searchQueryDigest(query)}-${latestRunDate}`;
 
     const { data: payload, error } = await cachedQuery(
       async () => {
@@ -132,6 +133,17 @@ export async function GET(request: NextRequest) {
           }),
         );
 
+        const playlistKeys = results.filter((r) => r.type === "playlist").map((r) => r.id);
+        if (playlistKeys.length && latestRunDate !== "none") {
+          const countResult = datasetMode === "competitor"
+            ? await svc.schema("competitor").from("playlist_daily_stats").select("playlist_key,track_count").eq("date", latestRunDate).in("playlist_key", playlistKeys)
+            : await svc.from("playlist_daily_stats").select("playlist_key,track_count").eq("date", latestRunDate).in("playlist_key", playlistKeys);
+          const { data: countRows, error: countError } = countResult;
+          if (countError) return { data: { results: [] as SearchResult[] }, error: countError };
+          const withCounts = applyPlaylistTrackCounts(results, countRows ?? []);
+          results.splice(0, results.length, ...withCounts);
+        }
+
         const artistIds = results
           .filter((r) => r.type === "artist")
           .map((r) => r.id)
@@ -154,7 +166,7 @@ export async function GET(request: NextRequest) {
 
     if (error) {
       logError("[search] cached search failed", error);
-      return apiJsonOk({ results: [] as SearchResult[] });
+      return apiJsonErr("Search unavailable", 503);
     }
 
     return apiJsonOk({

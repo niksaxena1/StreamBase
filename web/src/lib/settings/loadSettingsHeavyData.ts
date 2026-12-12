@@ -1,15 +1,7 @@
 import { CACHE_TTL_1H } from "@/lib/constants";
 import { cachedQuery } from "@/lib/supabase/cache";
 import { supabaseService } from "@/lib/supabase/service";
-import { fetchAllPages } from "@/lib/library/paging";
 import { fetchAllSettingsStreamOverrides, type SettingsStreamOverrideRow } from "./streamOverridesPaging";
-
-export type SettingsTrackRow = {
-  isrc: string;
-  name: string | null;
-  spotify_album_image_url: string | null;
-  spotify_artist_names: string[] | null;
-};
 
 export type OverrideSuggestion = {
   isrc: string;
@@ -20,8 +12,6 @@ export type OverrideSuggestion = {
 
 export type SettingsHeavyData = {
   loadError: string | null;
-  allTracks: SettingsTrackRow[];
-  unenrichedTracks: SettingsTrackRow[];
   overrideSuggestions: OverrideSuggestion[];
   exclusions: Array<{
     id: number;
@@ -47,25 +37,6 @@ export type SettingsHeavyData = {
   streamOverrides: SettingsStreamOverrideRow[];
   streamOverridesError: string | null;
 };
-
-async function fetchAllTracks(svc: ReturnType<typeof supabaseService>) {
-  return (await fetchAllPages((from, to) => svc
-      .from("tracks")
-      .select("isrc,name,spotify_album_image_url,spotify_artist_names")
-      .order("last_seen", { ascending: false })
-      .order("isrc", { ascending: true })
-      .range(from, to), 1000, 1000)) as SettingsTrackRow[];
-}
-
-async function fetchUnenrichedTracks(svc: ReturnType<typeof supabaseService>) {
-  return (await fetchAllPages((from, to) => svc
-      .from("tracks")
-      .select("isrc,name,spotify_album_image_url,spotify_artist_names")
-      .is("spotify_artist_ids", null)
-      .order("last_seen", { ascending: false })
-      .order("isrc", { ascending: true })
-      .range(from, to), 1000, 1000)) as SettingsTrackRow[];
-}
 
 async function fetchOverrideSuggestions(svc: ReturnType<typeof supabaseService>, latestRunDate: string | null) {
   if (!latestRunDate) return [] as OverrideSuggestion[];
@@ -119,11 +90,7 @@ export async function loadSettingsHeavyData(latestRunDate: string | null): Promi
       const enrichmentExclusionCode = "tracks_missing_enrichment";
       const staleExclusionCode = "individual_tracks_stale";
 
-      const [allTracks, unenrichedTracks, overrideSuggestions] = await Promise.all([
-        fetchAllTracks(svc),
-        fetchUnenrichedTracks(svc),
-        fetchOverrideSuggestions(svc, latestRunDate),
-      ]);
+      const overrideSuggestions = await fetchOverrideSuggestions(svc, latestRunDate);
 
       let exclusions: SettingsHeavyData["exclusions"] = [];
       let enrichmentExclusions: SettingsHeavyData["enrichmentExclusions"] = [];
@@ -165,8 +132,6 @@ export async function loadSettingsHeavyData(latestRunDate: string | null): Promi
       return {
         data: {
           loadError: null,
-          allTracks,
-          unenrichedTracks,
           overrideSuggestions,
           exclusions,
           enrichmentExclusions,
@@ -177,7 +142,7 @@ export async function loadSettingsHeavyData(latestRunDate: string | null): Promi
         error: null,
       };
     },
-    `settings-heavy-${latestRunDate ?? "none"}`,
+    `settings-heavy-v2-${latestRunDate ?? "none"}`,
     CACHE_TTL_1H,
   );
 
@@ -195,8 +160,6 @@ export async function loadSettingsHeavyData(latestRunDate: string | null): Promi
 
   return {
     ...(cached.data ?? {
-      allTracks: [],
-      unenrichedTracks: [],
       overrideSuggestions: [],
       exclusions: [],
       enrichmentExclusions: [],

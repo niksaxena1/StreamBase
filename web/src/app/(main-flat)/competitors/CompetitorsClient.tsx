@@ -19,7 +19,7 @@ import { usePayoutRate } from "@/components/payout/PayoutRateContext";
 import { GlassTable, TableCell, TableRow } from "@/components/ui/GlassTable";
 import { Chip, ChipGroup } from "@/components/ui/Chip";
 import { fetchApiJson } from "@/lib/api";
-import { dispatchCompetitorLabelChange } from "@/lib/competitorAccentEvents";
+import { competitorSelectionRollback, dispatchCompetitorLabelChange } from "@/lib/competitorAccentEvents";
 import { applyResolvedLabelAccents } from "@/lib/competitorLabelAccents";
 import { CollectorDrilldownModal } from "@/app/(main-flat)/collectors/CollectorDrilldownModal";
 import {
@@ -501,17 +501,20 @@ export function CompetitorsClient(props: {
         });
         if (!res.ok) {
           setActiveLabelKey(props.selectedCompetitorLabelKey);
-          dispatchCompetitorLabelChange({
-            labelKey: props.selectedCompetitorLabelKey,
-            accentHex:
-              labels.find((l) => l.label_key === props.selectedCompetitorLabelKey)?.accent_hex ?? null,
-          });
+          dispatchCompetitorLabelChange(competitorSelectionRollback(
+            props.selectedCompetitorLabelKey,
+            labels.find((l) => l.label_key === props.selectedCompetitorLabelKey)?.accent_hex ?? null,
+          ));
         } else {
           broadcastUniverseChange();
           router.refresh();
         }
       } catch {
         setActiveLabelKey(props.selectedCompetitorLabelKey);
+        dispatchCompetitorLabelChange(competitorSelectionRollback(
+          props.selectedCompetitorLabelKey,
+          labels.find((l) => l.label_key === props.selectedCompetitorLabelKey)?.accent_hex ?? null,
+        ));
       } finally {
         selectLabelInFlight.current = false;
       }

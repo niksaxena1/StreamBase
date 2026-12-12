@@ -888,7 +888,7 @@ export function TestExperimentsClient({
       <Section
         id="exp-sankey"
         title="11. Catalog grouping flow"
-        subtitle="Real latest own-catalog data: collector/type to organizing playlist to track. This is a distribution view, not a claim that playlists feed streams."
+        subtitle="Positive daily stream growth only: collector/type to organizing playlist to track. This is a distribution view, not a claim that playlists feed streams."
         badge="Live"
       >
         <SpotlightCard>
