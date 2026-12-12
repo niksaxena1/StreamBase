@@ -2,6 +2,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, requireAdmin } from "@/lib/api/server";
 import { dataDateFromRunDate } from "@/lib/sotDates";
+import { healthHistoryStartDate } from "@/lib/health/historyResolution";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export async function GET() {
 
   const svc = supabaseService();
   const comp = svc.schema("competitor");
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  const thirtyDaysAgo = healthHistoryStartDate(new Date().toISOString().slice(0, 10));
 
   type HistoryRow = { run_date: string; code: string; severity: string; warning_count?: number };
   let rows: HistoryRow[] = [];

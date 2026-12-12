@@ -9,7 +9,7 @@ import { scanStaleness } from "@/lib/health/spotifyMarketFormat";
  */
 export async function TerritoryScanAlert() {
   const { data } = await cachedSpotifyMarketAvailability();
-  const { message } = scanStaleness(data?.lastCheckedAt);
+  const { message } = scanStaleness(data?.lastFullScanAt);
   if (!message) return null;
   return (
     <Alert variant="error" title="Territory scan is overdue">

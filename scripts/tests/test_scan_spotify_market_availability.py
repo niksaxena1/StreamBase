@@ -529,7 +529,7 @@ def test_is_uncertain_flags_errored_unverified_and_not_found():
 class FakePg:
     def __init__(self, candidates, prev_rows):
         self.candidates, self.prev_rows = candidates, prev_rows
-        self.inserted, self.upserted, self.patched = [], [], []
+        self.inserted, self.upserted, self.patched, self.status_upserts = [], [], [], []
         self.rpc_calls = []
         self.fail_commit = False
 
@@ -556,7 +556,10 @@ class FakePg:
         self.inserted += rows
 
     def upsert(self, table, rows, on_conflict):
-        self.upserted += rows
+        if table == "spotify_market_scan_status":
+            self.status_upserts += rows
+        else:
+            self.upserted += rows
 
     def patch(self, table, obj, filters):
         self.patched.append((table, obj, filters))
@@ -736,3 +739,23 @@ def test_run_new_track_with_uncertain_answer_is_deferred_not_written(monkeypatch
     sp = UniverseSpotify(lists={TID: ["US"]}, error_markets={"BR", "IN"})  # verify calls fail: uncertain
     assert m.run(pg, sp, args(new_only=True)) == 0
     assert pg.upserted == [] and pg.inserted == []
+
+class FakeStatusPostgrest:
+    def __init__(self):
+        self.upserts = []
+
+    def upsert(self, table, rows, on_conflict):
+        self.upserts.append((table, rows, on_conflict))
+
+
+def test_release_day_checks_do_not_refresh_full_scan_freshness():
+    pg = FakeStatusPostgrest()
+    assert not m.record_full_scan_completed(pg, argparse.Namespace(new_only=True, artist=None, isrc=None, limit=0))
+    assert pg.upserts == []
+
+
+def test_whole_catalog_scan_records_successful_completion():
+    pg = FakeStatusPostgrest()
+    assert m.record_full_scan_completed(pg, argparse.Namespace(new_only=False, artist=None, isrc=None, limit=0))
+    assert pg.upserts[0][0] == "spotify_market_scan_status"
+    assert pg.upserts[0][1][0]["scan_key"] == "full"

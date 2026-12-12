@@ -63,6 +63,8 @@ export type SpotifyMarketSnapshot = {
   events: SpotifyMarketEvent[];
   /** Most recent scan across all tracks (null before the first run). */
   lastCheckedAt: string | null;
+  /** Last successful full catalog scan, separate from release-day checks. */
+  lastFullScanAt: string | null;
   /** Size of the territory universe in the latest scan. */
   marketsChecked: number | null;
 };

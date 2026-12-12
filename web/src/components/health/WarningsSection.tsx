@@ -5,6 +5,8 @@ import type { PlaylistMeta } from "@/lib/health/types";
 import { GlassTable, EmptyState } from "@/components/ui/GlassTable";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 import { WarningRow } from "@/components/health/WarningRow";
+import { Alert } from "@/components/ui/Alert";
+import { warningSectionErrorMessage } from "@/lib/health/warningSectionState";
 
 import { formatDisplayDate } from "@/lib/format";
 const PROVIDER_LABELS: Record<string, string> = {
@@ -44,15 +46,19 @@ export async function WarningsSection({
 }) {
   if (!runDate) return null;
 
-  const { data: warningPayload } = await cachedDisplayedWarnings(runDate, playlistMeta, page, view);
-  const { warnings, totalCount, page: safePage, pageSize, totalPages, summary } = warningPayload ?? {
-    warnings: [],
-    totalCount: 0,
-    page: 1,
-    pageSize: 50,
-    totalPages: 0,
-    summary: { active: 0, resolved: 0, detected: 0 },
-  };
+  const warningResult = await cachedDisplayedWarnings(runDate, playlistMeta, page, view);
+  const warningError = warningSectionErrorMessage(
+    warningResult.error?.message ?? null,
+    warningResult.data != null,
+  );
+  if (warningError || !warningResult.data) {
+    return (
+      <Alert variant="error" title="Warnings unavailable">
+        {warningError ?? "Warning data is unavailable."}
+      </Alert>
+    );
+  }
+  const { warnings, totalCount, page: safePage, pageSize, totalPages, summary } = warningResult.data;
 
   // Build a query-string helper that preserves existing params while changing page.
   function sectionHref(nextView: WarningAuditView, p = 1) {

@@ -70,7 +70,7 @@ export type PipelineTimeline = {
 };
 
 const MIN = 60_000;
-export const OWN_DEADLINE_UTC = "15:30";
+const PIPELINE_DEADLINE_UTC_MINUTES = 17 * 60 + 30;
 const SECOND_LOOK_UTC_MINUTES = 17 * 60 + 30;
 const ARTIST_TOOLS_UTC_MINUTES = 16 * 60 + 17;
 
@@ -83,6 +83,10 @@ const SIDE_JOBS: Array<{ workflow: string; title: string; maxAgeHours: number | 
 
 function utcMinutesOfDay(d: Date): number {
   return d.getUTCHours() * 60 + d.getUTCMinutes();
+}
+
+function formatUtcMinutes(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
 export function formatUtcTime(iso: string | null | undefined): string {
@@ -140,13 +144,13 @@ function stageStep(
 
   const last = rows[rows.length - 1];
   if (!last) {
-    const deadlinePassed = utcMinutesOfDay(now) >= 15 * 60 + 30 && now.toISOString().slice(0, 10) === data.run_date;
+    const deadlinePassed = utcMinutesOfDay(now) >= PIPELINE_DEADLINE_UTC_MINUTES && now.toISOString().slice(0, 10) === data.run_date;
     if (dispatchBad) return { id, title: label, status: "red", label: "Dispatch failed", time: null, detail: dispatchText };
     return {
       id,
       title: label,
       status: deadlinePassed ? "red" : "neutral",
-      label: deadlinePassed ? `Not started by ${OWN_DEADLINE_UTC} UTC` : "Waiting",
+      label: deadlinePassed ? `Not started by ${formatUtcMinutes(PIPELINE_DEADLINE_UTC_MINUTES)} UTC` : "Waiting",
       time: null,
       detail: dispatchText,
     };

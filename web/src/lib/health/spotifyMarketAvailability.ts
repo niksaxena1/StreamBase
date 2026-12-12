@@ -202,6 +202,16 @@ type LooseRpc = {
   rpc(fn: string, args?: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }>;
 };
 
+type LooseScanStatusClient = {
+  from(table: string): {
+    select(columns: string): {
+      eq(column: string, value: string): {
+        maybeSingle(): PromiseLike<{ data: unknown; error: { message: string } | null }>;
+      };
+    };
+  };
+};
+
 /**
  * Scan coverage from `public.territory_scan_coverage()` (one bounded call; the unchecked list is capped
  * in SQL). Null when the migration is not applied yet or the call fails, so the UI just omits the line.
@@ -261,7 +271,7 @@ async function fetchRecentEvents(): Promise<SpotifyMarketEvent[]> {
  */
 async function fetchSpotifyMarketAvailability(): Promise<SpotifyMarketSnapshot | null> {
   const svc = supabaseService();
-  const [restrictedRes, latestRes] = await Promise.all([
+  const [restrictedRes, latestRes, fullScanRes] = await Promise.all([
     svc
       .from("spotify_track_market_availability")
       .select(
@@ -275,8 +285,15 @@ async function fetchSpotifyMarketAvailability(): Promise<SpotifyMarketSnapshot |
       .select("last_checked_at,markets_checked")
       .order("last_checked_at", { ascending: false })
       .limit(1),
+    (svc as unknown as LooseScanStatusClient)
+      .from("spotify_market_scan_status")
+      .select("completed_at")
+      .eq("scan_key", "full")
+      .maybeSingle(),
   ]);
-  if (restrictedRes.error || latestRes.error) return null;
+  if (restrictedRes.error) throw new Error(restrictedRes.error.message);
+  if (latestRes.error) throw new Error(latestRes.error.message);
+  if (fullScanRes.error) throw new Error(fullScanRes.error.message);
 
   const rows = ((restrictedRes.data ?? []) as unknown as MarketRow[]).filter(
     (r) => (r.unavailable_markets ?? []).length > 0,
@@ -310,6 +327,7 @@ async function fetchSpotifyMarketAvailability(): Promise<SpotifyMarketSnapshot |
     restricted: sortByDailyStreams(restricted),
     events,
     lastCheckedAt: latest?.last_checked_at ?? null,
+    lastFullScanAt: (fullScanRes.data as { completed_at?: string } | null)?.completed_at ?? null,
     marketsChecked: latest?.markets_checked ?? null,
   };
 }

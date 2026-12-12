@@ -74,6 +74,13 @@ describe("Territory scan health and history", () => {
     expect(scanStaleness(null, now).stale).toBe(false);
   });
 
+  it("keeps a full scan overdue after a newer release-day check", () => {
+    const lastFullScanAt = "2026-11-06T21:15:00Z";
+    const latestTrackCheckAt = "2026-11-08T11:45:00Z";
+    expect(new Date(latestTrackCheckAt).getTime()).toBeGreaterThan(new Date(lastFullScanAt).getTime());
+    expect(scanStaleness(lastFullScanAt, now).stale).toBe(true);
+  });
+
   it("formats the coverage line and unchecked reasons", () => {
     expect(formatCoverageLine(3152, 3172)).toBe("Checked 3,152 of 3,172 catalog tracks");
     expect(uncheckedReasonLabel("taken_down")).toBe("Taken down (skipped until it's back)");

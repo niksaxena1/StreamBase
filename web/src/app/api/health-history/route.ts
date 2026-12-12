@@ -2,6 +2,8 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, requireUser } from "@/lib/api/server";
 import { getActiveWarningSummary } from "@/lib/health/activeWarnings";
+import { countActiveDetectedWarnings, healthHistoryStartDate } from "@/lib/health/historyResolution";
+import type { WarningRow } from "@/lib/health/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,7 +29,7 @@ export async function GET() {
   if (!auth.ok) return auth.response;
 
   const svc = supabaseService();
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  const thirtyDaysAgo = healthHistoryStartDate(new Date().toISOString().slice(0, 10));
 
   type HistoryRow = { run_date: string; code: string; severity: string; warning_count?: number };
   let rows: HistoryRow[] | null = null;
@@ -95,11 +97,11 @@ export async function GET() {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, warnings]) => ({ date, warnings }));
 
-  const activeByDate = new Map<string, number>();
+  const activeByDate = new Map<string, WarningRow[]>();
   await Promise.all(
     dates.map(async ({ date }) => {
       const summary = await getActiveWarningSummary(date);
-      activeByDate.set(date, summary.criticalCount + summary.warnCount);
+      activeByDate.set(date, summary.warnings);
     }),
   );
 
@@ -107,7 +109,11 @@ export async function GET() {
     {
       dates: dates.map((entry) => {
         const detected = Object.values(entry.warnings).reduce((sum, n) => sum + Number(n ?? 0), 0);
-        const active = Math.min(activeByDate.get(entry.date) ?? detected, detected);
+        const active = countActiveDetectedWarnings(
+          entry.warnings,
+          activeByDate.get(entry.date) ?? [],
+          INTERESTING_CODES,
+        );
         return {
           ...entry,
           detected,

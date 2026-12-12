@@ -50,7 +50,7 @@ started by the Supabase scheduler (`ops.pipeline_tick`, pg_cron) with
 `repository_dispatch` type `competitor-pipeline`: refresh at 12:16 UTC (16:16 Dubai),
 then dashboard sync + export 10 minutes after the refresh reports success. It has its
 own concurrency group (`sot-competitor-pipeline`) and writes only to the `competitor`
-schema. If today's competitor data is not ingested by 15:30 UTC the scheduler emails an
+schema. If today's competitor data is not ingested by 17:30 UTC the scheduler emails an
 alert; a 16:30 UTC GitHub cron runs the full pipeline as a fallback. The old
 refresh/sync/export/watchdog workflows are manual-only. Dashboard sync restores
 competitor state, saves partial progress, and runs a full sync on Sundays UTC or with
@@ -126,7 +126,7 @@ For ingestion correctness, use **/health** in Competitor Mode. The page supports
 - **Unenriched tracks:** paginated drill-down (`?enrich_page=`).
 - **Config drift:** compares `config/competitor_playlists.csv` to `competitor.playlists`.
 
-SQL: `supabase/migrations/20260527155647_add_competitor_health_enhancements.sql` (distinct track RPC, unenriched paging, warning history MV).
+SQL: `supabase/migrations/20260527155647_add_competitor_health_enhancements.sql` (distinct track RPC, unenriched paging, warning history MV); `supabase/migrations/20261213200001_health_scan_freshness_and_competitor_enrichment.sql` excludes confirmed Spotify misses before the unenriched page is offset and limited.
 
 ## Missing-day overrides (2026-10-03)
 

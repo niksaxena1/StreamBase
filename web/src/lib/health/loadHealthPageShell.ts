@@ -5,6 +5,7 @@ import { getRequestAppContext } from "@/lib/requestAppContext.server";
 import { addDaysISO, dataDateFromRunDate, SOT_DATA_LAG_DAYS } from "@/lib/sotDates";
 import type { PlaylistMeta } from "@/lib/health/types";
 import { cachedQuery } from "@/lib/supabase/cache";
+import { selectRunForDate } from "./historyResolution";
 
 export type HealthShellData = {
   mode: "own" | "competitor";
@@ -99,7 +100,18 @@ export async function loadHealthPageShell(args: {
   const latestDataDate = latestRunDate ? dataDateFromRunDate(latestRunDate) : null;
   const selectedDataDate = args.dateFilter ?? latestDataDate;
   const selectedRunDate = selectedDataDate ? addDaysISO(selectedDataDate, SOT_DATA_LAG_DAYS) : latestRunDate;
-  const selectedRun = runs.find((r) => r.run_date === selectedRunDate);
+  let exactRunData: Record<string, unknown> | null = null;
+  let selectedRunLookupError: string | null = null;
+  if (!runs.some((r) => r.run_date === selectedRunDate) && selectedRunDate) {
+    const exactRun = await svc
+      .from("ingestion_runs")
+      .select("id,run_date,status,logs_url,started_at,finished_at")
+      .eq("run_date", selectedRunDate)
+      .maybeSingle();
+    if (exactRun.error) selectedRunLookupError = exactRun.error.message;
+    else if (exactRun.data) exactRunData = exactRun.data as Record<string, unknown>;
+  }
+  const selectedRun = selectRunForDate(runs, selectedRunDate, exactRunData);
   const selectedRunId = (selectedRun?.id as string | undefined) ?? null;
 
   let exportsForLatest: Array<Record<string, unknown>> = [];
@@ -128,7 +140,7 @@ export async function loadHealthPageShell(args: {
     selectedRunId,
     playlistMeta: cached.data?.playlistMeta ?? {},
     runs,
-    runsError: cached.error?.message ?? null,
+    runsError: cached.error?.message ?? selectedRunLookupError,
     exportsForLatest,
     exportsError,
     healthConfigRows: cached.data?.healthConfigRows ?? [],

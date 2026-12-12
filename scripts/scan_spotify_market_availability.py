@@ -772,6 +772,23 @@ def write_step_summary(markdown: str) -> None:
         f.write(markdown + "\n")
 
 
+def record_full_scan_completed(pg: Postgrest, args: argparse.Namespace) -> bool:
+    """Record freshness only for a successful whole-catalog scan."""
+    if (
+        getattr(args, "new_only", False)
+        or getattr(args, "artist", None)
+        or getattr(args, "isrc", None)
+        or getattr(args, "limit", 0) > 0
+    ):
+        return False
+    pg.upsert(
+        "spotify_market_scan_status",
+        [{"scan_key": "full", "completed_at": datetime.now(timezone.utc).isoformat()}],
+        on_conflict="scan_key",
+    )
+    return True
+
+
 def prepare_workflow_email(path: str, pending: List[dict], subject: str, text_body: str, html_body: str) -> None:
     payload = {"ids": [e["id"] for e in pending], "subject": subject, "body": text_body, "html_body": html_body}
     target = Path(path)
@@ -838,6 +855,8 @@ def run(pg: Postgrest, sp: Any, args: argparse.Namespace) -> int:
     print(f"Scanning {len(todo)} of {len(candidates)} catalog tracks")
     if not todo:
         print("Nothing to scan.")
+        if not args.dry_run:
+            record_full_scan_completed(pg, args)
         return 0
 
     markets = sp.market_universe()
@@ -943,6 +962,7 @@ def run(pg: Postgrest, sp: Any, args: argparse.Namespace) -> int:
         for e in new_events
     ]
     pg.rpc("commit_spotify_market_scan", {"p_availability": upserts, "p_events": event_rows})
+    record_full_scan_completed(pg, args)
 
     # Email every event (lost and regained) not yet notified, one email per run (also retries a failed email step).
     pending = pg.select_all(

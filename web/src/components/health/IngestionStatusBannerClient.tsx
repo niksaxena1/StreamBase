@@ -5,6 +5,7 @@ import Link from "@/components/shell/RouteLink";
 
 import { fetchApiJson } from "@/lib/api";
 import { dataDateFromRunDate } from "@/lib/sotDates";
+import { healthHrefForRunDate } from "@/lib/health/ingestionBanner";
 
 import { formatDisplayDate } from "@/lib/format";
 type HealthSummary = {
@@ -73,7 +74,7 @@ export function IngestionStatusBannerClient(props: { initialSummary: HealthSumma
   if (runDate) details.push(`Ingested on (UTC): ${formatDisplayDate(runDate)}`);
   if ((summary.criticalWarnings ?? 0) > 0) details.push(`Critical warnings: ${summary.criticalWarnings ?? 0}`);
 
-  const healthHref = runDate ? `/health?date=${encodeURIComponent(runDate)}` : "/health";
+  const healthHref = healthHrefForRunDate(runDate);
 
   return (
     <div className={classNameFor(summary)}>

@@ -95,10 +95,12 @@ describe("buildPipelineTimeline", () => {
     expect(find(buildPipelineTimeline(data, new Date(`${RUN}T18:10:00Z`)), "second-look")).toMatchObject({ status: "amber", label: "Unconfirmed" });
   });
 
-  it("marks a stage that has not started by 15:30 UTC red and before that neutral", () => {
+  it("marks a stage overdue only after the shared 17:30 UTC deadline", () => {
     const data = base({ stages: [], dispatches: [] });
     expect(find(buildPipelineTimeline(data, new Date(`${RUN}T12:00:00Z`)), "own-refresh").status).toBe("neutral");
-    expect(find(buildPipelineTimeline(data, new Date(`${RUN}T16:00:00Z`)), "own-refresh").status).toBe("red");
+    expect(find(buildPipelineTimeline(data, new Date(`${RUN}T16:00:00Z`)), "own-refresh")).toMatchObject({ status: "neutral", label: "Waiting" });
+    expect(find(buildPipelineTimeline(data, new Date(`${RUN}T17:30:00Z`)), "own-refresh")).toMatchObject({ status: "red", label: "Not started by 17:30 UTC" });
+    expect(find(buildPipelineTimeline(data, new Date(`${RUN}T17:30:00Z`)), "competitor-refresh")).toMatchObject({ status: "red", label: "Not started by 17:30 UTC" });
   });
 
   it("treats started as amber, stuck started (over 150 min) as red, failure as red, skipped as green", () => {
