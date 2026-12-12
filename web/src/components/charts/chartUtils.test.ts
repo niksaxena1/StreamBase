@@ -1,3 +1,5 @@
+import { trimComparisonSeriesToVisible } from "./chartUtils";
+
 import { describe, it, expect, beforeEach } from "vitest";
 import { formatCompactMoney, setCurrencyDisplay } from "@/lib/format";
 import {
@@ -24,6 +26,14 @@ import {
 // ============================================================================
 // isIsoDateString
 // ============================================================================
+
+describe("collector comparison visible range", () => {
+  it("trims MA7 warm-up dates only after they have been calculated", () => {
+    expect(trimComparisonSeriesToVisible([
+      { date: "2026-11-25", ma7: null }, { date: "2026-12-01", ma7: 7 },
+    ], "2026-12-01")).toEqual([{ date: "2026-12-01", ma7: 7 }]);
+  });
+});
 
 describe("isIsoDateString", () => {
   it("returns true for valid ISO dates", () => {

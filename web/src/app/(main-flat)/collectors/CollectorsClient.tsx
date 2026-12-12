@@ -62,6 +62,9 @@ import {
   computeTopTrackCards,
   filterSortCollectorTracks,
   filterSortDrillItems,
+  actualRevenueForCollector,
+  saveCollectorRevenue,
+  resetTracksLoadGuard,
 } from "./collectorsUtils";
 
 import { CollectorDrilldownModal } from "./CollectorDrilldownModal";
@@ -91,6 +94,7 @@ const DistroMovementSection = dynamic(
 
 export function CollectorsClient(props: {
   latestDate: string | null;
+  visibleStartDate: string | null;
   latestRunDate: string;
   useEntityPlaylistsForTotals: boolean;
   overlapCells: CollectorOverlapCell[];
@@ -162,8 +166,13 @@ export function CollectorsClient(props: {
     void loadTracks();
     return () => {
       cancelled = true;
+      if (!tracksLoaded) resetTracksLoadGuard(tracksLoadStarted);
     };
   }, [openTracks, props.latestRunDate, props.selectedCollector, tracksLoaded]);
+
+  useEffect(() => {
+    if (!openTracks) setTracksLoading(false);
+  }, [openTracks]);
 
   useEffect(() => {
     tracksLoadStarted.current = false;
@@ -182,9 +191,19 @@ export function CollectorsClient(props: {
   // Distro/ISRC column toggle (default: show distro)
   const [showIsrcInDistroCol, setShowIsrcInDistroCol] = useState(false);
 
-  const [actualRevenueByMonth, setActualRevenueByMonth] = useState<Record<string, number>>({});
+  const [actualRevenueByCollector, setActualRevenueByCollector] = useState<Record<string, Record<string, number>>>({});
+  const [revenueLoadedCollector, setRevenueLoadedCollector] = useState<string | null>(null);
+  const [revenueLoadingCollector, setRevenueLoadingCollector] = useState<string | null>(null);
+  const [revenueLoadError, setRevenueLoadError] = useState<string | null>(null);
+  const actualRevenueByMonth = actualRevenueForCollector(
+    actualRevenueByCollector,
+    revenueLoadedCollector,
+    props.selectedCollector,
+  );
   const [forecastOpen, setForecastOpen] = useState(false);
   const [forecastMonth, setForecastMonth] = useState<string | null>(null);
+  const [forecastCollector, setForecastCollector] = useState<string | null>(null);
+  const forecastCollectorRef = useRef<string | null>(null);
   const [forecastValue, setForecastValue] = useState<string>("");
   const [forecastSaving, setForecastSaving] = useState(false);
   const [forecastError, setForecastError] = useState<string | null>(null);
@@ -279,6 +298,10 @@ export function CollectorsClient(props: {
   useEffect(() => {
     if (metric !== "revenue") return;
     let cancelled = false;
+    const collector = props.selectedCollector;
+    setRevenueLoadedCollector(null);
+    setRevenueLoadingCollector(collector);
+    setRevenueLoadError(null);
 
     async function load() {
       try {
@@ -289,7 +312,7 @@ export function CollectorsClient(props: {
           `/api/collectors/monthly-revenue-forecast?collector=${encodeURIComponent(props.selectedCollector)}`,
           { method: "GET" },
         );
-        if (obj.ok !== true) return;
+        if (obj.ok !== true) throw new Error("Could not load actual revenue");
 
         const items = Array.isArray(obj.items) ? obj.items : [];
         const next: Record<string, number> = {};
@@ -302,9 +325,18 @@ export function CollectorsClient(props: {
           if (!Number.isFinite(amount)) continue;
           next[month] = amount;
         }
-        if (!cancelled) setActualRevenueByMonth(next);
-      } catch {
-        // ignore (best-effort overlay)
+        if (!cancelled) {
+          setActualRevenueByCollector((prev) => ({ ...prev, [collector]: next }));
+          setRevenueLoadedCollector(collector);
+          setRevenueLoadError(null);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setRevenueLoadError(e instanceof Error ? e.message : String(e));
+          setRevenueLoadedCollector(null);
+        }
+      } finally {
+        if (!cancelled) setRevenueLoadingCollector(null);
       }
     }
 
@@ -589,17 +621,20 @@ export function CollectorsClient(props: {
   }
 
   function openRevenueForecast(monthKey: string) {
-    if (metric !== "revenue") return;
+    if (metric !== "revenue" || revenueLoadedCollector !== props.selectedCollector) return;
     const m = String(monthKey ?? "").trim();
     if (!/^\d{4}-\d{2}$/.test(m)) return;
     setForecastError(null);
     setForecastMonth(m);
+    setForecastCollector(props.selectedCollector);
+    forecastCollectorRef.current = props.selectedCollector;
     const existing = actualRevenueByMonth[m];
     setForecastValue(existing == null ? "" : String(existing));
     setForecastOpen(true);
   }
 
   async function saveRevenueForecast(monthKey: string, amountUsd: number | null) {
+    const collector = forecastCollector ?? props.selectedCollector;
     setForecastSaving(true);
     setForecastError(null);
     try {
@@ -607,7 +642,7 @@ export function CollectorsClient(props: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          collector: props.selectedCollector,
+          collector,
           month: monthKey,
           amount_usd: amountUsd,
         }),
@@ -616,17 +651,9 @@ export function CollectorsClient(props: {
         throw new Error("Request failed");
       }
 
-      setActualRevenueByMonth((prev) => {
-        const next = { ...prev };
-        if (amountUsd == null) {
-          delete next[monthKey];
-        } else {
-          next[monthKey] = amountUsd;
-        }
-        return next;
-      });
+      setActualRevenueByCollector((prev) => saveCollectorRevenue(prev, collector, monthKey, amountUsd));
 
-      setForecastOpen(false);
+      if (forecastCollectorRef.current === collector) setForecastOpen(false);
     } catch (e) {
       setForecastError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -752,6 +779,7 @@ export function CollectorsClient(props: {
           availableCollectors={availableCollectors}
           seriesColors={seriesColors}
           latestDate={props.latestDate}
+          visibleStartDate={props.visibleStartDate}
           granularity={granularity}
           comparisonMode={comparisonMode}
           setComparisonMode={setComparisonMode}
@@ -814,8 +842,10 @@ export function CollectorsClient(props: {
         onClose={() => {
           setForecastOpen(false);
           setForecastError(null);
+          forecastCollectorRef.current = null;
+          setForecastCollector(null);
         }}
-        selectedCollector={props.selectedCollector}
+        selectedCollector={forecastCollector ?? props.selectedCollector}
         forecastMonth={forecastMonth}
         forecastValue={forecastValue}
         setForecastValue={setForecastValue}
@@ -844,6 +874,12 @@ export function CollectorsClient(props: {
 
       {/* Selected collector combined view */}
       <div className="sb-card p-4 space-y-6">
+        {metric === "revenue" && revenueLoadingCollector === props.selectedCollector ? (
+          <p className="text-xs" style={{ color: "var(--sb-muted)" }}>Loading actual revenue...</p>
+        ) : null}
+        {metric === "revenue" && revenueLoadError && revenueLoadedCollector !== props.selectedCollector ? (
+          <p className="text-xs text-[var(--sb-negative,var(--sb-error))]">Could not load actual revenue: {revenueLoadError}</p>
+        ) : null}
         <CollectorMetricCharts
           selectedCollector={props.selectedCollector}
           rangeDays={props.rangeDays}

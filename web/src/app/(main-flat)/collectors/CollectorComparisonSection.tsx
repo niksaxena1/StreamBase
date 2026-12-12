@@ -51,6 +51,7 @@ export function CollectorComparisonChartCard({
   availableCollectors,
   seriesColors,
   latestDate,
+  visibleStartDate,
   granularity,
   comparisonMode,
   setComparisonMode,
@@ -65,6 +66,7 @@ export function CollectorComparisonChartCard({
   availableCollectors: string[];
   seriesColors: Record<string, string>;
   latestDate: string | null;
+  visibleStartDate: string | null;
   granularity: Granularity;
   comparisonMode: ComparisonMode;
   setComparisonMode: Dispatch<SetStateAction<ComparisonMode>>;
@@ -148,6 +150,7 @@ export function CollectorComparisonChartCard({
             metric={metric}
             heightPx={260}
             granularity={granularity}
+            visibleStartDate={visibleStartDate}
             showMA7={showComparisonMA7}
             onDateClick={granularity === "daily" ? handleDateClick : undefined}
           />

@@ -19,6 +19,7 @@ import {
   computeWeekendDipMap,
   extractWeekendDipFromRechartsPayload,
   filterBucketedSeriesFromIsoDate,
+  trimComparisonSeriesToVisible,
   formatKmbTick,
   getSundayAccentColor,
   isHighlightDayDateUtc,
@@ -294,6 +295,7 @@ export function CollectorComparisonChart({
   heightPx = 300,
   granularity = "daily",
   showMA7 = false,
+  visibleStartDate,
   onDateClick,
   seriesColors,
   seriesLabels,
@@ -306,6 +308,7 @@ export function CollectorComparisonChart({
   heightPx?: number;
   granularity?: Granularity;
   showMA7?: boolean;
+  visibleStartDate?: string | null;
   onDateClick?: (date: string) => void;
   /** Override default collector colors (e.g. competitor label accent_hex). */
   seriesColors?: Record<string, string>;
@@ -431,8 +434,12 @@ export function CollectorComparisonChart({
   }, [data, selectedCollectors, mode, metric, granularity, streamPayoutPerStreamUsd]);
 
   const visibleChartData = useMemo(
-    () => filterBucketedSeriesFromIsoDate(chartData, granularity, chartStartDateIso),
-    [chartData, chartStartDateIso, granularity],
+    () => filterBucketedSeriesFromIsoDate(
+      visibleStartDate && granularity === "daily" ? trimComparisonSeriesToVisible(chartData, visibleStartDate) : chartData,
+      granularity,
+      chartStartDateIso,
+    ),
+    [chartData, chartStartDateIso, granularity, visibleStartDate],
   );
 
   // Enrich chart data: percentage mode gets 7d averages + anomaly detection;

@@ -2,6 +2,13 @@ import { describe, expect, test } from "vitest";
 
 import {
   aggregateByGranularity,
+  actualRevenueForCollector,
+  saveCollectorRevenue,
+  capCollectorRangeEnd,
+  isCollectorRangeAfterEnd,
+  resetTracksLoadGuard,
+  resolveCollectorTrackReleaseDate,
+  formatMonthLong,
   collectorHref,
   deriveCollectors,
   aggregateMonthlyDelta,
@@ -11,6 +18,7 @@ import {
   type CollectorPlaylistScopeRow,
 } from "./collectorsUtils";
 import type { CollectorSeriesPoint } from "./collectorsTypes";
+import { trimComparisonSeriesToVisible } from "@/components/charts/chartUtils";
 
 function seriesPoint(
   date: string,
@@ -67,6 +75,51 @@ const playlists: CollectorPlaylistScopeRow[] = [
     spotify_playlist_image_url: "a-distro.jpg",
   },
 ];
+
+describe("collector revenue scope", () => {
+  test("does not expose another collector revenue while the selected load is pending or failed", () => {
+    expect(actualRevenueForCollector({ TG: { "2026-11": 720 } }, null, "PL")).toEqual({});
+    expect(actualRevenueForCollector({ TG: { "2026-11": 720 } }, "TG", "PL")).toEqual({});
+    expect(actualRevenueForCollector({ PL: { "2026-11": 0 } }, "PL", "PL")).toEqual({ "2026-11": 0 });
+    expect(actualRevenueForCollector({ PL: {} }, "PL", "PL")).toEqual({});
+  });
+
+  test("saves a response under the submitted collector only", () => {
+    expect(saveCollectorRevenue({ TG: { "2026-11": 720 } }, "PL", "2026-11", 0)).toEqual({
+      TG: { "2026-11": 720 }, PL: { "2026-11": 0 },
+    });
+    expect(saveCollectorRevenue({ PL: { "2026-11": 720 } }, "PL", "2026-11", null)).toEqual({ PL: {} });
+  });
+
+  test("formats a chart month label in UTC", () => {
+    expect(formatMonthLong("2026-01")).toBe("January 2026");
+  });
+
+  test("caps a custom end to rollback and handles a future-only range", () => {
+    expect(capCollectorRangeEnd("2026-12-12", "2026-12-07")).toBe("2026-12-07");
+    expect(isCollectorRangeAfterEnd("2026-12-08", "2026-12-07")).toBe(true);
+    expect(isCollectorRangeAfterEnd("2026-12-01", "2026-12-07")).toBe(false);
+  });
+});
+
+describe("collector tracks and visible ranges", () => {
+  test("clearing a cancelled request guard allows reopening Tracks to retry", () => {
+    const guard = { current: true };
+    resetTracksLoadGuard(guard);
+    expect(guard.current).toBe(false);
+  });
+
+  test("trims comparison warm-up days after retaining them for calculations", () => {
+    expect(trimComparisonSeriesToVisible([
+      { date: "2026-11-30" }, { date: "2026-12-01" }, { date: "2026-12-02" },
+    ], "2026-12-01")).toEqual([{ date: "2026-12-01" }, { date: "2026-12-02" }]);
+  });
+
+  test("uses track metadata when a scoped RPC omits release dates", () => {
+    expect(resolveCollectorTrackReleaseDate(null, "2020-06-01")).toBe("2020-06-01");
+    expect(resolveCollectorTrackReleaseDate("2021-01-02", "2020-06-01")).toBe("2021-01-02");
+  });
+});
 
 describe("getEffectiveCollectorPlaylists", () => {
   test("keeps assigned playlists when entity playlist totals are disabled", () => {
@@ -207,6 +260,15 @@ describe("aggregateByGranularity coverage metadata", () => {
       { collector: "A", daysWithData: 2, daysInBucket: 30, daily_streams_net: 30 },
       { collector: "TG", daysWithData: 1, daysInBucket: 30, daily_streams_net: 10 },
     ]);
+  });
+
+  test("track comparison deltas include the first day of a new month", () => {
+    const rows = [
+      { date: "2026-01-31", collector: "TG", daily_streams_net: 0, est_revenue_daily_net: 0, track_count: 100 },
+      { date: "2026-02-01", collector: "TG", daily_streams_net: 0, est_revenue_daily_net: 0, track_count: 103 },
+      { date: "2026-02-02", collector: "TG", daily_streams_net: 0, est_revenue_daily_net: 0, track_count: 104 },
+    ];
+    expect(aggregateByGranularity(rows, "monthly", ["TG"], 0)[1].track_count).toBe(4);
   });
 
   test("uses seven days for ISO weeks across year boundaries", () => {

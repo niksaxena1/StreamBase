@@ -3,6 +3,14 @@ import { describe, expect, it } from "vitest";
 import { buildFilterCsvRows } from "./filterCsv";
 
 describe("buildFilterCsvRows", () => {
+  it("exports movement playlist names as an ordered path", () => {
+    const rows = buildFilterCsvRows([{
+      moved_distro_playlists: [{ key: "a", name: "Alpha", imageUrl: null }, { key: "b", name: "Beta", imageUrl: null }],
+      moved_entity_playlists: [{ key: "r", name: "Releases", imageUrl: null }, { key: "e", name: "Ext", imageUrl: null }],
+    }]);
+    expect(rows[0].moved_distro_playlists).toBe("Alpha -> Beta");
+    expect(rows[0].moved_entity_playlists).toBe("Releases -> Ext");
+  });
   it("exports both streams and revenue plus current playlist names", () => {
     const rows = buildFilterCsvRows([
       {
