@@ -84,6 +84,29 @@ async function loadDistroMembershipPages(args: {
   }
 }
 
+export function getDistroMovementValidToRange(windowStart: string, runDate: string) {
+  return { start: addDaysISO(windowStart, -1), end: addDaysISO(runDate, -1) };
+}
+
+export function getInitialImportTargets(
+  playlists: Array<{ playlist_key: string; display_name: string }>,
+  memberships: MembershipRow[],
+  windowStart: string,
+): string[] {
+  const earliestByPlaylist = new Map<string, string>();
+  for (const row of memberships) {
+    const start = row.valid_from.slice(0, 10);
+    const current = earliestByPlaylist.get(row.playlist_key);
+    if (!current || start < current) earliestByPlaylist.set(row.playlist_key, start);
+  }
+  return playlists
+    .filter((playlist) => {
+      const earliest = earliestByPlaylist.get(playlist.playlist_key);
+      return earliest != null && earliest >= windowStart;
+    })
+    .map((playlist) => playlist.display_name);
+}
+
 async function computeDistroMovement(args: {
   runDate: string;
   windowDays: DistroMovementWindow;
@@ -128,7 +151,7 @@ async function computeDistroMovement(args: {
 
   const [additionCandidates, removalCandidates] = await Promise.all([
     loadDistroMembershipPages({ svc, playlistKeys, field: "valid_from", start: windowStart, end: args.runDate }),
-    loadDistroMembershipPages({ svc, playlistKeys, field: "valid_to", start: windowStart, end: args.runDate }),
+    loadDistroMembershipPages({ svc, playlistKeys, field: "valid_to", ...getDistroMovementValidToRange(windowStart, args.runDate) }),
   ]);
   if (additionCandidates.error) return { data: null, error: additionCandidates.error };
   if (removalCandidates.error) return { data: null, error: removalCandidates.error };
@@ -149,6 +172,9 @@ async function computeDistroMovement(args: {
       error: null,
     };
   }
+
+  const firstMemberships = await loadDistroMembershipPages({ svc, playlistKeys, field: "valid_from", start: "0001-01-01", end: args.runDate });
+  if (firstMemberships.error) return { data: null, error: firstMemberships.error };
 
   // Full membership history for the affected tracks so re-listings on the same
   // distro merge into one interval instead of counting as churn.
@@ -234,18 +260,7 @@ async function computeDistroMovement(args: {
 
   // A distro playlist whose earliest membership starts inside the window was
   // just onboarded — its inflow is an initial import, not movement.
-  const earliestByPlaylist = new Map<string, string>();
-  for (const row of allMemberships) {
-    const start = row.valid_from.slice(0, 10);
-    const current = earliestByPlaylist.get(row.playlist_key);
-    if (!current || start < current) earliestByPlaylist.set(row.playlist_key, start);
-  }
-  const importTargets = playlists
-    .filter((playlist) => {
-      const earliest = earliestByPlaylist.get(playlist.playlist_key);
-      return earliest != null && earliest >= windowStart;
-    })
-    .map((playlist) => playlist.display_name);
+  const importTargets = getInitialImportTargets(playlists, firstMemberships.data ?? [], windowStart);
 
   const built = buildRosterMovement(additions, removals, trackMeta, DISTRO_PAIR_WINDOW_DAYS);
   const movements = built.movements.slice(0, 250).map((movement) => {

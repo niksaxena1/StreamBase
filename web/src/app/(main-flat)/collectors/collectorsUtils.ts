@@ -147,6 +147,15 @@ export function aggregateByGranularity(
 ): CollectorDailyData[] {
   if (granularity === "daily") return data;
 
+  const deltasByCollectorDate = new Map<string, number>();
+  const ordered = [...data].sort((a, b) => a.collector.localeCompare(b.collector) || a.date.localeCompare(b.date));
+  const previousTracks = new Map<string, number>();
+  for (const row of ordered) {
+    const previous = previousTracks.get(row.collector);
+    if (previous != null) deltasByCollectorDate.set(`${row.collector}|${row.date}`, Number(row.track_count ?? 0) - previous);
+    previousTracks.set(row.collector, Number(row.track_count ?? 0));
+  }
+
   const buckets = new Map<
     string,
     Map<
@@ -154,8 +163,7 @@ export function aggregateByGranularity(
       {
         streams: number;
         revenue: number;
-        firstTrackCount: number;
-        lastTrackCount: number;
+        trackDelta: number;
         lastDate: string;
         dates: Set<string>;
         daysInBucket: number;
@@ -201,8 +209,7 @@ export function aggregateByGranularity(
       buckets.get(collectorKey)!.set(bucketKey, {
         streams: Number(row.daily_streams_net ?? 0),
         revenue: Number(row.daily_streams_net ?? 0) * payoutPerStreamUsd,
-        firstTrackCount: Number(row.track_count ?? 0),
-        lastTrackCount: Number(row.track_count ?? 0),
+        trackDelta: deltasByCollectorDate.get(`${row.collector}|${row.date}`) ?? 0,
         lastDate: row.date,
         dates: new Set([row.date.slice(0, 10)]),
         daysInBucket: granularity === "weekly" ? 7
@@ -214,10 +221,8 @@ export function aggregateByGranularity(
       existing.dates.add(row.date.slice(0, 10));
       existing.streams += Number(row.daily_streams_net ?? 0);
       existing.revenue += Number(row.daily_streams_net ?? 0) * payoutPerStreamUsd;
-      if (row.date > existing.lastDate) {
-        existing.lastTrackCount = Number(row.track_count ?? 0);
-        existing.lastDate = row.date;
-      }
+      existing.trackDelta += deltasByCollectorDate.get(`${row.collector}|${row.date}`) ?? 0;
+      if (row.date > existing.lastDate) existing.lastDate = row.date;
     }
   }
 
@@ -232,7 +237,7 @@ export function aggregateByGranularity(
         collector,
         daily_streams_net: values.streams,
         est_revenue_daily_net: values.revenue,
-        track_count: values.lastTrackCount - values.firstTrackCount,
+        track_count: values.trackDelta,
         daysWithData: values.dates.size,
         daysInBucket: values.daysInBucket,
       });
@@ -349,10 +354,46 @@ export function aggregateMonthlyDelta(
   return result;
 }
 
+export function actualRevenueForCollector(
+  valuesByCollector: Record<string, Record<string, number>>,
+  loadedCollector: string | null,
+  selectedCollector: string,
+): Record<string, number> {
+  return loadedCollector === selectedCollector ? valuesByCollector[selectedCollector] ?? {} : {};
+}
+
+export function saveCollectorRevenue(
+  valuesByCollector: Record<string, Record<string, number>>,
+  collector: string,
+  month: string,
+  amount: number | null,
+): Record<string, Record<string, number>> {
+  const next = { ...valuesByCollector, [collector]: { ...(valuesByCollector[collector] ?? {}) } };
+  if (amount == null) delete next[collector][month];
+  else next[collector][month] = amount;
+  return next;
+}
+
+export function capCollectorRangeEnd(requestedEnd: string | null, latestRunDate: string): string {
+  return requestedEnd && requestedEnd < latestRunDate ? requestedEnd : latestRunDate;
+}
+
+export function isCollectorRangeAfterEnd(start: string | null, end: string | null): boolean {
+  return !!start && !!end && start > end;
+}
+
+export function resetTracksLoadGuard(guard: { current: boolean }): void {
+  guard.current = false;
+}
+
+export function resolveCollectorTrackReleaseDate(rpcDate: string | null | undefined, metadataDate: string | null | undefined): string | null {
+  return rpcDate ?? metadataDate ?? null;
+}
+
 export function formatMonthLong(monthKey: string): string {
   const d = new Date(`${monthKey}-01T00:00:00Z`);
   if (!Number.isFinite(d.getTime())) return monthKey;
-  return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  return d.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
 export function parseCollectorOverlapCells(raw: unknown): CollectorOverlapCell[] {

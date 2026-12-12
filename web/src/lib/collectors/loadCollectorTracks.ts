@@ -1,6 +1,7 @@
 import type { CollectorTrackRow } from "@/app/(main-flat)/collectors/collectorsTypes";
-import { getEffectiveCollectorPlaylists } from "@/app/(main-flat)/collectors/collectorsUtils";
+import { getEffectiveCollectorPlaylists, resolveCollectorTrackReleaseDate } from "@/app/(main-flat)/collectors/collectorsUtils";
 import { supabaseService } from "@/lib/supabase/service";
+import { requireData } from "@/lib/supabase/requireData";
 
 const COLLECTORS = ["A", "K", "N", "PL", "TG", "NL"] as const;
 
@@ -13,12 +14,12 @@ export async function loadCollectorTracks(args: {
   const svc = supabaseService();
   const { selectedCollector, latestRunDate, prevRunDate, useEntityPlaylistsForTotals } = args;
 
-  const { data: playlistRows } = await svc
+  const playlistResult = await svc
     .from("playlists")
     .select("playlist_key,display_name,collector,spotify_playlist_image_url")
     .or(`collector.in.(${[...COLLECTORS].join(",")}),playlist_key.in.(tg_total,p_total)`);
 
-  const playlists = playlistRows ?? [];
+  const playlists = requireData(playlistResult, "collector playlists") ?? [];
   const selectedPlaylists = getEffectiveCollectorPlaylists(
     playlists,
     selectedCollector,
@@ -71,10 +72,23 @@ export async function loadCollectorTracks(args: {
     if (rows.length < pageSize) break;
   }
 
+  const releaseDateByIsrc = new Map<string, string | null>();
+  if (useEntityPlaylistsForTotals) {
+    const isrcs = [...new Set(all.map((row) => String(row.isrc ?? "")).filter(Boolean))];
+    for (let offset = 0; offset < isrcs.length; offset += 500) {
+      const { data, error } = await svc.from("tracks").select("isrc,release_date").in("isrc", isrcs.slice(offset, offset + 500));
+      if (error) throw error;
+      for (const row of data ?? []) releaseDateByIsrc.set(String(row.isrc), row.release_date == null ? null : String(row.release_date));
+    }
+  }
+
   return all.map((r): CollectorTrackRow => ({
     isrc: String(r.isrc),
     name: r.name == null ? null : String(r.name),
-    release_date: r.release_date == null ? null : String(r.release_date),
+    release_date: resolveCollectorTrackReleaseDate(
+      r.release_date == null ? null : String(r.release_date),
+      releaseDateByIsrc.get(String(r.isrc)) ?? null,
+    ),
     album_image_url: r.album_image_url == null ? null : String(r.album_image_url),
     artist_names: (r.artist_names ?? null) as string[] | null,
     artist_ids: (r.artist_ids ?? null) as string[] | null,

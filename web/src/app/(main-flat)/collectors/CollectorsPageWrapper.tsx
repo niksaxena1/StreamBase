@@ -22,6 +22,7 @@ export function CollectorsPageWrapper(props: {
   streamsBasis: StreamsBasis;
   latestDataDate: string | null;
   latestDate: string | null;
+  visibleStartDate: string | null;
   latestRunDate: string;
   useEntityPlaylistsForTotals: boolean;
   overlapCells: CollectorOverlapCell[];
@@ -57,6 +58,7 @@ export function CollectorsPageWrapper(props: {
       />
       <CollectorsClient
         latestDate={props.latestDate}
+        visibleStartDate={props.visibleStartDate}
         latestRunDate={props.latestRunDate}
         useEntityPlaylistsForTotals={props.useEntityPlaylistsForTotals}
         overlapCells={props.overlapCells}

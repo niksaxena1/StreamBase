@@ -121,6 +121,10 @@ function isoDateToQuarterKey(dateIso: string): { year: number; q: number } | nul
   return { year: y, q };
 }
 
+export function trimComparisonSeriesToVisible<T extends { date: string }>(rows: T[], visibleStartDate: string): T[] {
+  return rows.filter((row) => row.date >= visibleStartDate);
+}
+
 export function filterBucketedSeriesFromIsoDate<T extends { date: string }>(
   data: T[],
   granularity: ChartBucketGranularity,

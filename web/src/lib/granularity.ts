@@ -54,7 +54,7 @@ function aggregateSumByBucket<T extends { date: string }>(
 
   const bucketMap = new Map<string, { sum: number; count: number }>();
   const bucketOrder: string[] = [];
-  const bucketDateCounts = new Map<string, number>();
+  const bucketDates = new Map<string, Set<string>>();
 
   for (const point of data) {
     const key = dateToBucketKey(point.date, granularity);
@@ -69,15 +69,14 @@ function aggregateSumByBucket<T extends { date: string }>(
       bucketMap.set(key, { sum: v ?? 0, count: v != null ? 1 : 0 });
       bucketOrder.push(key);
     }
-    bucketDateCounts.set(key, (bucketDateCounts.get(key) ?? 0) + 1);
+    if (!bucketDates.has(key)) bucketDates.set(key, new Set());
+    bucketDates.get(key)!.add(point.date.slice(0, 10));
   }
 
-  const expectedDays = expectedDaysInBucket(granularity);
-
-  return bucketOrder.map((key, idx) => {
+  return bucketOrder.map((key) => {
     const bucket = bucketMap.get(key)!;
-    const daysPresent = bucketDateCounts.get(key) ?? 0;
-    const partial = idx === 0 && daysPresent < expectedDays;
+    const daysPresent = bucketDates.get(key)?.size ?? 0;
+    const partial = daysPresent < expectedDaysInBucket(granularity, key);
 
     return buildResult(
       key,
@@ -88,19 +87,23 @@ function aggregateSumByBucket<T extends { date: string }>(
   });
 }
 
-function expectedDaysInBucket(granularity: Granularity): number {
-  switch (granularity) {
-    case "weekly":
-      return 7;
-    case "monthly":
-      return 28;
-    case "quarterly":
-      return 89;
-    case "yearly":
-      return 365;
-    default:
-      return 1;
+function expectedDaysInBucket(granularity: Granularity, key: string): number {
+  if (granularity === "monthly") {
+    const [year, month] = key.split("-").map(Number);
+    return new Date(Date.UTC(year, month, 0)).getUTCDate();
   }
+  if (granularity === "quarterly") {
+    const match = key.match(/^Q([1-4]) (\d{4})$/);
+    if (!match) return 90;
+    const year = Number(match[2]);
+    const month = (Number(match[1]) - 1) * 3;
+    return (Date.UTC(year, month + 3, 1) - Date.UTC(year, month, 1)) / 86_400_000;
+  }
+  if (granularity === "yearly") {
+    const year = Number(key);
+    return (Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / 86_400_000;
+  }
+  return granularity === "weekly" ? 7 : 1;
 }
 
 /**
@@ -133,7 +136,7 @@ export function aggregateCumulativeSeries(
 
   const bucketMap = new Map<string, { date: string; value: number }>();
   const bucketOrder: string[] = [];
-  const bucketDateCounts = new Map<string, number>();
+  const bucketDates = new Map<string, Set<string>>();
 
   for (const point of data) {
     const key = dateToBucketKey(point.date, granularity);
@@ -141,17 +144,16 @@ export function aggregateCumulativeSeries(
       bucketMap.set(key, { date: key, value: point.value });
       bucketOrder.push(key);
     }
-    bucketDateCounts.set(key, (bucketDateCounts.get(key) ?? 0) + 1);
+    if (!bucketDates.has(key)) bucketDates.set(key, new Set());
+    bucketDates.get(key)!.add(point.date.slice(0, 10));
   }
 
-  const expected = expectedDaysInBucket(granularity);
-
-  return bucketOrder.map((key, idx) => {
+  return bucketOrder.map((key) => {
     const entry = bucketMap.get(key)!;
-    const daysPresent = bucketDateCounts.get(key) ?? 0;
+    const daysPresent = bucketDates.get(key)?.size ?? 0;
     return {
       ...entry,
-      _isPartial: idx === 0 && daysPresent < expected,
+      _isPartial: daysPresent < expectedDaysInBucket(granularity, key),
       _bucketDays: daysPresent,
     };
   });

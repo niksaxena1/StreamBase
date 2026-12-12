@@ -6,6 +6,7 @@ import { fetchAllPages } from "@/lib/library/paging";
 import { CollectorDefaultRedirect } from "./CollectorDefaultRedirect";
 import { cachedQueries, cachedQuery } from "@/lib/supabase/cache";
 import { dataDateFromRunDate, SOT_DATA_LAG_DAYS, addDaysISO } from "@/lib/sotDates";
+import { capCollectorRangeEnd, isCollectorRangeAfterEnd } from "./collectorsUtils";
 import { getRollbackDate, rollbackDataDateToRunDate } from "@/lib/rollback";
 import type {
   CollectorSeriesPoint,
@@ -226,9 +227,15 @@ export default async function CollectorsPage({
       ? addDaysIso(latestRunDate, -(rangeDays - 1))
       : null;
   // Use custom end date if provided, otherwise use latestRunDate
-  const rangeEnd = hasCustomRange ? addDaysISO(sp.end!, SOT_DATA_LAG_DAYS) : latestRunDate;
+  const requestedRangeEnd = hasCustomRange ? addDaysISO(sp.end!, SOT_DATA_LAG_DAYS) : latestRunDate;
+  const rangeEnd = latestRunDate
+    ? capCollectorRangeEnd(requestedRangeEnd, latestRunDate)
+    : null;
+  if (isCollectorRangeAfterEnd(rangeStart, rangeEnd)) {
+    return <div className="sb-card p-4 text-sm" style={{ color: "var(--sb-muted)" }}>No data in this date range.</div>;
+  }
   // Seed strict trailing MA7 lines with the six points before the visible range.
-  const comparisonRangeStart = rangeStart ? addDaysIso(rangeStart, -6) : rangeStart;
+  const comparisonRangeStart = rangeStart ? addDaysIso(rangeStart, -7) : rangeStart;
   // Daily charts need the day before the range (first delta) plus six more for a full trailing MA7 from day one.
   const seriesWarmStart = rangeStart ? addDaysIso(rangeStart, -7) : rangeStart;
 
@@ -539,6 +546,7 @@ export default async function CollectorsPage({
       allCollectorsSeries={allCollectorsSeries}
       allCollectorsAllTime={allCollectorsAllTime}
       latestDate={latestDataDate}
+      visibleStartDate={visibleStartDate}
       latestRunDate={latestRunDate}
     />
     </>
