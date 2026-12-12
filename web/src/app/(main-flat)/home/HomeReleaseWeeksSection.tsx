@@ -5,14 +5,13 @@ import { Fragment, useEffect, useMemo, useState, type KeyboardEvent } from "reac
 import { ChartCsvDownloadButton } from "@/components/charts/ChartCsvDownloadButton";
 import { EmptyState, GlassTable, TableCell, TableRow } from "@/components/ui/GlassTable";
 import { fetchApiJson } from "@/lib/api";
-import { formatInt } from "@/lib/format";
+import { formatDateISO, formatInt } from "@/lib/format";
 import { addDaysISO, dataDateFromRunDate } from "@/lib/sotDates";
 import { readStoredBool, writeStoredBool } from "@/lib/storage";
 import { ReleaseWeekCompetitorRows, type CompetitorLabelInfo } from "./ReleaseWeekCompetitorRows";
 import {
   groupCompetitorReleaseWeeks,
   groupReleaseWeeks,
-  prettyDate,
   releaseWeekStart,
   type CompetitorSummaryRow,
   type ReleaseBucket,
@@ -24,7 +23,7 @@ const KEY = "sb:home-release-weeks-open";
 const COMPARE_KEY = "sb:home-release-weeks-competitors";
 const PAGE = 50;
 type Payload = { runDate: string | null; tracks: ReleaseWeekTrack[]; competitorsAvailable?: boolean };
-type CompPayload = { runDate: string; labels: CompetitorLabelInfo[]; rows: CompetitorSummaryRow[] };
+type CompPayload = { runDate: string; labels: CompetitorLabelInfo[]; rows: CompetitorSummaryRow[] | null };
 type Tab = "ours" | "comps";
 
 /** Up to 4 overlapping covers of the group's biggest tracks (by this week's streams). */
@@ -62,7 +61,7 @@ export function weeksAgoLabel(friday: string, currentFriday: string): string {
 function bucketTitle(b: ReleaseBucket, currentFriday: string | null) {
   if (b.kind !== "week") return <span className="font-semibold">{b.label}</span>;
   const ago = currentFriday ? weeksAgoLabel(b.sortDate, currentFriday) : null;
-  const rest = b.label.replace(/^Week of /, "");
+  const rest = formatDateISO(b.sortDate);
   const year = rest.slice(-4);
   return (
     <span className="whitespace-nowrap">
@@ -117,44 +116,56 @@ export function HomeReleaseWeeksSection() {
   useEffect(() => { if (ready) writeStoredBool(KEY, open); }, [ready, open]);
   useEffect(() => { if (ready) writeStoredBool(COMPARE_KEY, compare); }, [ready, compare]);
   useEffect(() => {
-    if (!ready || !open || payload) return;
+    if (!ready || !open) return;
     let active = true;
     fetchApiJson<Payload>("/api/home/release-weeks")
-      .then((data) => { if (active) setPayload(data); })
+      .then((data) => { if (active) { setPayload(data); setError(null); } })
       .catch((e) => { if (active) setError(e instanceof Error ? e.message : "Failed to load release weeks"); });
     return () => { active = false; };
-  }, [ready, open, payload, attempt]);
+  }, [ready, open, attempt]);
 
   const canCompare = Boolean(payload?.competitorsAvailable);
   const compareOn = compare && canCompare;
   const runDate = payload?.runDate ?? null;
   useEffect(() => {
-    if (!open || !compareOn || !runDate || comp) return;
+    if (!open || !compareOn || !runDate) return;
     let active = true;
-    fetchApiJson<CompPayload>(`/api/home/release-weeks/competitors?run_date=${runDate}`)
-      .then((data) => { if (active) setComp(data); })
-      .catch((e) => { if (active) setCompError(e instanceof Error ? e.message : "Failed to load competitors"); });
-    return () => { active = false; };
-  }, [open, compareOn, runDate, comp, compAttempt]);
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const load = () => fetchApiJson<CompPayload>(`/api/home/release-weeks/competitors?run_date=${runDate}`)
+      .then((data) => {
+        if (!active) return;
+        setComp(data);
+        setCompError(null);
+        if (data.rows === null) retry = setTimeout(load, 60_000);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setComp(null);
+        setCompError(e instanceof Error ? e.message : "Failed to load competitors");
+      });
+    void load();
+    return () => { active = false; clearTimeout(retry); };
+  }, [open, compareOn, runDate, compAttempt]);
 
   const end = runDate ? dataDateFromRunDate(runDate) : null;
   const grouped = useMemo(() => (payload && end ? groupReleaseWeeks(payload.tracks, end) : null), [payload, end]);
-  const compBuckets = useMemo(() => (comp && end ? groupCompetitorReleaseWeeks(comp.rows, end) : null), [comp, end]);
-  const compTotal = useMemo(() => (comp ? groupCompetitorReleaseWeeks(comp.rows.map((r) => ({ ...r, release_date: null })), end ?? "2000-01-01").get("unknown") : undefined), [comp, end]);
+  const compRows = comp?.runDate === runDate ? comp.rows : undefined;
+  const compBuckets = useMemo(() => (compRows && end ? groupCompetitorReleaseWeeks(compRows, end) : null), [compRows, end]);
+  const compTotal = useMemo(() => (compRows && end ? groupCompetitorReleaseWeeks(compRows.map((r) => ({ ...r, release_date: null })), end).get("unknown") : undefined), [compRows, end]);
   const labelInfo = useMemo(() => new Map((comp?.labels ?? []).map((l) => [l.label_key, l])), [comp]);
   const currentFriday = end ? releaseWeekStart(end) : null;
   const totals = grouped?.buckets.reduce(
-    (acc, b) => ({ prev: acc.prev + b.prev, cur: acc.cur + b.cur, count: acc.count + b.trackCount }),
-    { prev: 0, cur: 0, count: 0 },
+    (acc, b) => ({ prev: acc.prev + b.prev, cur: acc.cur + b.cur, count: acc.count + b.trackCount, leftOut: acc.leftOut + b.leftOut, incomplete: acc.incomplete && b.incomplete }),
+    { prev: 0, cur: 0, count: 0, leftOut: 0, incomplete: true },
   );
-  const totalPct = totals && totals.prev ? (totals.cur - totals.prev) / totals.prev : null;
+  const totalPct = totals && !totals.incomplete && totals.prev ? (totals.cur - totals.prev) / totals.prev : null;
   const subtitle = end
-    ? `This week ${prettyDate(addDaysISO(end, -6), { weekday: true, year: false })} – ${prettyDate(end, { weekday: true, year: false })} · last week ${prettyDate(addDaysISO(end, -13), { weekday: true, year: false })} – ${prettyDate(addDaysISO(end, -7), { weekday: true, year: false })}`
+    ? `This week ${formatDateISO(addDaysISO(end, -6))} – ${formatDateISO(end)} · last week ${formatDateISO(addDaysISO(end, -13))} – ${formatDateISO(addDaysISO(end, -7))}`
     : "This 7 days vs last 7 days, grouped by release week (Fri–Thu)";
 
   const pad = compareOn ? 2 : 0;
   const cols = 6 + pad;
-  const compLoading = compareOn && !comp && !compError;
+  const compLoading = compareOn && compRows === undefined && !compError;
 
   const toggle = (key: string) => {
     setSelected((s) => (s === key ? null : key));
@@ -223,12 +234,12 @@ export function HomeReleaseWeeksSection() {
                 rows={grouped.buckets.map((b) => {
                   const c = compBuckets?.get(b.key);
                   return {
-                    Released: b.label,
+                    Released: b.kind === "week" ? `Week of ${formatDateISO(b.sortDate)}` : b.label,
                     Tracks: b.trackCount,
-                    "Last 7 days": b.prev,
-                    "This 7 days": b.cur,
-                    Change: b.change,
-                    "%": b.pct == null ? "new" : Number((b.pct * 100).toFixed(1)),
+                    "Last 7 days": b.incomplete ? "" : b.prev,
+                    "This 7 days": b.incomplete ? "" : b.cur,
+                    Change: b.incomplete ? "" : b.change,
+                    "%": b.incomplete ? "" : b.pct == null ? "new" : Number((b.pct * 100).toFixed(1)),
                     ...(compareOn && compBuckets
                       ? {
                           "Competitor median %": c?.medianPct == null ? "" : Number((c.medianPct * 100).toFixed(1)),
@@ -265,6 +276,14 @@ export function HomeReleaseWeeksSection() {
                   <button type="button" className="underline" onClick={() => { setCompError(null); setCompAttempt((n) => n + 1); }}>
                     Retry
                   </button>
+                </div>
+              ) : null}
+              {compareOn && compRows === null ? (
+                <div className="mb-2 text-xs" role="status">Comparison pending. Both catalogs need finished data.</div>
+              ) : null}
+              {totals && totals.leftOut > 0 ? (
+                <div className="mb-2 text-xs opacity-70">
+                  {formatInt(totals.leftOut)} {totals.leftOut === 1 ? "track is" : "tracks are"} left out of the totals because {totals.leftOut === 1 ? "it has" : "they have"} no full two weeks of data.
                 </div>
               ) : null}
               <GlassTable
@@ -313,9 +332,9 @@ export function HomeReleaseWeeksSection() {
                           </div>
                         </TableCell>
                         <TableCell numeric className={`opacity-60 ${num}`}>{formatInt(b.trackCount)}</TableCell>
-                        <TableCell numeric className={`opacity-70 ${num}`}>{formatInt(b.prev)}</TableCell>
-                        <TableCell numeric className={`font-medium ${num}`}>{formatInt(b.cur)}</TableCell>
-                        <TableCell numeric className={`font-semibold ${num}`} style={{ color: tone(b.pct) }}>{changeText(b.change)}</TableCell>
+                        <TableCell numeric className={`opacity-70 ${num}`}>{b.incomplete ? "—" : formatInt(b.prev)}</TableCell>
+                        <TableCell numeric className={`font-medium ${num}`}>{b.incomplete ? "—" : formatInt(b.cur)}</TableCell>
+                        <TableCell numeric className={`font-semibold ${num}`} style={{ color: tone(b.pct) }}>{b.incomplete ? "Incomplete data" : changeText(b.change)}</TableCell>
                         <TableCell numeric><PctPill pct={b.pct} /></TableCell>
                         {compareOn ? compCells(c?.medianPct, c?.labels.length, b.pct) : null}
                       </TableRow>
@@ -338,7 +357,13 @@ export function HomeReleaseWeeksSection() {
                           <ReleaseWeekCompetitorRows runDate={runDate} bucket={b} comp={c} labels={labelInfo} padCells={pad} />
                         ) : (
                           <TableRow className={childRowClass}>
-                            <TableCell colSpan={cols}><div className="ml-5 h-8 animate-pulse rounded-md bg-black/5 dark:bg-white/10" aria-label="Loading competitors" /></TableCell>
+                            <TableCell colSpan={cols}>
+                              {compLoading ? (
+                                <div className="ml-5 h-8 animate-pulse rounded-md bg-black/5 dark:bg-white/10" aria-label="Loading competitors" />
+                              ) : (
+                                <span className="pl-5 text-xs">{compError ? "Could not load competitors." : "Comparison pending."}</span>
+                              )}
+                            </TableCell>
                           </TableRow>
                         )
                       ) : null}
@@ -362,9 +387,9 @@ export function HomeReleaseWeeksSection() {
                   <TableRow className="border-t-2" style={{ borderColor: "var(--sb-border)" }}>
                     <TableCell><span className="pl-6 font-bold">Total</span></TableCell>
                     <TableCell numeric className={`font-semibold ${num}`}>{formatInt(totals.count)}</TableCell>
-                    <TableCell numeric className={`font-semibold opacity-80 ${num}`}>{formatInt(totals.prev)}</TableCell>
-                    <TableCell numeric className={`font-bold ${num}`}>{formatInt(totals.cur)}</TableCell>
-                    <TableCell numeric className={`font-bold ${num}`} style={{ color: tone(totalPct) }}>{changeText(totals.cur - totals.prev)}</TableCell>
+                    <TableCell numeric className={`font-semibold opacity-80 ${num}`}>{totals.incomplete ? "—" : formatInt(totals.prev)}</TableCell>
+                    <TableCell numeric className={`font-bold ${num}`}>{totals.incomplete ? "—" : formatInt(totals.cur)}</TableCell>
+                    <TableCell numeric className={`font-bold ${num}`} style={{ color: tone(totalPct) }}>{totals.incomplete ? "Incomplete data" : changeText(totals.cur - totals.prev)}</TableCell>
                     <TableCell numeric><PctPill pct={totalPct} /></TableCell>
                     {compareOn ? compCells(compTotal?.medianPct, compTotal?.labels.length, totalPct) : null}
                   </TableRow>
@@ -398,7 +423,7 @@ export function HomeReleaseWeeksSection() {
                           <span className="ml-1.5 font-mono text-[10px] opacity-40">{track.isrc}</span>
                         </div>
                         <span className={`font-semibold ${num}`} style={{ color: "var(--sb-negative, var(--sb-error))" }}>{formatInt(drop)}</span>
-                        <span className="w-14 text-right opacity-50">{dataDate ? prettyDate(dataDate, { year: false }) : ""}</span>
+                        <span className="w-24 text-right opacity-50">{dataDate ? formatDateISO(dataDate) : ""}</span>
                       </div>
                     ))}
                   </div>

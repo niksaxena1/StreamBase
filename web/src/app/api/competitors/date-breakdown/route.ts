@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
 
 import { supabaseServer } from "@/lib/supabase/server";
@@ -107,8 +108,7 @@ export async function POST(req: NextRequest) {
 
   const [
     { data: seriesRaw, error: seriesError },
-    { data: gainersRaw, error: gainersError },
-    { data: losersRaw, error: losersError },
+    { data: moversRaw, error: moversError },
     { data: membershipsRaw, error: membershipsError },
   ] =
     await Promise.all([
@@ -116,15 +116,9 @@ export async function POST(req: NextRequest) {
         p_start_date: runDateStart,
         p_end_date: runDate,
       }),
-      comp.rpc("label_top_tracks_daily", {
+      (svc as SupabaseClient).schema("competitor").rpc("label_top_tracks_daily_by_label", {
         p_run_date: runDate,
-        p_limit: 500,
-        p_direction: "gainers",
-      }),
-      comp.rpc("label_top_tracks_daily", {
-        p_run_date: runDate,
-        p_limit: 500,
-        p_direction: "losers",
+        p_label_keys: labelKeys,
       }),
       (async () => {
         const rows: Array<Record<string, unknown>> = [];
@@ -169,8 +163,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (statsError) return apiJsonErr(statsError.message, 500);
-  if (gainersError) return apiJsonErr(gainersError.message, 500);
-  if (losersError) return apiJsonErr(losersError.message, 500);
+  if (moversError) return apiJsonErr(moversError.message, 500);
   if (membershipsError) return apiJsonErr(membershipsError.message, 500);
 
   const aggByLabelDataDate = new Map<string, Map<string, number>>();
@@ -189,21 +182,16 @@ export async function POST(req: NextRequest) {
     album_image_url: string | null;
     artist_names: string[] | null;
     artist_ids: string[] | null;
-    label_keys: string[] | null;
+    label_key: string;
     daily_delta: number;
     total: number;
   };
 
   const moversByLabel = new Map<string, MoverRow[]>();
-  const moverRows = [...((gainersRaw ?? []) as MoverRow[]), ...((losersRaw ?? []) as MoverRow[])];
-  for (const raw of moverRows) {
-    const keys = raw.label_keys ?? [];
-    for (const labelKey of keys) {
-      if (!labelKeys.includes(labelKey)) continue;
-      const arr = moversByLabel.get(labelKey) ?? [];
-      arr.push(raw);
-      moversByLabel.set(labelKey, arr);
-    }
+  for (const row of (moversRaw ?? []) as MoverRow[]) {
+    const rows = moversByLabel.get(row.label_key) ?? [];
+    rows.push(row);
+    moversByLabel.set(row.label_key, rows);
   }
 
   const membershipRows = (membershipsRaw ?? []) as Array<{
@@ -265,16 +253,7 @@ export async function POST(req: NextRequest) {
       const avg7 = prior7DayAverageDaily(byDataDate, dataDate);
       const deltaPct = avg7 > 0 ? ((dailyStreams - avg7) / avg7) * 100 : null;
 
-      const uniqueMovers = new Map<string, MoverRow>();
-      for (const mover of moversByLabel.get(labelKey) ?? []) {
-        const existing = uniqueMovers.get(mover.isrc);
-        if (!existing || Math.abs(Number(mover.daily_delta ?? 0)) > Math.abs(Number(existing.daily_delta ?? 0))) {
-          uniqueMovers.set(mover.isrc, mover);
-        }
-      }
-      const topTracks: TrackInfo[] = [...uniqueMovers.values()]
-        .sort((a, b) => Math.abs(Number(b.daily_delta ?? 0)) - Math.abs(Number(a.daily_delta ?? 0)))
-        .slice(0, 12)
+      const topTracks: TrackInfo[] = (moversByLabel.get(labelKey) ?? [])
         .map((t) => ({
           isrc: String(t.isrc ?? ""),
           name: t.name ?? null,

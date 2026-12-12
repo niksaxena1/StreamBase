@@ -110,9 +110,9 @@ export function ReleaseWeekCompetitorRows({
                 </div>
               </TableCell>
               <TableCell numeric className={`opacity-60 ${num}`}>{formatInt(l.tracks)}</TableCell>
-              <TableCell numeric className={`opacity-70 ${num}`}>{formatInt(l.prev)}</TableCell>
-              <TableCell numeric className={`font-medium ${num}`}>{formatInt(l.cur)}</TableCell>
-              <TableCell numeric className={`font-semibold ${num}`} style={{ color: tone(l.pct) }}>{changeText(l.change)}</TableCell>
+              <TableCell numeric className={`opacity-70 ${num}`}>{l.incomplete ? "—" : formatInt(l.prev)}</TableCell>
+              <TableCell numeric className={`font-medium ${num}`}>{l.incomplete ? "—" : formatInt(l.cur)}</TableCell>
+              <TableCell numeric className={`font-semibold ${num}`} style={{ color: tone(l.pct) }}>{l.incomplete ? "Incomplete data" : changeText(l.change)}</TableCell>
               <TableCell numeric>{l.prev === 0 && l.cur === 0 ? <span className="text-[11px] opacity-30">—</span> : <PctPill pct={l.pct} />}</TableCell>
               <PadCells count={padCells} />
             </TableRow>

@@ -106,7 +106,9 @@ Competitive intelligence cockpit. Use it to answer:
 
 - **Overview:** Who leads today, who is accelerating, and how rank changes over the latest 30 data dates.
 - **Compare:** Absolute, indexed, per-track, and median-growth benchmarks against the own catalog, plus selected-label stream share. Clicking a daily comparison point opens an additive variance waterfall and signed track drivers.
-- **Movement:** Latest movers, membership churn, and a 30-day roster-flow diagram. Cross-label flows are inferred only when a label exit and another label entry for the same ISRC occur within three days; unmatched events remain attached to `Outside tracked set`.
+- **Movement:** Latest movers, membership churn, and a 30-day roster-flow diagram. Cross-label flows are inferred only when a label exit and another label entry for the same ISRC occur within three days; unmatched events remain attached to `Outside tracked set`. Churn covers exactly the selected number of run dates. The removal date is the day after the last active membership date.
+- **Home comparison:** Release-week comparisons wait for both catalogs to finish the same run date. A missing counter at a week boundary can leave the comparison incomplete.
+- **Compact history:** Competitor raw snapshot revenue uses the fixed storage rate of $0.002 per stream. Playlist estimates retain the configured payout rate. Monthly packing normalizes older raw snapshot estimates to the storage rate before validating the compact representation.
 - **Catalog intelligence:** Current artist position, artist momentum, release cohorts, and track/artist overlap. Artist and cohort aggregations de-duplicate ISRCs that are present under multiple competitor labels.
 - **Data health:** Ingestion success, label-day coverage, anomalous daily values, override dates, and recent warnings. Override counts are read-only diagnostics from `competitor.track_daily_stream_overrides`; raw snapshots are never changed by the workspace.
 

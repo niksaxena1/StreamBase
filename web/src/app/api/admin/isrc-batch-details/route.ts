@@ -1,3 +1,4 @@
+import { requireData } from "@/lib/supabase/requireData";
 import { recentStreamFloor } from "@/lib/streamHistoryBounds";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
@@ -49,44 +50,6 @@ async function getLatestTwoStreamDatesOwn(
 
     if (error) {
       console.error("isrc-batch-details: stream dates", error);
-      break;
-    }
-    const rows = data ?? [];
-    if (!rows.length) break;
-
-    for (const r of rows) {
-      const d = r.date as string;
-      if (!seen.has(d)) {
-        seen.add(d);
-        dates.push(d);
-        if (dates.length >= 2) break;
-      }
-    }
-    if (rows.length < pageSize) break;
-    offset += pageSize;
-  }
-
-  return { latest: dates[0] ?? null, previous: dates[1] ?? null };
-}
-
-async function getLatestTwoStreamDatesCompetitor(
-  comp: ReturnType<ReturnType<typeof supabaseService>["schema"]>,
-): Promise<{ latest: string | null; previous: string | null }> {
-  const dates: string[] = [];
-  const seen = new Set<string>();
-  let offset = 0;
-  const pageSize = 1000;
-  const maxScan = 25000;
-
-  while (dates.length < 2 && offset < maxScan) {
-    const { data, error } = await comp
-      .from("track_daily_streams")
-      .select("date")
-      .order("date", { ascending: false })
-      .range(offset, offset + pageSize - 1);
-
-    if (error) {
-      console.error("isrc-batch-details: competitor stream dates", error);
       break;
     }
     const rows = data ?? [];
@@ -206,24 +169,20 @@ async function buildCompetitorIsrcBatchDetails(
   const artistImageById = new Map<string, string | null>();
   if (allArtistIds.size > 0) {
     for (const part of chunk([...allArtistIds], 200)) {
-      const { data: imgRows, error: imgErr } = await svc
+      const imgRows = requireData(await svc
         .from("spotify_artist_images")
         .select("artist_id,image_url")
-        .in("artist_id", part);
-      if (imgErr) {
-        console.error("isrc-batch-details: competitor artist images", imgErr);
-        break;
-      }
+        .in("artist_id", part), "competitor artist images");
       for (const row of (imgRows ?? []) as Array<{ artist_id: string; image_url: string | null }>) {
         artistImageById.set(String(row.artist_id), row.image_url ?? null);
       }
     }
   }
 
-  const { data: competitorPlaylistRows } = await comp
+  const competitorPlaylistRows = requireData(await comp
     .from("playlists")
     .select("playlist_key,display_name,spotify_playlist_image_url,label_key")
-    .eq("is_active", true);
+    .eq("is_active", true), "competitor playlists");
 
   const playlistRows = (competitorPlaylistRows ?? []) as Array<{
     playlist_key: string;
@@ -249,18 +208,13 @@ async function buildCompetitorIsrcBatchDetails(
     for (const isrcChunk of chunk(isrcs, 200)) {
       let mFrom = 0;
       while (true) {
-        const { data: page, error: memErr } = await comp
+        const page = requireData(await comp
           .from("playlist_memberships")
           .select("isrc,playlist_key,valid_to")
           .in("playlist_key", playlistKeys)
           .in("isrc", isrcChunk)
           .or(`valid_to.is.null,valid_to.gte.${todayDate}`)
-          .range(mFrom, mFrom + MEMBERSHIP_PAGE - 1);
-
-        if (memErr) {
-          console.error("isrc-batch-details: competitor memberships", memErr);
-          break;
-        }
+          .range(mFrom, mFrom + MEMBERSHIP_PAGE - 1), "competitor memberships");
         const rows = (page ?? []) as Array<{ isrc: string; playlist_key: string }>;
         membershipRows.push(...rows);
         if (rows.length < MEMBERSHIP_PAGE) break;
@@ -283,23 +237,21 @@ async function buildCompetitorIsrcBatchDetails(
     }
   }
 
-  const { latest, previous } = await getLatestTwoStreamDatesCompetitor(comp);
+  const latest = requireData(await comp.rpc("effective_latest_date"), "competitor stream date");
+  const previous = latest
+    ? requireData(await comp.rpc("effective_previous_date", { p_before: latest }), "competitor stream baseline")
+    : null;
   const latestStreams = new Map<string, number>();
   const previousStreams = new Map<string, number>();
 
   if (latest && isrcs.length) {
     const dates = previous ? [latest, previous] : [latest];
     for (const isrcChunk of chunk(isrcs, 150)) {
-      const { data: streamPage, error: streamErr } = await comp
-        .from("track_daily_streams")
+      const streamPage = requireData(await comp
+        .from("track_daily_streams_effective_hot")
         .select("date,isrc,streams_cumulative")
         .in("isrc", isrcChunk)
-        .in("date", dates);
-
-      if (streamErr) {
-        console.error("isrc-batch-details: competitor streams", streamErr);
-        break;
-      }
+        .in("date", dates), "competitor stream counters");
       for (const row of streamPage ?? []) {
         const isrc = row.isrc as string;
         const date = row.date as string;

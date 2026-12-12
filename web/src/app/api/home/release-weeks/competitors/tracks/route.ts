@@ -5,6 +5,7 @@ import { CACHE_TTL_24H } from "@/lib/constants";
 import { logError } from "@/lib/logger";
 import { getRequestAppContext } from "@/lib/requestAppContext.server";
 import { cachedQuery } from "@/lib/supabase/cache";
+import { requireData } from "@/lib/supabase/requireData";
 import type { ReleaseWeekTrack } from "@/app/(main-flat)/home/releaseWeeks";
 import { canCompareCompetitorReleaseWeeks } from "../shared";
 
@@ -30,6 +31,9 @@ export async function GET(request: NextRequest) {
 
     // The generated database types predate this RPC.
     const comp = (svc as SupabaseClient).schema("competitor");
+    const run = requireData(await comp.from("ingestion_runs").select("finished_at")
+      .eq("run_date", runDate).eq("status", "success").maybeSingle(), "competitor run");
+    if (!run?.finished_at) return apiJsonErr("Competitor data is still pending.", 409);
     const res = await cachedQuery<Omit<ReleaseWeekTrack, "run_date" | "reset_run_date">[]>(
       async () => {
         const { data, error } = await comp.rpc("release_week_tracks", {
@@ -41,7 +45,7 @@ export async function GET(request: NextRequest) {
         });
         return { data: (data ?? []) as Omit<ReleaseWeekTrack, "run_date" | "reset_run_date">[], error };
       },
-      `home-release-weeks-competitor-tracks|date:${runDate}|label:${label}|from:${from ?? "none"}|to:${to ?? "none"}`,
+      `home-release-weeks-competitor-tracks-v2|date:${runDate}|finished:${run.finished_at}|label:${label}|from:${from ?? "none"}|to:${to ?? "none"}`,
       CACHE_TTL_24H,
     );
     if (res.error) throw res.error;
