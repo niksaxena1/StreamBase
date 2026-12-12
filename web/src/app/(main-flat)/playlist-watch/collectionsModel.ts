@@ -181,8 +181,8 @@ export function statusMapForSelection(
 }
 
 /** The status switch only applies to All and collection chips. */
-export function effectiveStatusFilter(status: StatusFilter, selection: CollectionSelection): StatusFilter {
-  return selection === COLLECTION_UNASSIGNED ? "all" : status;
+export function effectiveStatusFilter(status: StatusFilter, selection: CollectionSelection, hasCollections = true): StatusFilter {
+  return !hasCollections || selection === COLLECTION_UNASSIGNED ? "all" : status;
 }
 
 /** Keeps rows whose scoped status matches; "all" keeps everything (also rows with no status). */

@@ -5,6 +5,7 @@ import { Check, User, Music } from "lucide-react";
 import { formatInt } from "@/lib/format";
 import { foldForSearch } from "@/lib/searchFold";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
+import { exactComboboxOption } from "./comboboxModel";
 
 export type ComboboxOption = {
   value: string;
@@ -23,6 +24,7 @@ export function Combobox(props: {
   className?: string;
   imageShape?: "circle" | "square";
   showThumbnails?: boolean;
+  clearOnUnmatched?: boolean;
 }) {
   const listId = useId();
   const selectedLabel =
@@ -58,9 +60,7 @@ export function Combobox(props: {
   }, [open, props.options, query, selectedLabel]);
 
   function commitIfExact() {
-    const q = foldForSearch(query);
-    if (!q) return;
-    const exact = props.options.find((o) => foldForSearch(o.label) === q);
+    const exact = exactComboboxOption(props.options, query);
     if (exact) props.onChange(exact.value);
   }
 
@@ -86,10 +86,23 @@ export function Combobox(props: {
         }}
         onBlur={() => {
           setOpen(false);
-          if (!query.trim() && selectedLabel.trim()) setQuery(selectedLabel);
+          const exact = exactComboboxOption(props.options, query);
+          if (exact) {
+            props.onChange(exact.value);
+            setQuery(exact.label);
+          } else if (props.clearOnUnmatched) {
+            props.onChange("");
+            setQuery("");
+          } else {
+            setQuery(selectedLabel);
+          }
         }}
         onChange={(e) => {
-          setQuery(e.target.value);
+          const nextQuery = e.target.value;
+          setQuery(nextQuery);
+          if (props.clearOnUnmatched) {
+            props.onChange(exactComboboxOption(props.options, nextQuery)?.value ?? "");
+          }
           setOpen(true);
         }}
         onKeyDown={(e) => {

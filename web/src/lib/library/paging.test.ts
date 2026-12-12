@@ -147,6 +147,13 @@ describe("fetchAllPages", () => {
       [20, 29],
     ]);
   });
+
+  it("fails instead of returning a prefix when the configured page ceiling is reached", async () => {
+    const { fetchPage } = source(20);
+    await expect(fetchAllPages(fetchPage, 10, 2)).rejects.toThrow("Page limit reached before all rows were loaded");
+    const short = source(5);
+    await expect(fetchAllPages(short.fetchPage, 10, 1)).resolves.toHaveLength(5);
+  });
 });
 
 describe("fetchPagesUpTo", () => {

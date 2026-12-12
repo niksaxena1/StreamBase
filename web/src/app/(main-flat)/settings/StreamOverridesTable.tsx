@@ -431,6 +431,7 @@ interface StreamOverridesTableDownloadButtonProps {
   overrides: StreamOverride[];
   tracks: Track[];
   onDownload?: () => void;
+  disabled?: boolean;
 }
 
 export function StreamOverridesTableDownloadButton(props: StreamOverridesTableDownloadButtonProps) {
@@ -469,7 +470,7 @@ export function StreamOverridesTableDownloadButton(props: StreamOverridesTableDo
     <IconButton
       type="button"
       onClick={handleClick}
-      disabled={!props.overrides || props.overrides.length === 0}
+      disabled={props.disabled || !props.overrides || props.overrides.length === 0}
       title="Download stream overrides as CSV"
       aria-label="Download stream overrides as CSV"
       variant="ghost"

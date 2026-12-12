@@ -1,6 +1,8 @@
 import { CACHE_TTL_1H } from "@/lib/constants";
 import { cachedQuery } from "@/lib/supabase/cache";
 import { supabaseService } from "@/lib/supabase/service";
+import { fetchAllPages } from "@/lib/library/paging";
+import { fetchAllSettingsStreamOverrides, type SettingsStreamOverrideRow } from "./streamOverridesPaging";
 
 export type SettingsTrackRow = {
   isrc: string;
@@ -17,6 +19,7 @@ export type OverrideSuggestion = {
 };
 
 export type SettingsHeavyData = {
+  loadError: string | null;
   allTracks: SettingsTrackRow[];
   unenrichedTracks: SettingsTrackRow[];
   overrideSuggestions: OverrideSuggestion[];
@@ -41,56 +44,27 @@ export type SettingsHeavyData = {
     note: string | null;
     created_at: string | null;
   }>;
-  streamOverrides: Array<{
-    id: number;
-    date: string;
-    isrc: string;
-    streams_cumulative_override: number;
-    note: string | null;
-    created_by: string | null;
-    created_at: string | null;
-  }>;
+  streamOverrides: SettingsStreamOverrideRow[];
+  streamOverridesError: string | null;
 };
 
 async function fetchAllTracks(svc: ReturnType<typeof supabaseService>) {
-  const allTracks: SettingsTrackRow[] = [];
-  const pageSize = 1000;
-  const hardCap = 20_000;
-  let from = 0;
-  while (from < hardCap) {
-    const to = from + pageSize - 1;
-    const { data, error } = await svc
+  return (await fetchAllPages((from, to) => svc
       .from("tracks")
       .select("isrc,name,spotify_album_image_url,spotify_artist_names")
       .order("last_seen", { ascending: false })
-      .range(from, to);
-    if (error || !data || data.length === 0) break;
-    allTracks.push(...(data as SettingsTrackRow[]));
-    if (data.length < pageSize) break;
-    from += pageSize;
-  }
-  return allTracks;
+      .order("isrc", { ascending: true })
+      .range(from, to), 1000, 1000)) as SettingsTrackRow[];
 }
 
 async function fetchUnenrichedTracks(svc: ReturnType<typeof supabaseService>) {
-  const rows: SettingsTrackRow[] = [];
-  const pageSize = 1000;
-  const hardCap = 10_000;
-  let from = 0;
-  while (from < hardCap) {
-    const to = from + pageSize - 1;
-    const { data, error } = await svc
+  return (await fetchAllPages((from, to) => svc
       .from("tracks")
       .select("isrc,name,spotify_album_image_url,spotify_artist_names")
       .is("spotify_artist_ids", null)
       .order("last_seen", { ascending: false })
-      .range(from, to);
-    if (error || !data || data.length === 0) break;
-    rows.push(...(data as SettingsTrackRow[]));
-    if (data.length < pageSize) break;
-    from += pageSize;
-  }
-  return rows;
+      .order("isrc", { ascending: true })
+      .range(from, to), 1000, 1000)) as SettingsTrackRow[];
 }
 
 async function fetchOverrideSuggestions(svc: ReturnType<typeof supabaseService>, latestRunDate: string | null) {
@@ -103,7 +77,7 @@ async function fetchOverrideSuggestions(svc: ReturnType<typeof supabaseService>,
     .in("code", ["catalog_streams_missing_prev_nonzero", "catalog_missing_stream_snapshots"])
     .limit(50);
 
-  if (error) return [] as OverrideSuggestion[];
+  if (error) throw new Error(error.message);
 
   const byIsrc = new Map<string, OverrideSuggestion>();
   for (const w of (warnRows ?? []) as Array<Record<string, unknown>>) {
@@ -155,73 +129,50 @@ export async function loadSettingsHeavyData(latestRunDate: string | null): Promi
       let enrichmentExclusions: SettingsHeavyData["enrichmentExclusions"] = [];
       let staleExclusions: SettingsHeavyData["staleExclusions"] = [];
 
-      try {
+      {
         const { data: exRows, error: exErr } = await svc
           .from("health_warning_exclusions")
           .select("id,playlist_key,isrc,note,created_at")
           .eq("code", exclusionCode)
           .order("created_at", { ascending: false })
           .limit(500);
-        if (!exErr) exclusions = (exRows ?? []) as SettingsHeavyData["exclusions"];
-      } catch {
-        // ignore
+        if (exErr) throw new Error(exErr.message);
+        exclusions = (exRows ?? []) as SettingsHeavyData["exclusions"];
       }
 
-      try {
+      {
         const { data: exRows, error: exErr } = await svc
           .from("health_warning_exclusions")
           .select("id,playlist_key,isrc,note,created_at")
           .eq("code", enrichmentExclusionCode)
           .order("created_at", { ascending: false })
           .limit(500);
-        if (!exErr) enrichmentExclusions = (exRows ?? []) as SettingsHeavyData["enrichmentExclusions"];
-      } catch {
-        // ignore
+        if (exErr) throw new Error(exErr.message);
+        enrichmentExclusions = (exRows ?? []) as SettingsHeavyData["enrichmentExclusions"];
       }
 
-      try {
+      {
         const { data: exRows, error: exErr } = await svc
           .from("health_warning_exclusions")
           .select("id,playlist_key,isrc,note,created_at")
           .eq("code", staleExclusionCode)
           .order("created_at", { ascending: false })
           .limit(500);
-        if (!exErr) staleExclusions = (exRows ?? []) as SettingsHeavyData["staleExclusions"];
-      } catch {
-        // ignore
-      }
-
-      const streamOverrides: SettingsHeavyData["streamOverrides"] = [];
-      try {
-        const pageSize = 1000;
-        const hardCap = 50_000;
-        let from = 0;
-        while (from < hardCap) {
-          const to = from + pageSize - 1;
-          const { data: rows, error } = await svc
-            .from("track_daily_stream_overrides")
-            .select("id,date,isrc,streams_cumulative_override,note,created_by,created_at")
-            .order("date", { ascending: false })
-            .order("created_at", { ascending: false })
-            .range(from, to);
-          if (error || !rows || rows.length === 0) break;
-          streamOverrides.push(...(rows as SettingsHeavyData["streamOverrides"]));
-          if (rows.length < pageSize) break;
-          from += pageSize;
-        }
-      } catch {
-        // ignore
+        if (exErr) throw new Error(exErr.message);
+        staleExclusions = (exRows ?? []) as SettingsHeavyData["staleExclusions"];
       }
 
       return {
         data: {
+          loadError: null,
           allTracks,
           unenrichedTracks,
           overrideSuggestions,
           exclusions,
           enrichmentExclusions,
           staleExclusions,
-          streamOverrides,
+          streamOverrides: [],
+          streamOverridesError: null,
         },
         error: null,
       };
@@ -230,8 +181,21 @@ export async function loadSettingsHeavyData(latestRunDate: string | null): Promi
     CACHE_TTL_1H,
   );
 
-  return (
-    cached.data ?? {
+  const overrides = await cachedQuery(async () => {
+    const svc = supabaseService();
+    const rows = await fetchAllSettingsStreamOverrides((from, to) => svc
+      .from("track_daily_stream_overrides")
+      .select("id,date,isrc,streams_cumulative_override,note,created_by,created_at")
+      .order("date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to));
+    return { data: rows as SettingsHeavyData["streamOverrides"], error: null };
+  }, `settings-heavy-overrides-${latestRunDate ?? "none"}`, CACHE_TTL_1H);
+
+  return {
+    loadError: cached.error?.message ?? null,
+    ...(cached.data ?? {
       allTracks: [],
       unenrichedTracks: [],
       overrideSuggestions: [],
@@ -239,6 +203,9 @@ export async function loadSettingsHeavyData(latestRunDate: string | null): Promi
       enrichmentExclusions: [],
       staleExclusions: [],
       streamOverrides: [],
-    }
-  );
+      streamOverridesError: null,
+    }),
+    streamOverrides: (overrides.data ?? []) as SettingsHeavyData["streamOverrides"],
+    streamOverridesError: overrides.error?.message ?? null,
+  };
 }

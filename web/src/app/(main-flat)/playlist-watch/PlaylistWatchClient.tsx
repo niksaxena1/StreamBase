@@ -14,6 +14,7 @@ import { showToast } from "@/lib/toast";
 import { formatTooltipDateDaily } from "@/components/charts/chartUtils";
 import { buildAlertPreview } from "@/lib/playlistWatch/alertPreview";
 import { CollectionMembershipModal, CollectionsManagerModal, ColorDot } from "./CollectionsDialogs";
+import { applyBulkUpdates } from "./bulkUpdatesModel";
 import { CollectionAnalytics, CollectionChips, StatusSwitch } from "./CollectionsSection";
 import { COLLECTION_ALL, collectionUrlValue, effectiveStatusFilter, normalizeStatusFilter, resolveSelection, selectionIdSet, sortCollections, statusMapForSelection, type CollectionSelection, type PlaylistWatchCollection, type StatusFilter } from "./collectionsModel";
 import { OwnerIdentity, ownerNameMatchesId } from "./OwnerIdentity";
@@ -184,9 +185,16 @@ export function PlaylistWatchClient({
     [rawCollection, collections, playlists],
   );
   const statusFilter: StatusFilter = useMemo(
-    () => (filter === "archived" ? "all" : effectiveStatusFilter(normalizeStatusFilter(rawStatus), collectionSelection)),
-    [rawStatus, collectionSelection, filter],
+    () => (filter === "archived" ? "all" : effectiveStatusFilter(normalizeStatusFilter(rawStatus), collectionSelection, collections.length > 0)),
+    [rawStatus, collectionSelection, filter, collections.length],
   );
+  useEffect(() => {
+    if (collections.length > 0 || !rawStatus) return;
+    setRawStatus(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("status");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  }, [collections.length, rawStatus]);
   const scopedStatuses = useMemo(
     () => statusMapForSelection(collections, collectionSelection),
     [collections, collectionSelection],
@@ -359,8 +367,10 @@ export function PlaylistWatchClient({
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error ?? "Update failed");
       if (refresh) router.refresh();
+      return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
+      return false;
     } finally {
       setBusyKey(null);
     }
@@ -371,11 +381,13 @@ export function PlaylistWatchClient({
     setBusyKey("bulk");
     setMessage(null);
     try {
-      for (const playlist of selectedPlaylists) {
-        await patchPlaylist(playlist.spotifyPlaylistId, bodyForPlaylist(playlist), false);
-      }
-      showToast(successMessage, "success");
-      setSelectedIds([]);
+      const failedIds = await applyBulkUpdates(selectedPlaylists, (playlist) =>
+        patchPlaylist(playlist.spotifyPlaylistId, bodyForPlaylist(playlist), false),
+      );
+      if (failedIds.length === 0) showToast(successMessage, "success");
+      else showToast(`${selectedPlaylists.length - failedIds.length} updated, ${failedIds.length} failed`, "warning");
+      setSelectedIds(failedIds);
+      if (failedIds.length) setMessage(`${failedIds.length} playlist update${failedIds.length === 1 ? "" : "s"} failed. Failed playlists remain selected for retry.`);
       router.refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/Input";
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
 import { InlineDatePicker } from "@/components/ui/InlineDatePicker";
 import { showToast } from "@/lib/toast";
+import { suggestionOverrideFields } from "./manualOverrideModel";
 
 type Track = {
   isrc: string;
@@ -18,7 +19,8 @@ type Track = {
 };
 
 type ManualStreamOverrideFormProps = {
-  addStreamOverride: (formData: FormData) => Promise<void>;
+  addStreamOverride: (formData: FormData) => Promise<{ recomputeError: string | null }>;
+  retryRecompute: (date: string) => Promise<void>;
   tracks: Track[];
   defaultRunDate?: string | null;
   /** Optional: if provided, only these run dates are selectable. */
@@ -33,6 +35,7 @@ type ManualStreamOverrideFormProps = {
 
 export function ManualStreamOverrideForm({
   addStreamOverride,
+  retryRecompute,
   tracks,
   defaultRunDate,
   runDateOptions,
@@ -46,6 +49,8 @@ export function ManualStreamOverrideForm({
   const [suggestQ, setSuggestQ] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [recomputeError, setRecomputeError] = useState<string | null>(null);
+  const [retryingRecompute, setRetryingRecompute] = useState(false);
 
   const trackOptions: ComboboxOption[] = useMemo(
     () =>
@@ -77,17 +82,10 @@ export function ManualStreamOverrideForm({
   }, [suggestions, suggestQ, trackByIsrc]);
 
   function applySuggestion(s: { isrc: string; code: string; suggestedStreams: number | null; prevStreams: number | null }) {
-    const isrc = String(s.isrc ?? "").trim().toUpperCase();
-    setSelectedIsrc(isrc);
-    if (s.suggestedStreams != null && Number.isFinite(s.suggestedStreams)) {
-      setStreams(String(Math.max(0, Math.trunc(Number(s.suggestedStreams)))));
-    }
-    // Prefill a note template if empty (required in UI anyway).
-    setNote((prev) => {
-      const p = String(prev ?? "").trim();
-      if (p) return p;
-      return `Manual override from Settings: ${s.code} (run_date=${runDate || (defaultRunDate ?? "")}, isrc=${isrc}).`;
-    });
+    const fields = suggestionOverrideFields(s, runDate || (defaultRunDate ?? ""));
+    setSelectedIsrc(fields.isrc);
+    setStreams(fields.streams);
+    setNote(fields.note);
   }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -114,8 +112,13 @@ export function ManualStreamOverrideForm({
       formData.set("note", n);
       formData.set("recompute", recompute ? "true" : "false");
 
-      await addStreamOverride(formData);
-      showToast("Override saved");
+      const result = await addStreamOverride(formData);
+      if (result?.recomputeError) {
+        setRecomputeError(result.recomputeError);
+      } else {
+        showToast("Override saved");
+        setRecomputeError(null);
+      }
 
       // Reset input fields (keep runDate for convenience).
       setSelectedIsrc("");
@@ -235,6 +238,7 @@ export function ManualStreamOverrideForm({
               placeholder="Search by name, artist or ISRC…"
               ariaLabel="Select track to override"
               onChange={setSelectedIsrc}
+              clearOnUnmatched
               imageShape="square"
             />
           </div>
@@ -280,7 +284,7 @@ export function ManualStreamOverrideForm({
         <div className="sm:col-span-12 flex items-end justify-end">
           <Button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || !selectedIsrc || !streams.trim()}
             variant="primary"
             size="md"
             className="rounded-xl"
@@ -293,6 +297,29 @@ export function ManualStreamOverrideForm({
       {error && (
         <Alert variant="error" title="Could not save override" className="mt-3">
           {error}
+        </Alert>
+      )}
+      {recomputeError && (
+        <Alert
+          variant="warning"
+          title="Override saved, but playlist and artist totals were not updated"
+          className="mt-3"
+          actions={(
+            <Button type="button" size="sm" disabled={retryingRecompute} onClick={async () => {
+              setRetryingRecompute(true);
+              try {
+                await retryRecompute(runDate);
+                setRecomputeError(null);
+                showToast("Playlist and artist totals updated");
+              } catch (err) {
+                setRecomputeError(err instanceof Error ? err.message : "Totals could not be updated");
+              } finally {
+                setRetryingRecompute(false);
+              }
+            }}>{retryingRecompute ? "Retrying…" : "Retry totals"}</Button>
+          )}
+        >
+          {recomputeError}
         </Alert>
       )}
     </div>
