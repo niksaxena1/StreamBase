@@ -62,8 +62,6 @@ class FakePg:
     def __init__(self, existing_first=None):
         self.calls = []
         self.existing_first = existing_first or {}
-        self.snapshot_entries = {"2026-10-28": list(range(1, 101))}
-        self.fail_snapshot_rpc = False
 
     def select(self, table, select, filters):
         self.calls.append(("select", table))
@@ -80,12 +78,6 @@ class FakePg:
     def insert(self, table, rows):
         self.calls.append(("insert", table, rows))
         return rows
-
-    def rpc(self, name, params):
-        self.calls.append(("rpc", name, params))
-        if self.fail_snapshot_rpc:
-            raise RuntimeError("entry insert failed")
-        self.snapshot_entries[params["p_snapshot_date"]] = [e["position"] for e in params["p_entries"]]
 
 
 class ParseTests(unittest.TestCase):
@@ -213,24 +205,21 @@ class WriteTests(unittest.TestCase):
     def entries(self, n=100):
         return bp.parse_chart_html(html_with_items(fake_items(n)))
 
-    def test_write_tracks_then_atomically_replaces_snapshot(self):
+    def test_write_order_tracks_snapshot_delete_insert(self):
         pg = FakePg()
         bp.write_snapshot(pg, "beatport_tech_house_top100", self.entries(), date(2026, 10, 28), self.NOW)
         ops = [(c[0], c[1]) for c in pg.calls if c[0] != "select"]
-        self.assertEqual(ops, [("upsert", "tracks"), ("rpc", "replace_chart_snapshot")])
-        rpc = next(c for c in pg.calls if c[:2] == ("rpc", "replace_chart_snapshot"))
-        self.assertEqual(len(rpc[2]["p_entries"]), 100)
-        self.assertEqual([r["position"] for r in rpc[2]["p_entries"]], list(range(1, 101)))
-        self.assertEqual(pg.snapshot_entries["2026-10-28"], list(range(1, 101)))
-
-    def test_failed_snapshot_replacement_keeps_good_day_intact(self):
-        pg = FakePg()
-        original = list(pg.snapshot_entries["2026-10-28"])
-        pg.fail_snapshot_rpc = True
-        with self.assertRaisesRegex(RuntimeError, "entry insert failed"):
-            bp.write_snapshot(pg, "beatport_tech_house_top100", self.entries(), date(2026, 10, 28), self.NOW)
-        self.assertEqual(pg.snapshot_entries["2026-10-28"], original)
-        self.assertFalse(any(c[0] in ("delete", "insert") for c in pg.calls))
+        self.assertEqual(
+            ops,
+            [("upsert", "tracks"), ("upsert", "snapshots"), ("delete", "entries"), ("insert", "entries")],
+        )
+        snapshot = next(c for c in pg.calls if c[:2] == ("upsert", "snapshots"))
+        self.assertEqual(snapshot[2][0]["entry_count"], 100)
+        self.assertEqual(snapshot[2][0]["snapshot_date"], "2026-10-28")
+        delete = next(c for c in pg.calls if c[0] == "delete")
+        self.assertIn("snapshot_date=eq.2026-10-28", delete[2])
+        inserted = next(c for c in pg.calls if c[0] == "insert")[2]
+        self.assertEqual([r["position"] for r in inserted], list(range(1, 101)))
 
     def test_first_seen_keeps_earliest(self):
         pg = FakePg(existing_first={1000: "2026-09-01"})

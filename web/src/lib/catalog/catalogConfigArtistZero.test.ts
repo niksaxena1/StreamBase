@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const migration = readFileSync(new URL("../../../../supabase/migrations/20261213000000_catalog_config_artist_zero_values.sql", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../../../../supabase/migrations/20261212203905_catalog_config_artist_zero_values.sql", import.meta.url), "utf8");
 
 describe("catalog artist stream aggregation", () => {
   it("preserves measured zero totals while leaving groups with no observations null", () => {

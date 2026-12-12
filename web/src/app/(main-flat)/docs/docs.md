@@ -90,7 +90,7 @@ Implementation pointers:
 
 - Page (server): `web/src/app/(main-flat)/catalog/page.tsx`
 - UI (client): `web/src/app/(main-flat)/catalog/CatalogPageClient.tsx`
-- RPCs: `supabase/migrations/20260130192235_add_catalog_artist_aggregate_rpcs.sql`, `supabase/migrations/20261213120000_catalog_rankings_keep_unknown_and_full_order.sql`
+- RPCs: `supabase/migrations/20260130192235_add_catalog_artist_aggregate_rpcs.sql`, `supabase/migrations/20261212203943_catalog_rankings_keep_unknown_and_full_order.sql`
 
 Also note:
 

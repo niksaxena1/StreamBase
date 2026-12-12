@@ -7,8 +7,8 @@ Network errors / 5xx / missing data get 3 attempts (backoff 5s, 20s); a 403 or
 429 is retried at most once.
 
 Per chart the run validates the parsed list first and writes nothing when the
-page looks wrong. Tracks are updated first; a database function then replaces
-the snapshot header and entries in one transaction.
+page looks wrong. Write order: tracks -> snapshot -> delete same-day entries ->
+insert entries (so a same-day re-run replaces the snapshot).
 
 Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
 """
@@ -204,7 +204,7 @@ def fetch_chart_entries(
 def write_snapshot(
     pg: Any, chart_key: str, entries: List[dict], today: date, now: datetime
 ) -> None:
-    """Update track metadata, then atomically replace the snapshot header and entries."""
+    """tracks -> snapshot -> delete same-day entries -> insert entries."""
     today_s = today.isoformat()
     tracks_by_id: Dict[int, dict] = {e["track"]["source_track_id"]: e["track"] for e in entries}
     ids = sorted(tracks_by_id)
@@ -225,21 +225,31 @@ def write_snapshot(
         track_rows.append(row)
     pg.upsert("tracks", track_rows, on_conflict="source,source_track_id")
 
-    pg.rpc(
-        "replace_chart_snapshot",
-        {
-            "p_chart_key": chart_key,
-            "p_snapshot_date": today_s,
-            "p_captured_at": now.isoformat(),
-            "p_entries": [
-                {
-                    "position": e["position"],
-                    "source": SOURCE,
-                    "source_track_id": e["track"]["source_track_id"],
-                }
-                for e in entries
-            ],
-        },
+    pg.upsert(
+        "snapshots",
+        [
+            {
+                "chart_key": chart_key,
+                "snapshot_date": today_s,
+                "entry_count": len(entries),
+                "captured_at": now.isoformat(),
+            }
+        ],
+        on_conflict="chart_key,snapshot_date",
+    )
+    pg.delete("entries", f"chart_key=eq.{chart_key}&snapshot_date=eq.{today_s}")
+    pg.insert(
+        "entries",
+        [
+            {
+                "chart_key": chart_key,
+                "snapshot_date": today_s,
+                "position": e["position"],
+                "source": SOURCE,
+                "source_track_id": e["track"]["source_track_id"],
+            }
+            for e in entries
+        ],
     )
 
 

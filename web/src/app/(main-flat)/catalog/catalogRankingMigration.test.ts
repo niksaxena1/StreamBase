@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const migration = readFileSync(new URL("../../../../../supabase/migrations/20261213120000_catalog_rankings_keep_unknown_and_full_order.sql", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../../../../../supabase/migrations/20261212203943_catalog_rankings_keep_unknown_and_full_order.sql", import.meta.url), "utf8");
 
 describe("catalog ranking SQL", () => {
   it("keeps missing baselines unknown while preserving a real zero baseline", () => {
