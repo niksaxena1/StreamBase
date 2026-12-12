@@ -43,6 +43,7 @@ export async function PATCH(
     p_comparison_window_days: comparisonWindowDays,
     p_playlist_ids: playlistIds,
   });
+  if (error?.code === "P0002") return apiJsonErr("not_found", 404);
   if (error) return apiJsonErr(error.message, 500);
 
   return apiJsonOk({ id: ruleId });

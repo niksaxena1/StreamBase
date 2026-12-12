@@ -171,20 +171,10 @@ class Postgrest:
             f"&rule_id=eq.{int(rule_id)}"
             f"&spotify_playlist_id=eq.{quote(playlist_id, safe='')}"
             f"&run_date=eq.{quote(run_date, safe='')}"
+            "&status=neq.failed"
             "&limit=1"
         )
         return bool(self._request("GET", path).json())
-
-    def event_status(self, rule_id: int, playlist_id: str, run_date: str) -> Optional[str]:
-        path = (
-            "alert_events?select=status"
-            f"&rule_id=eq.{int(rule_id)}"
-            f"&spotify_playlist_id=eq.{quote(playlist_id, safe='')}"
-            f"&run_date=eq.{quote(run_date, safe='')}"
-            "&limit=1"
-        )
-        rows = self._request("GET", path).json()
-        return str(rows[0]["status"]) if rows else None
 
     def reserve_event(self, event: Dict[str, Any]) -> bool:
         headers = dict(self.h)
@@ -197,7 +187,25 @@ class Postgrest:
         )
         if response.status_code not in (200, 201, 204):
             raise RuntimeError(f"Reserve alert event failed: {response.status_code} {response.text[:500]}")
+        if response.content and response.json():
+            return True
+        # An earlier run could not send this one ("failed"): take it over. The status filter lets only one run win.
+        response = requests.patch(
+            f"{self._event_url(event)}&status=eq.failed",
+            headers={**self.h, "Prefer": "return=representation"},
+            json=self._event_payload(event, "sending"),
+            timeout=180,
+        )
+        if response.status_code not in (200, 204):
+            raise RuntimeError(f"Reserve alert event failed: {response.status_code} {response.text[:500]}")
         return bool(response.content and response.json())
+
+    def _event_url(self, event: Dict[str, Any]) -> str:
+        return (
+            f"{self.base}/alert_events?rule_id=eq.{int(event['rule_id'])}"
+            f"&spotify_playlist_id=eq.{quote(event['spotify_playlist_id'], safe='')}"
+            f"&run_date=eq.{quote(event['run_date'], safe='')}"
+        )
 
     @staticmethod
     def _event_payload(event: Dict[str, Any], status: str, error_message: Optional[str] = None) -> dict:
@@ -210,14 +218,10 @@ class Postgrest:
             "status": status, "error_message": error_message,
         }
 
-    def insert_event(self, event: Dict[str, Any], status: str, error_message: Optional[str] = None) -> None:
-        headers = dict(self.h)
-        headers["Prefer"] = "return=minimal"
+    def finish_event(self, event: Dict[str, Any], status: str, error_message: Optional[str] = None) -> None:
         response = requests.patch(
-            f"{self.base}/alert_events?rule_id=eq.{int(event['rule_id'])}"
-            f"&spotify_playlist_id=eq.{quote(event['spotify_playlist_id'], safe='')}"
-            f"&run_date=eq.{quote(event['run_date'], safe='')}&status=eq.sending",
-            headers={**headers, "Prefer": "return=minimal"},
+            f"{self._event_url(event)}&status=eq.sending",
+            headers={**self.h, "Prefer": "return=minimal"},
             json={"status": status, "error_message": error_message},
             timeout=180,
         )
@@ -275,36 +279,34 @@ def evaluate_alerts(pg: Postgrest, run_date: str, dry_run: bool = False) -> dict
             if event is None:
                 continue
             matched += 1
-            reserved = False
             try:
                 subject, body = build_email(event)
-                if not dry_run:
-                    reserved = pg.reserve_event(event)
-                    if not reserved:
-                        skipped_duplicates += 1
-                        continue
-                    send_email(rule.recipient_email, subject, body)
-                    pg.insert_event(event, "sent")
-                sent += 1
-                print(f"ALERT {playlist_id} -> {rule.recipient_email}: +{event['absolute_jump']}")
+                if not dry_run and not pg.reserve_event(event):
+                    skipped_duplicates += 1
+                    continue
             except Exception as exc:
-                if reserved:
-                    try:
-                        status = pg.event_status(rule.id, playlist_id, run_date)
-                    except Exception:
-                        status = None
-                    if status == "sent":
-                        sent += 1
-                        skipped_duplicates += 1
-                        print(f"WARN sent alert acknowledgement uncertain {playlist_id}: {exc}")
-                        continue
-                    if status == "sending":
-                        try:
-                            pg.insert_event(event, "failed", str(exc)[:500])
-                        except Exception:
-                            pass
                 failed += 1
                 print(f"WARN alert failed {playlist_id} -> {rule.recipient_email}: {exc}")
+                continue
+            if not dry_run:
+                try:
+                    send_email(rule.recipient_email, subject, body)
+                except Exception as exc:
+                    failed += 1
+                    print(f"WARN alert failed {playlist_id} -> {rule.recipient_email}: {exc}")
+                    try:
+                        # "failed" means the next run may try again.
+                        pg.finish_event(event, "failed", str(exc)[:500])
+                    except Exception as record_exc:
+                        print(f"WARN could not record the failed alert {playlist_id}: {record_exc}")
+                    continue
+                try:
+                    pg.finish_event(event, "sent")
+                except Exception as exc:
+                    # The email is out, so the record stays "sending" and is never sent twice.
+                    print(f"WARN alert was sent but not recorded as sent {playlist_id}: {exc}")
+            sent += 1
+            print(f"ALERT {playlist_id} -> {rule.recipient_email}: +{event['absolute_jump']}")
 
     return {
         "matched": matched,

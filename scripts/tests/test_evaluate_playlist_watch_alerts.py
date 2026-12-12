@@ -125,13 +125,10 @@ class PlaylistWatchAlertEvaluatorTests(unittest.TestCase):
                 self.status = "sending"
                 return True
 
-            def insert_event(self, _event, status, _error_message=None):
+            def finish_event(self, _event, status, _error_message=None):
                 self.status = status
                 if status == "sent":
                     raise TimeoutError("reply lost after commit")
-
-            def event_status(self, _rule_id, _playlist_id, _run_date):
-                return self.status
 
         pg = FakePostgrest()
         with patch("scripts.evaluate_playlist_watch_alerts.send_email") as send:
@@ -142,6 +139,49 @@ class PlaylistWatchAlertEvaluatorTests(unittest.TestCase):
         self.assertEqual(pg.status, "sent")
         self.assertEqual(second["skipped_duplicates"], 1)
         send.assert_called_once()
+
+    def test_alert_that_could_not_be_sent_is_tried_again_on_the_next_run(self):
+        rule = AlertRule(12, "user-1", "listener@example.com", "Spike", 100, None, 1)
+        pg = Postgrest("https://example.supabase.co", "secret")
+        row = {"status": None}
+
+        def response(code, rows):
+            return Mock(status_code=code, content=b"x", text="", json=Mock(return_value=rows))
+
+        def post(_url, json, **_kwargs):
+            if row["status"] is not None:
+                return response(200, [])
+            row.update(json)
+            return response(201, [dict(row)])
+
+        def patch_row(url, json, **_kwargs):
+            if f"status=eq.{row['status']}" not in url:
+                return response(200, [])
+            row.update(json)
+            return response(200, [dict(row)])
+
+        def request(_method, path):
+            self.assertIn("status=neq.failed", path)
+            return response(200, [row] if row["status"] not in (None, "failed") else [])
+
+        module = "scripts.evaluate_playlist_watch_alerts"
+        with patch.object(pg, "select_active_rules", return_value=[rule]), \
+                patch.object(pg, "select_rule_playlist_ids", return_value=[]), \
+                patch.object(pg, "select_active_playlists",
+                             return_value=[{"spotify_playlist_id": "playlist-1", "display_name": "List"}]), \
+                patch.object(pg, "select_snapshots",
+                             return_value=[Snapshot("2026-11-01", 100), Snapshot("2026-11-02", 300)]), \
+                patch.object(pg, "_request", side_effect=request), \
+                patch(f"{module}.requests.post", side_effect=post), \
+                patch(f"{module}.requests.patch", side_effect=patch_row), \
+                patch(f"{module}.send_email", side_effect=[OSError("mail server down"), None]) as send:
+            first = evaluate_alerts(pg, "2026-11-02")
+            self.assertEqual((first["failed"], row["status"]), (1, "failed"))
+            second = evaluate_alerts(pg, "2026-11-02")
+            self.assertEqual((second["sent"], row["status"], row["error_message"]), (1, "sent", None))
+            third = evaluate_alerts(pg, "2026-11-02")
+        self.assertEqual(third["skipped_duplicates"], 1)
+        self.assertEqual(send.call_count, 2)
 
     def test_rule_and_scope_reads_continue_after_the_rest_row_cap(self):
         pg = Postgrest("https://example.supabase.co", "secret")

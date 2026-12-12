@@ -489,7 +489,7 @@ export function PlaylistWatchClient({
   async function saveAlertRule(e?: React.FormEvent) {
     e?.preventDefault();
     const recipientEmail = alertEditor.recipientEmail.trim();
-      const { minAbsoluteJump, minPercentJump, playlistIds } = buildAlertRuleSaveValues(alertEditor);
+    const { minAbsoluteJump, minPercentJump, playlistIds } = buildAlertRuleSaveValues(alertEditor);
     const comparisonWindowDays = Math.max(1, Math.min(30, Math.round(Number(alertEditor.comparisonWindowDays) || 7)));
     if (!recipientEmail) {
       setMessage("Add a recipient email for the alert.");
@@ -1438,12 +1438,8 @@ export function PlaylistWatchClient({
 
             {alertEditor.playlistId ? (
               <ChipGroup segmented aria-label="Alert scope">
-                <Chip segmented selected={alertEditor.scope === "playlist"} onClick={() => setAlertEditor((state) => ({
-                  ...state,
-                  scope: "playlist",
-                  playlistIds: state.editingRuleId && state.playlistId ? [state.playlistId] : state.playlistIds,
-                }))}>
-                  This playlist
+                <Chip segmented selected={alertEditor.scope === "playlist"} onClick={() => setAlertEditor((state) => ({ ...state, scope: "playlist" }))}>
+                  {alertEditor.playlistIds.length > 1 ? `${alertEditor.playlistIds.length} playlists` : "This playlist"}
                 </Chip>
                 <Chip segmented selected={alertEditor.scope === "all"} onClick={() => setAlertEditor((state) => ({ ...state, scope: "all" }))}>
                   All active playlists
