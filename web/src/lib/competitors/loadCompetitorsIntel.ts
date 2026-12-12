@@ -11,8 +11,10 @@ import {
   OWN_CATALOG_STATS_KEY,
   parseOwnOverlapCells,
 } from "@/lib/competitors/ownCatalog";
-import { logDebug } from "@/lib/logger";
 import { cachedQuery } from "@/lib/supabase/cache";
+import { fetchAllPages } from "@/lib/library/paging";
+import { intelSnapshotRunDates } from "./intelSnapshotDates";
+import { firstIntelReadError } from "./intelReadError";
 import { dataDateFromRunDate, runDateFromDataDate } from "@/lib/sotDates";
 
 import { parseChurnRows, parseMovers, type CompetitorsIntelPayload } from "./parseCompetitorsIntel";
@@ -23,7 +25,7 @@ function parseCount(value: number | string | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function augmentMoversWithOwnCatalog(
+export function augmentMoversWithOwnCatalog(
   movers: ReturnType<typeof parseMovers>,
   ownIsrcs: Set<string>,
 ): ReturnType<typeof parseMovers> {
@@ -36,17 +38,25 @@ function augmentMoversWithOwnCatalog(
   });
 }
 
+export async function loadOwnCatalogIsrcs(
+  svc: ReturnType<typeof import("@/lib/supabase/service").supabaseService>,
+  asOf: string,
+): Promise<Set<string>> {
+  const rows = await fetchAllPages((from, to) =>
+    svc.rpc("catalog_active_isrcs", { p_as_of: asOf }).order("isrc").range(from, to),
+  );
+  return new Set(
+    (rows as Array<{ isrc?: string }>)
+      .map((row) => String(row.isrc ?? "").trim())
+      .filter(Boolean),
+  );
+}
+
 function ownChurnFromResult(
   ownChurnResult: { data: unknown; error: { message: string } | null },
 ): { label_key: string; added_count: number; removed_count: number; net: number } {
   if (ownChurnResult.error) {
-    logDebug(`competitors-intel own churn skipped: ${ownChurnResult.error.message}`);
-    return {
-      label_key: OWN_CATALOG_LABEL_KEY,
-      added_count: 0,
-      removed_count: 0,
-      net: 0,
-    };
+    throw new Error(ownChurnResult.error.message);
   }
   const ownChurnRaw = Array.isArray(ownChurnResult.data) ? ownChurnResult.data[0] : ownChurnResult.data;
   const ownChurnParsed = ownChurnRaw as Record<string, unknown> | null;
@@ -83,9 +93,9 @@ export async function loadCompetitorsIntel(args: {
   } = args;
 
   const weekAgoRunDate = weekAgoDataDate ? runDateFromDataDate(weekAgoDataDate) : null;
-  const cacheKey = `competitors-intel-v4-resilient-${scope}-${latestRunDate}-churn${churnWindow}-${rollbackSuffix}`;
+  const cacheKey = `competitors-intel-v5-${scope}-${latestRunDate}-churn${churnWindow}-${rollbackSuffix}`;
 
-  const { data: bundle } = await cachedQuery(
+  const { data: bundle, error } = await cachedQuery(
     async () => {
       const [churnResult, ownChurnResult] = await Promise.all([
         comp.rpc("label_membership_churn", {
@@ -97,7 +107,8 @@ export async function loadCompetitorsIntel(args: {
           p_as_of: latestRunDate,
         }),
       ]);
-      if (churnResult.error) return { data: null, error: churnResult.error };
+      const churnError = firstIntelReadError([churnResult, ownChurnResult]);
+      if (churnError) return { data: null, error: churnError };
 
       const ownChurnInput = ownChurnFromResult(ownChurnResult);
 
@@ -108,7 +119,6 @@ export async function loadCompetitorsIntel(args: {
         overlapArtistResult,
         ownOverlapResult,
         ownOverlapArtistResult,
-        ownIsrcsResult,
         weekAgoStatsResult,
         anchoredForChurnResult,
         ownAnchoredForChurnResult,
@@ -116,7 +126,6 @@ export async function loadCompetitorsIntel(args: {
       ] =
         scope === "churn"
           ? await Promise.all([
-              { data: [], error: null },
               { data: [], error: null },
               { data: [], error: null },
               { data: [], error: null },
@@ -132,7 +141,7 @@ export async function loadCompetitorsIntel(args: {
                     .select(
                       "playlist_key,date,track_count,total_streams_cumulative,missing_streams_track_count,daily_streams_net",
                     )
-                    .eq("date", weekAgoRunDate!)
+                    .in("date", intelSnapshotRunDates(latestRunDate, weekAgoRunDate))
                     .in("playlist_key", playlistKeys)
                 : Promise.resolve({ data: [] as AnchoredStatRow[], error: null }),
               weekAgoDataDate
@@ -163,7 +172,6 @@ export async function loadCompetitorsIntel(args: {
               comp.rpc("label_overlap_artist_matrix", { p_as_of: latestRunDate }),
               comp.rpc("own_catalog_overlap_matrix", { p_as_of: latestRunDate }),
               comp.rpc("own_catalog_overlap_artist_matrix", { p_as_of: latestRunDate }),
-              svc.rpc("catalog_active_isrcs", { p_as_of: latestRunDate }),
               weekAgoRunDate
                 ? comp.rpc("playlist_daily_stats_as_of", { p_as_of_date: weekAgoRunDate })
                 : Promise.resolve({ data: [], error: null }),
@@ -173,7 +181,7 @@ export async function loadCompetitorsIntel(args: {
                     .select(
                       "playlist_key,date,track_count,total_streams_cumulative,missing_streams_track_count,daily_streams_net",
                     )
-                    .eq("date", weekAgoRunDate!)
+                    .in("date", intelSnapshotRunDates(latestRunDate, weekAgoRunDate))
                     .in("playlist_key", playlistKeys)
                 : Promise.resolve({ data: [] as AnchoredStatRow[], error: null }),
               weekAgoDataDate
@@ -191,24 +199,24 @@ export async function loadCompetitorsIntel(args: {
             ]);
 
       if (scope === "full") {
-        if (gainersResult.error) return { data: null, error: gainersResult.error };
-        if (losersResult.error) return { data: null, error: losersResult.error };
-        if (overlapResult.error) {
-          logDebug(`competitors-intel overlap tracks skipped: ${overlapResult.error.message}`);
-        }
-        if (overlapArtistResult.error) {
-          logDebug(`competitors-intel overlap artists skipped: ${overlapArtistResult.error.message}`);
-        }
-        if (ownOverlapResult.error) {
-          logDebug(`competitors-intel own overlap tracks skipped: ${ownOverlapResult.error.message}`);
-        }
-        if (ownOverlapArtistResult.error) {
-          logDebug(`competitors-intel own overlap artists skipped: ${ownOverlapArtistResult.error.message}`);
-        }
-        if (ownIsrcsResult.error) {
-          logDebug(`competitors-intel catalog_active_isrcs skipped: ${ownIsrcsResult.error.message}`);
-        }
+        const fullReadError = firstIntelReadError([
+          gainersResult,
+          losersResult,
+          overlapResult,
+          overlapArtistResult,
+          ownOverlapResult,
+          ownOverlapArtistResult,
+        ]);
+        if (fullReadError) return { data: null, error: fullReadError };
       }
+
+      const statsReadError = firstIntelReadError([
+        weekAgoStatsResult,
+        anchoredForChurnResult,
+        ownAnchoredForChurnResult,
+        ownWeekAgoStatsResult,
+      ]);
+      if (statsReadError) return { data: null, error: statsReadError };
 
       const statsByDataDate = buildStatsByDataDate((anchoredForChurnResult.data ?? []) as AnchoredStatRow[]);
 
@@ -265,27 +273,17 @@ export async function loadCompetitorsIntel(args: {
         weekAgoDataDate,
       );
 
-      const ownIsrcs = ownIsrcsResult.error
-        ? new Set<string>()
-        : new Set(
-            ((ownIsrcsResult.data ?? []) as Array<{ isrc?: string }>)
-              .map((r) => String(r.isrc ?? "").trim())
-              .filter(Boolean),
-          );
+      const ownIsrcs = scope === "full" ? await loadOwnCatalogIsrcs(svc, latestRunDate) : new Set<string>();
 
       return {
         data: {
           gainers: augmentMoversWithOwnCatalog(parseMovers(gainersResult.data), ownIsrcs),
           losers: augmentMoversWithOwnCatalog(parseMovers(losersResult.data), ownIsrcs),
           churn,
-          overlapCells: overlapResult.error ? [] : ((overlapResult.data ?? []) as OverlapCell[]),
-          overlapArtistCells: overlapArtistResult.error
-            ? []
-            : ((overlapArtistResult.data ?? []) as OverlapArtistCell[]),
-          ownOverlapCells: ownOverlapResult.error ? [] : parseOwnOverlapCells(ownOverlapResult.data),
-          ownOverlapArtistCells: ownOverlapArtistResult.error
-            ? []
-            : parseOwnOverlapCells(ownOverlapArtistResult.data),
+          overlapCells: (overlapResult.data ?? []) as OverlapCell[],
+          overlapArtistCells: (overlapArtistResult.data ?? []) as OverlapArtistCell[],
+          ownOverlapCells: parseOwnOverlapCells(ownOverlapResult.data),
+          ownOverlapArtistCells: parseOwnOverlapCells(ownOverlapArtistResult.data),
         },
         error: null,
       };
@@ -293,6 +291,8 @@ export async function loadCompetitorsIntel(args: {
     cacheKey,
     CACHE_TTL_1H,
   );
+
+  if (error) throw new Error(error.message);
 
   return (
     bundle ?? {

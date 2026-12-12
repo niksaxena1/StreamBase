@@ -22,6 +22,7 @@ import {
   isHighlightDayDateUtc,
   getSundayAccentColor,
   formatTooltipDateDaily,
+  createAxisTickFormatter,
 } from "./chartUtils";
 
 // ============================================================================
@@ -33,6 +34,15 @@ describe("collector comparison visible range", () => {
     expect(trimComparisonSeriesToVisible([
       { date: "2026-11-25", ma7: null }, { date: "2026-12-01", ma7: 7 },
     ], "2026-12-01")).toEqual([{ date: "2026-12-01", ma7: 7 }]);
+  });
+});
+
+describe("cumulative axis tick precision", () => {
+  it("keeps narrow billion-scale ticks distinct", () => {
+    const format = createAxisTickFormatter([1_381_000_000, 1_381_100_000, 1_381_200_000]);
+    expect([1_381_000_000, 1_381_100_000, 1_381_200_000].map(format)).toEqual([
+      "1.381B", "1.3811B", "1.3812B",
+    ]);
   });
 });
 

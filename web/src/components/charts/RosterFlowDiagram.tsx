@@ -21,6 +21,10 @@ export function trackCountLabel(count: number): string {
   return `${formatInt(count)} ${count === 1 ? "track" : "tracks"}`;
 }
 
+export function rosterFlowHeight(rows: number, compact: boolean): number {
+  return compact ? 48 + rows * 34 : Math.max(360, 48 + rows * 42);
+}
+
 /**
  * Two-column flow diagram of roster movement between groups (competitor labels
  * or own-catalog distro playlists). Band width represents track count, scaled
@@ -96,7 +100,7 @@ export function RosterFlowDiagram({
     const rows = Math.max(sources.length, targets.length, 1);
     const slotSize = compact ? 34 : Math.max(42, (360 - 48) / rows);
     const nodeHeight = compact ? 28 : Math.min(38, slotSize - 6);
-    const height = compact ? 48 + rows * slotSize : 360;
+    const height = rosterFlowHeight(rows, compact);
     const makeNodes = (names: string[], x: number, totals: Map<string, number>) => {
       const slot = compact ? slotSize : Math.max(42, (height - 48) / Math.max(1, names.length));
       return names.map((name, index): FlowNode => ({

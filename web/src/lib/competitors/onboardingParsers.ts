@@ -72,3 +72,13 @@ export function normalizeAccentHex(input: string | null | undefined): string | n
   if (!raw) return null;
   return /^[0-9A-Fa-f]{6}$/.test(raw) ? raw.toUpperCase() : null;
 }
+
+export type CompetitorLabelOption = { value: string; label: string };
+
+export function addCompetitorLabelOption(
+  options: CompetitorLabelOption[],
+  labelKey: string,
+  displayName: string,
+): CompetitorLabelOption[] {
+  return [...options.filter((option) => option.value !== labelKey), { value: labelKey, label: displayName }];
+}

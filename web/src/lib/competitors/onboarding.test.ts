@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeOnboardingRequest } from "./onboarding";
 import { applyResolvedLabelAccents } from "../competitorLabelAccents";
 import {
+  addCompetitorLabelOption,
   normalizeAccentHex,
   parseSotDashboardUrl,
   parseSotPlaylistId,
@@ -75,6 +76,11 @@ const validPlaylist = {
 };
 
 describe("normalizeOnboardingRequest", () => {
+  it("makes a newly created label available before Add another reopens the dialog", () => {
+    expect(addCompetitorLabelOption([], "new_label", "New Label")).toEqual([
+      { value: "new_label", label: "New Label" },
+    ]);
+  });
   it("uses the canonical accent resolver for a new label with no supplied accent", () => {
     const res = normalizeOnboardingRequest({ label: { mode: "new", display_name: "New label" }, playlist: validPlaylist });
     expect(res.ok).toBe(true);
