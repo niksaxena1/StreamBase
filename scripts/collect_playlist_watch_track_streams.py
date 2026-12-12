@@ -43,6 +43,18 @@ CALL_SPACING_S = 0.35
 MAX_FAILURE_RATIO = 0.2
 
 
+def playlist_check_status(failures: int, attempted: int, aborted: bool) -> str:
+    if not failures:
+        return "ok"
+    if aborted:
+        return "failed"
+    return "partial" if attempted and failures / attempted <= MAX_FAILURE_RATIO else "failed"
+
+
+def overall_check_failed(aborted_count: int, failed: int, attempted: int) -> bool:
+    return bool(aborted_count) or bool(attempted and failed / attempted > MAX_FAILURE_RATIO) or bool(failed and not attempted)
+
+
 def require_env(name: str) -> str:
     value = (os.environ.get(name) or "").strip()
     if not value:
@@ -356,7 +368,7 @@ def run(args) -> int:
         print("No active track-watch playlists.")
         return 0
 
-    total_attempted = total_failed = 0
+    total_attempted = total_failed = total_aborted = 0
     for pl in playlists:
         pid, slug = pl["spotify_playlist_id"], pl["slug"]
         print(f"== {slug} ({pid}) run_date={run_date}")
@@ -400,7 +412,10 @@ def run(args) -> int:
 
         client = PlaycountClient(f"playlist/{pid}", query_hash)
         snapshots, failures = [], []
+        attempted = 0
+        aborted_early = False
         for i, tid in enumerate(collect_ids):
+            attempted += 1
             try:
                 count = client.playcount(tid)
                 if count is None:
@@ -412,6 +427,7 @@ def run(args) -> int:
                 # A rotated query hash or changed embed page fails every call: stop early, loudly.
                 if i >= 2 and len(failures) == i + 1:
                     print(f"[{slug}] first {i + 1} play-count calls all failed; aborting: {exc}")
+                    aborted_early = True
                     break
             time.sleep(CALL_SPACING_S)
         for tid, why in failures[:10]:
@@ -429,22 +445,24 @@ def run(args) -> int:
             for batch in chunks([{"spotify_track_id": tid, "last_check_status": why[:200]} for tid, why in failures], 200):
                 pg.upsert("track_watch_tracks", batch, "spotify_track_id")
             images = meta.get("images") or []
-            failed_ratio = len(failures) / len(collect_ids) if collect_ids else 0
+            check_status = playlist_check_status(len(failures), attempted, aborted_early)
             pg.patch("track_watch_playlists", {
                 "display_name": meta.get("name"),
                 "owner_display_name": (meta.get("owner") or {}).get("display_name"),
                 "image_url": images[0].get("url") if images else None,
                 "track_count": len(current),
                 "latest_checked_at": datetime.now(timezone.utc).isoformat(),
-                "last_check_status": "ok" if not failures else ("partial" if failed_ratio <= MAX_FAILURE_RATIO else "failed"),
-                "last_check_message": None if not failures else f"{len(failures)} of {len(collect_ids)} play counts failed",
+                "last_check_status": check_status,
+                "last_check_message": None if not failures else f"{len(failures)} of {attempted} attempted play counts failed",
             }, f"spotify_playlist_id=eq.{pid}")
         else:
             for s in snapshots[:5]:
                 print(f"  sample {s['spotify_track_id']}: {s['playcount']}")
 
-        total_attempted += len(collect_ids)
+        total_attempted += attempted
         total_failed += len(failures)
+        if aborted_early:
+            total_aborted += 1
 
         if pl["slug"] == "upload" and not args.skip_charts:
             try:  # the playlist data above is already saved; a chart-side error is reported, not fatal
@@ -454,10 +472,11 @@ def run(args) -> int:
             except Exception as exc:  # noqa: BLE001
                 print(f"::warning::[charts] upload candidates step failed: {exc}")
 
-    if total_attempted and total_failed / total_attempted > MAX_FAILURE_RATIO:
+    if total_aborted:
+        print(f"FAILED: {total_aborted} playlist play-count batches aborted")
+    if overall_check_failed(total_aborted, total_failed, total_attempted) and not total_aborted:
         print(f"FAILED: {total_failed}/{total_attempted} play counts failed")
-        return 1
-    if total_failed and not total_attempted:
+    if overall_check_failed(total_aborted, total_failed, total_attempted):
         return 1
     return 0
 

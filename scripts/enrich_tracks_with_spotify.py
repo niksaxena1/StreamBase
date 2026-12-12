@@ -31,10 +31,10 @@ def norm_isrc_for_lookup(s: str) -> str:
 
 try:
     from .streambase_postgrest import Postgrest as SharedPostgrest
-    from .spotify_lookup_tracking import TRACKING_FIELDS, lookup_candidate_filter, record_lookup, spotify_search_items
+    from .spotify_lookup_tracking import TRACKING_FIELDS, lookup_candidate_filter, record_lookup, spotify_search_items, spotify_track_enrichment
 except ImportError:
     from streambase_postgrest import Postgrest as SharedPostgrest
-    from spotify_lookup_tracking import TRACKING_FIELDS, lookup_candidate_filter, record_lookup, spotify_search_items
+    from spotify_lookup_tracking import TRACKING_FIELDS, lookup_candidate_filter, record_lookup, spotify_search_items, spotify_track_enrichment
 
 
 Postgrest = SharedPostgrest
@@ -107,16 +107,12 @@ class Spotify:
             item = None
         if not item:
             return None
-        images = ((item.get("album") or {}).get("images") or [])
-        best_img = images[0]["url"] if images else None
-        artists = item.get("artists") or []
+        enrichment = spotify_track_enrichment(item)
+        album = item.get("album") or {}
         return {
-            "spotify_track_id": item.get("id"),
-            "spotify_album_id": (item.get("album") or {}).get("id"),
-            "spotify_album_name": (item.get("album") or {}).get("name"),
-            "spotify_album_image_url": best_img,
-            "spotify_artist_ids": [a.get("id") for a in artists if a.get("id")],
-            "spotify_artist_names": [a.get("name") for a in artists if a.get("name")],
+            **enrichment,
+            "spotify_album_id": album.get("id"),
+            "spotify_album_name": album.get("name"),
             "spotify_last_fetched_at": datetime.now(timezone.utc).isoformat(),
         }
 

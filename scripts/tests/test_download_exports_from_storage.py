@@ -72,3 +72,29 @@ class DownloadExportsTests(unittest.TestCase):
                         with self.assertRaisesRegex(SystemExit, "could not verify"):
                             main()
                         self.assertFalse(output.exists())
+
+    def test_required_historical_exports_fail_when_any_playlist_is_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            argv = ["download", "--date", "2026-11-26", "--exports-dir", td,
+                    "--playlist-keys", "present,missing", "--authenticated", "--require-complete"]
+            with patch("sys.argv", argv), patch.dict(os.environ, {
+                "SUPABASE_URL": "https://example.invalid", "SUPABASE_SERVICE_ROLE_KEY": "test-key",
+            }), patch("scripts.download_exports_from_storage.requests.get", side_effect=[
+                Mock(status_code=200, content=b"isrc,name\n"), Mock(status_code=404),
+            ]):
+                with self.assertRaises(SystemExit):
+                    main()
+
+    def test_config_option_restores_the_playlists_of_that_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            config = Path(td) / "competitors.csv"
+            config.write_text("playlist_key,url\nrival,https://example.invalid\n", encoding="utf-8")
+            argv = ["download", "--date", "2026-11-26", "--exports-dir", td,
+                    "--config", str(config), "--authenticated", "--require-complete"]
+            with patch("sys.argv", argv), patch.dict(os.environ, {
+                "SUPABASE_URL": "https://example.invalid", "SUPABASE_SERVICE_ROLE_KEY": "test-key",
+            }), patch("scripts.download_exports_from_storage.requests.get",
+                      return_value=Mock(status_code=200, content=b"isrc,name\n")) as get:
+                main()
+            self.assertEqual(get.call_count, 1)
+            self.assertTrue(get.call_args.args[0].endswith("/rival.csv"))

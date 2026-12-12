@@ -39,8 +39,9 @@ def main():
     ap.add_argument(
         "--playlist-keys",
         default="",
-        help="Comma-separated playlist keys to download (if empty, uses config/playlists.csv)",
+        help="Comma-separated playlist keys to download (if empty, uses --config)",
     )
+    ap.add_argument("--config", default="config/playlists.csv", help="Playlist config used when --playlist-keys is empty")
     ap.add_argument("--github-output", help="Append restored=<count> to this GitHub Actions output file")
     ap.add_argument("--authenticated", action="store_true", help="Use service-role downloads (also works for private buckets)")
     ap.add_argument("--strict", action="store_true", help="Fail on any unverified download")
@@ -68,7 +69,7 @@ def main():
     else:
         # Try to load from config
         try:
-            config_path = Path("config/playlists.csv")
+            config_path = Path(args.config)
             if config_path.exists():
                 import csv
                 playlist_keys = []
@@ -79,7 +80,7 @@ def main():
                         if key:
                             playlist_keys.append(key)
             else:
-                raise FileNotFoundError("config/playlists.csv not found, specify --playlist-keys")
+                raise FileNotFoundError(f"{config_path} not found, specify --playlist-keys")
         except (OSError, UnicodeError) as e:
             raise SystemExit(f"Error reading playlist config: {e}") from e
 

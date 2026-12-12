@@ -33,10 +33,10 @@ def candidate_filters(limit: int, only_missing: bool = False) -> List[str]:
 
 try:
     from .streambase_postgrest import Postgrest as SharedPostgrest
-    from .spotify_lookup_tracking import TRACKING_FIELDS, lookup_candidate_filter, record_lookup, spotify_search_items
+    from .spotify_lookup_tracking import TRACKING_FIELDS, lookup_candidate_filter, record_lookup, spotify_search_items, spotify_track_enrichment
 except ImportError:
     from streambase_postgrest import Postgrest as SharedPostgrest
-    from spotify_lookup_tracking import TRACKING_FIELDS, lookup_candidate_filter, record_lookup, spotify_search_items
+    from spotify_lookup_tracking import TRACKING_FIELDS, lookup_candidate_filter, record_lookup, spotify_search_items, spotify_track_enrichment
 
 
 class Postgrest(SharedPostgrest):
@@ -108,14 +108,7 @@ class Spotify:
         if not item:
             return None
 
-        images = ((item.get("album") or {}).get("images") or [])
-        artists = item.get("artists") or []
-        return {
-            "spotify_track_id": item.get("id"),
-            "spotify_album_image_url": images[0]["url"] if images else None,
-            "spotify_artist_ids": [artist.get("id") for artist in artists if artist.get("id")],
-            "spotify_artist_names": [artist.get("name") for artist in artists if artist.get("name")],
-        }
+        return spotify_track_enrichment(item)
 
     def get_artists(self, artist_ids: List[str]) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []

@@ -113,6 +113,45 @@ def filter_playlists_by_keys(playlists: List[Playlist], keys: set[str]) -> List[
     return [playlist for playlist in playlists if playlist.playlist_key in keys]
 
 
+def preserve_track_first_seen(track_rows: Dict[str, dict], existing_rows: List[dict], membership_rows: List[dict] = None):
+    """Keep the earliest known observation date, including recoverable membership evidence."""
+    earliest = {}
+    for row in existing_rows:
+        isrc = norm_isrc(row.get("isrc") or "")
+        first_seen = row.get("first_seen")
+        if isrc and first_seen:
+            earliest[isrc] = str(first_seen)
+    for row in membership_rows or []:
+        isrc = norm_isrc(row.get("isrc") or "")
+        valid_from = row.get("valid_from")
+        if isrc and valid_from and (isrc not in earliest or str(valid_from) < earliest[isrc]):
+            earliest[isrc] = str(valid_from)
+    for isrc, track in track_rows.items():
+        previous = earliest.get(isrc)
+        if previous and previous < track["first_seen"]:
+            track["first_seen"] = previous
+
+
+def plan_membership_changes(active_rows: List[dict], today_isrcs: Set[str], run_date: date):
+    """Split additions, ordinary closures, and additions retracted on the same day."""
+    active_isrcs = {str(row["isrc"]) for row in active_rows}
+    additions = today_isrcs - active_isrcs
+    removed = active_isrcs - today_isrcs
+    close_rows = []
+    retract_rows = []
+    for row in active_rows:
+        if str(row["isrc"]) in removed:
+            if date.fromisoformat(str(row["valid_from"])[:10]) == run_date:
+                retract_rows.append(row)
+            else:
+                close_rows.append(row)
+    return additions, close_rows, retract_rows
+
+
+def has_complete_playlist_coverage(expected_keys: Set[str], present_keys: Set[str]) -> bool:
+    return expected_keys.issubset(present_keys)
+
+
 def date_batches(start: date, end: date, batch_days: int) -> List[Tuple[date, date]]:
     if batch_days < 1:
         raise ValueError("batch_days must be at least 1")
@@ -387,7 +426,16 @@ def main():
                 continue
             streams_by_isrc[isrc] = streams
 
-        pg.upsert("tracks", list(all_track_rows.values()), on_conflict="isrc")
+        if all_isrcs:
+            isrc_filter = f"isrc=in.({','.join(sorted(all_isrcs))})"
+            existing_track_rows = pg.select_all("tracks", "isrc,first_seen", isrc_filter)
+            membership_evidence = pg.select_all("playlist_memberships", "isrc,valid_from", isrc_filter)
+            preserve_track_first_seen(
+                {isrc: all_track_rows[isrc] for isrc in all_isrcs},
+                existing_track_rows,
+                membership_evidence,
+            )
+        pg.upsert("tracks", [all_track_rows[isrc] for isrc in sorted(all_isrcs)], on_conflict="isrc")
         upsert_daily_streams(
             pg,
             [
@@ -422,14 +470,12 @@ def main():
 
         active_rows = pg.select_all(
             "playlist_memberships",
-            "id,isrc",
+            "id,isrc,valid_from",
             f"playlist_key=eq.{playlist.playlist_key}&valid_to=is.null",
             order="id.asc",
         )
-        active_isrcs = {str(r["isrc"]) for r in active_rows}
         today_isrcs = all_isrcs
-        new_isrcs = today_isrcs - active_isrcs
-        removed_isrcs = active_isrcs - today_isrcs
+        new_isrcs, close_rows, retract_rows = plan_membership_changes(active_rows, today_isrcs, run_date)
         insert_memberships_idempotent(
             pg,
             [
@@ -441,13 +487,10 @@ def main():
                 for isrc in sorted(new_isrcs)
             ],
         )
-        for row in active_rows:
-            if str(row["isrc"]) in removed_isrcs:
-                pg.patch(
-                    "playlist_memberships",
-                    {"valid_to": prev_date.isoformat()},
-                    f"id=eq.{row['id']}",
-                )
+        for row in close_rows:
+            pg.patch("playlist_memberships", {"valid_to": prev_date.isoformat()}, f"id=eq.{row['id']}")
+        for row in retract_rows:
+            pg.delete("playlist_memberships", f"id=eq.{row['id']}")
 
         pg.insert(
             "raw_exports",
@@ -496,14 +539,20 @@ def main():
     )
     expected_playlist_keys = {playlist.playlist_key for playlist in configured_playlists}
     current_playlist_keys = {str(row["playlist_key"]) for row in current_stats}
-    if expected_playlist_keys.issubset(current_playlist_keys):
-        normalize_competitor_analytics(pg, run_date, run_id=run_id)
-    else:
+    if not has_complete_playlist_coverage(expected_playlist_keys, current_playlist_keys):
         missing_keys = sorted(expected_playlist_keys - current_playlist_keys)
         print(
             "WARN Skipping global competitor normalization for an incomplete run; "
             f"missing stats for: {', '.join(missing_keys)}"
         )
+        pg.patch(
+            "ingestion_runs",
+            {"status": "failed", "finished_at": datetime.now(timezone.utc).isoformat()},
+            f"id=eq.{run_id}",
+        )
+        raise SystemExit("Competitor day is incomplete; it remains retryable")
+
+    normalize_competitor_analytics(pg, run_date, run_id=run_id)
     pg.patch(
         "ingestion_runs",
         {"status": "success", "finished_at": datetime.now(timezone.utc).isoformat()},
