@@ -248,7 +248,9 @@ class Spotify:
                 items = body.get("tracks") if isinstance(body, dict) else None
                 if status == 200 and isinstance(items, list) and len(items) == len(ids):
                     return [
-                        (ENTRY_OK, item) if isinstance(item, dict) or item is None else (ENTRY_ERROR, None)
+                        (ENTRY_OK, item)
+                        if item is None or (isinstance(item, dict) and item.get("id") and not item.get("error"))
+                        else (ENTRY_ERROR, None)
                         for item in items
                     ]
                 return [(ENTRY_ERROR, None)] * len(ids)
@@ -256,7 +258,7 @@ class Spotify:
         out: List[Tuple[str, Optional[dict]]] = []
         for tid in ids:
             status, body = self.get(f"/tracks/{quote(tid, safe='')}{single}")
-            if status == 200 and isinstance(body, dict):
+            if status == 200 and isinstance(body, dict) and body.get("id") and not body.get("error"):
                 out.append((ENTRY_OK, body))
             elif status == 404:
                 out.append((ENTRY_OK, None))
@@ -326,10 +328,25 @@ def search_markets(body: dict, isrc: str, universe: set) -> set:
     for item in items or []:
         if not isinstance(item, dict):
             continue
-        item_isrc = norm_isrc((item.get("external_ids") or {}).get("isrc"))
+        external_ids = item.get("external_ids")
+        item_isrc = norm_isrc(external_ids.get("isrc") if isinstance(external_ids, dict) else None)
         if item_isrc and item_isrc == isrc:
             found |= _list_markets(item, universe)
     return found
+
+
+def valid_search_body(body: Any, isrc: str) -> bool:
+    """True only when the envelope and any exact-ISRC market list are usable."""
+    tracks = body.get("tracks") if isinstance(body, dict) else None
+    items = tracks.get("items") if isinstance(tracks, dict) else None
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return False
+    for item in items:
+        external_ids = item.get("external_ids")
+        item_isrc = norm_isrc(external_ids.get("isrc") if isinstance(external_ids, dict) else None)
+        if item_isrc == isrc and not isinstance(item.get("available_markets"), list):
+            return False
+    return True
 
 
 def verify_plan(groups: Dict[str, List[str]], max_verify_requests: int) -> Tuple[List[str], List[str]]:
@@ -383,6 +400,7 @@ def scan_catalog(
     resolved_id: Dict[str, str] = {}
     probe_hit: Dict[str, str] = {}
     remaining = list(needs_resolve)
+    probe_errors: set = set()
     for market in PROBE_MARKETS:
         if not remaining:
             break
@@ -390,6 +408,8 @@ def scan_catalog(
         still: List[str] = []
         for isrc in remaining:
             state, entry = probed[stored[isrc]]
+            if state == ENTRY_ERROR:
+                probe_errors.add(isrc)
             available, _reason, relinked = classify_entry(entry if state == ENTRY_OK else None, stored[isrc])
             if state == ENTRY_OK and available:
                 probe_hit[isrc] = market
@@ -421,15 +441,23 @@ def scan_catalog(
         status, body = sp.search_isrc(norm_isrc(isrc))
         if getattr(sp, "requests", 0) > max_requests:
             raise RequestBudgetExceeded(f"Spotify request budget of {max_requests} exceeded")
-        if status != 200 or not isinstance(body, dict):
+        if status != 200 or not valid_search_body(body, norm_isrc(isrc)):
             results[isrc]["unavailable"] = {mk: "unverified" for mk in universe}
-            results[isrc]["unverified"] = list(universe)
+            if isrc in probe_errors:
+                results[isrc]["errored"] = list(universe)
+                results[isrc]["unavailable"] = {}
+            else:
+                results[isrc]["unverified"] = list(universe)
             union.pop(isrc, None)
             continue
         found = search_markets(body, norm_isrc(isrc), uni)
         if found:
             union[isrc] = found
             results[isrc]["relinked"] = True
+        elif isrc in probe_errors:
+            results[isrc]["errored"] = list(universe)
+            results[isrc]["unavailable"] = {}
+            union.pop(isrc, None)
         else:
             not_found.add(isrc)
             results[isrc]["unavailable"] = {mk: "not_found" for mk in universe}
@@ -479,13 +507,18 @@ def carried_markets(scan: dict) -> List[str]:
     return list(scan["errored"]) + list(scan.get("unverified", []))
 
 
-def effective_unavailable(prev: Optional[dict], scan: dict) -> Dict[str, str]:
-    """Scan result where errored/unverified markets keep their previous state when a row exists."""
+def effective_unavailable(
+    prev: Optional[dict], scan: dict, observed_markets: Optional[Iterable[str]] = None
+) -> Dict[str, str]:
+    """Keep prior state for uncertain checks and markets omitted from the current universe."""
     out = dict(scan["unavailable"])
     if prev:
         prev_markets = prev.get("unavailable_markets") or []
         prev_reasons = prev.get("unavailable_reasons") or {}
-        for market in carried_markets(scan):
+        carried = set(carried_markets(scan))
+        if observed_markets is not None:
+            carried.update(set(prev_markets) - set(observed_markets))
+        for market in carried:
             if market in prev_markets:
                 out[market] = prev_reasons.get(market) or "none"
             else:
@@ -532,16 +565,18 @@ def build_row(
     prev: Optional[dict],
     universe_size: int,
     now_iso: str,
+    observed_markets: Optional[Iterable[str]] = None,
 ) -> dict:
-    unavailable = effective_unavailable(prev, scan)
+    unavailable = effective_unavailable(prev, scan, observed_markets)
     markets = sorted(unavailable)
+    in_universe_unavailable = len(set(markets) & set(observed_markets)) if observed_markets is not None else len(markets)
     prev_markets = sorted((prev or {}).get("unavailable_markets") or [])
     changed = prev is None or prev_markets != markets
     return {
         "isrc": candidate["isrc"],
         "spotify_track_id": candidate["spotify_track_id"].strip(),
         "markets_checked": universe_size,
-        "available_count": universe_size - len(markets),
+        "available_count": universe_size - in_universe_unavailable,
         "unavailable_markets": markets,
         "unavailable_reasons": {m: unavailable[m] for m in markets},
         "relinked": bool(scan["relinked"]),
@@ -855,10 +890,15 @@ def run(pg: Postgrest, sp: Any, args: argparse.Namespace) -> int:
     for cand in todo:
         prev = prev_by_isrc.get(cand["isrc"])
         res = results[cand["isrc"]]
-        row = build_row(cand, res, prev, len(markets), now_iso)
+        row = build_row(cand, res, prev, len(markets), now_iso, markets)
         upserts.append(row)
         report_rows.append((cand, row))
-        for ev in diff_events(prev, effective_unavailable(prev, res), carried_markets(res), cand["isrc"] in new_isrcs):
+        for ev in diff_events(
+            prev,
+            effective_unavailable(prev, res, markets),
+            carried_markets(res),
+            cand["isrc"] in new_isrcs,
+        ):
             new_events.append({"isrc": cand["isrc"], **ev})
 
     restricted = [r for r in upserts if r["unavailable_markets"]]
@@ -890,33 +930,19 @@ def run(pg: Postgrest, sp: Any, args: argparse.Namespace) -> int:
         write_step_summary("\n".join(summary + ["- Dry run: nothing written."]))
         return 0
 
-    # Events first so a crash can't record a change without its alert. Skip an
-    # event when the latest one for that (isrc, market) already says the same.
-    if new_events:
-        since = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
-        recent = pg.select_all(
-            "spotify_track_market_events",
-            "isrc,market,event,detected_at",
-            f"detected_at=gte.{quote(since)}",
-            order="detected_at.asc",
-        )
-        latest = {(r["isrc"], r["market"]): r["event"] for r in recent}
-        rows = [
-            # PostgREST bulk inserts need identical keys on every row.
-            {
-                "isrc": e["isrc"],
-                "market": e["market"],
-                "event": e["event"],
-                "reason": e["reason"],
-                "notified_at": None,
-            }
-            for e in new_events
-            if latest.get((e["isrc"], e["market"])) != e["event"]
-        ]
-        for start in range(0, len(rows), 500):
-            pg.insert("spotify_track_market_events", rows[start : start + 500])
-    for start in range(0, len(upserts), 500):
-        pg.upsert("spotify_track_market_availability", upserts[start : start + 500], on_conflict="isrc")
+    # The RPC commits state and its event rows together. Notification remains
+    # outside the transaction so an email failure can be retried independently.
+    event_rows = [
+        {
+            "isrc": e["isrc"],
+            "market": e["market"],
+            "event": e["event"],
+            "reason": e["reason"],
+            "notified_at": None,
+        }
+        for e in new_events
+    ]
+    pg.rpc("commit_spotify_market_scan", {"p_availability": upserts, "p_events": event_rows})
 
     # Email every event (lost and regained) not yet notified, one email per run (also retries a failed email step).
     pending = pg.select_all(
