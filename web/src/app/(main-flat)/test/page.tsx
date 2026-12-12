@@ -7,6 +7,7 @@ import { Alert } from "@/components/ui/Alert";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { TestExperimentsClient } from "./TestExperimentsClient";
 import type { TestDailyRow, TestPlaylistLabel, TestRunRow, TestSankeyRow } from "./testTypes";
+import { positiveDailyStreamValue } from "./sankeyDailyValue";
 
 export const dynamic = "force-dynamic";
 
@@ -116,7 +117,7 @@ export default async function TestExperimentsPage() {
     for (const row of result.value.data ?? []) {
       const daily = row.daily != null ? Number(row.daily) : null;
       const total = row.total != null ? Number(row.total) : null;
-      const value = daily != null && daily > 0 ? daily : total != null && total > 0 ? total : 0;
+      const value = positiveDailyStreamValue(daily);
       if (!Number.isFinite(value) || value <= 0) continue;
       sankeyRows.push({
         group_key: groupKey,

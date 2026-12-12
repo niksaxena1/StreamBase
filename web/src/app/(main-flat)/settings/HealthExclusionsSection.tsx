@@ -6,6 +6,7 @@ import { GlassTable, TableCell, TableRow, EmptyState } from "@/components/ui/Gla
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
 import { TrackExclusionForm } from "./TrackExclusionForm";
 import { showToast } from "@/lib/toast";
+import { useSettingsTracks } from "@/lib/settings/SettingsTracksContext";
 
 type Exclusion = {
   id: number;
@@ -34,7 +35,7 @@ export type ExclusionTabConfig = {
   exclusions: Exclusion[];
   addAction: (formData: FormData) => Promise<void>;
   removeAction: (formData: FormData) => Promise<void>;
-  formTracks: Track[];
+  trackSource: "all" | "unenriched";
   notePlaceholder: string;
   allowMulti?: boolean;
   submitLabel?: string;
@@ -43,14 +44,13 @@ export type ExclusionTabConfig = {
 interface HealthExclusionsSectionProps {
   tabs: ExclusionTabConfig[];
   playlists: Playlist[];
-  allTracks: Track[];
 }
 
 export function HealthExclusionsSection({
   tabs,
   playlists,
-  allTracks,
 }: HealthExclusionsSectionProps) {
+  const { all: allTracks, unenriched } = useSettingsTracks();
   const [activeKey, setActiveKey] = useState(tabs[0]?.key ?? "");
 
   const trackMap = useMemo(() => {
@@ -104,7 +104,7 @@ export function HealthExclusionsSection({
       {/* Form */}
       <TrackExclusionForm
         addHealthExclusion={active.addAction}
-        tracks={active.formTracks}
+        tracks={active.trackSource === "unenriched" ? unenriched : allTracks}
         playlists={playlists}
         notePlaceholder={active.notePlaceholder}
         allowMulti={active.allowMulti}

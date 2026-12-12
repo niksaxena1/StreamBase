@@ -12,9 +12,12 @@ import {
   loadCompetitorLabelScope,
   loadCompetitorTracksForArtist,
   sumCompetitorStreamsForIsrcs,
+  COMPETITOR_EFFECTIVE_STREAMS_VIEW,
 } from "@/lib/competitorLabelScope.server";
 import { isInCompetitorScope } from "@/lib/competitorLabelScope";
 import { normalizeDatasetMode } from "@/lib/datasetMode";
+import { recentStreamFloor } from "@/lib/streamHistoryBounds";
+import { requireData } from "@/lib/supabase/requireData";
 
 export const dynamic = "force-dynamic";
 
@@ -25,24 +28,25 @@ async function resolveLatestRunDate(
   datasetMode: "own" | "competitor",
 ): Promise<string | null> {
   const cacheSuffix = datasetMode;
-  const { data: latestRun } = await cachedQuery(
+  const { data: latestRun, error: latestError } = await cachedQuery(
     async () => {
       if (datasetMode === "competitor") {
-        const { data: fromRuns } = await client
+        const { data: fromRuns, error: runsError } = await client
           .from("ingestion_runs")
           .select("run_date")
           .order("run_date", { ascending: false })
           .limit(1)
           .maybeSingle();
+        if (runsError) return { data: null, error: runsError };
         if (fromRuns?.run_date) return { data: fromRuns, error: null };
 
-        const { data: fromStats } = await client
+        const { data: fromStats, error: statsError } = await client
           .from("playlist_daily_stats")
           .select("date")
           .order("date", { ascending: false })
           .limit(1)
           .maybeSingle();
-        return { data: fromStats ? { run_date: fromStats.date } : null, error: null };
+        return { data: fromStats ? { run_date: fromStats.date } : null, error: statsError };
       }
 
       return await client
@@ -58,6 +62,7 @@ async function resolveLatestRunDate(
     CACHE_TTL_5MIN,
   );
 
+  if (latestError) throw latestError;
   const row = latestRun as { run_date?: string; date?: string } | null;
   return row?.run_date ?? row?.date ?? null;
 }
@@ -77,20 +82,22 @@ async function fetchSearchStats(args: {
       if (!isInCompetitorScope(id, competitorScope?.scopedIsrcs)) {
         return { type: "track", streams: 0 };
       }
-      const q = dataClient.from("track_daily_streams").select("streams_cumulative");
-      const { data: trackStats } = latestRunDate
+      const q = dataClient.from(COMPETITOR_EFFECTIVE_STREAMS_VIEW).select("streams_cumulative").gte("date", recentStreamFloor());
+      const { data: trackStats, error } = latestRunDate
         ? await q.eq("date", latestRunDate).eq("isrc", id).maybeSingle()
         : await q.eq("isrc", id).order("date", { ascending: false }).limit(1).maybeSingle();
+      if (error) throw new Error(error.message);
       return {
         type: "track",
         streams: Number((trackStats as { streams_cumulative?: number } | null)?.streams_cumulative ?? 0),
       };
     }
 
-    const q = dataClient.from("track_daily_streams_effective_public").select("streams_cumulative");
-    const { data: trackStats } = latestRunDate
+    const q = dataClient.from("track_daily_streams_effective_public").select("streams_cumulative").gte("date", recentStreamFloor());
+    const { data: trackStats, error } = latestRunDate
       ? await q.eq("date", latestRunDate).eq("isrc", id).maybeSingle()
       : await q.eq("isrc", id).order("date", { ascending: false }).limit(1).maybeSingle();
+    if (error) throw new Error(error.message);
     return {
       type: "track",
       streams: Number((trackStats as { streams_cumulative?: number } | null)?.streams_cumulative ?? 0),
@@ -121,7 +128,7 @@ async function fetchSearchStats(args: {
       artist_id: id,
       run_date: latestRunDate,
     });
-    if (error) return { type: "artist", streams: 0 };
+    if (error) throw new Error(error.message);
     return { type: "artist", streams: Number(totalStreams ?? 0) };
   }
 
@@ -130,12 +137,13 @@ async function fetchSearchStats(args: {
       if (!isInCompetitorScope(id, competitorScope?.playlistKeys)) {
         return { type: "playlist", streams: 0 };
       }
-      const { data: row } = await dataClient
+      const { data: row, error } = await dataClient
         .from("playlist_daily_stats")
         .select("total_streams_cumulative")
         .eq("playlist_key", id)
         .eq("date", latestRunDate)
         .maybeSingle();
+      if (error) throw new Error(error.message);
       return {
         type: "playlist",
         streams: Number((row as { total_streams_cumulative?: number } | null)?.total_streams_cumulative ?? 0),
@@ -146,7 +154,7 @@ async function fetchSearchStats(args: {
       playlist_key: id,
       run_date: latestRunDate,
     });
-    if (error) return { type: "playlist", streams: 0 };
+    if (error) throw new Error(error.message);
     return { type: "playlist", streams: Number(totalStreams ?? 0) };
   }
 
@@ -168,23 +176,25 @@ export async function GET(request: NextRequest) {
     }
 
     const svc = supabaseService();
-    const { data: settings } = await svc
+    const { data: settings, error: settingsError } = await svc
       .from("user_settings")
       .select("dataset_mode,competitor_label_key")
       .eq("user_id", auth.user.id)
       .maybeSingle();
+    requireData({ data: settings, error: settingsError }, "dataset settings");
     const datasetMode = normalizeDatasetMode(settings?.dataset_mode);
     let competitorLabelKey =
       typeof settings?.competitor_label_key === "string" && settings.competitor_label_key.trim()
         ? settings.competitor_label_key.trim()
         : null;
     if (datasetMode === "competitor" && !competitorLabelKey) {
-      const { data: labels } = await svc
+      const { data: labels, error: labelsError } = await svc
         .schema("competitor")
         .from("labels")
         .select("label_key,display_name")
         .eq("is_active", true)
         .order("display_name", { ascending: true });
+      if (labelsError) throw new Error(labelsError.message);
       competitorLabelKey = resolveCompetitorLabelKey(
         null,
         (labels ?? []) as Array<{ label_key: string; display_name: string }>,
@@ -207,7 +217,7 @@ export async function GET(request: NextRequest) {
           })
         : null;
 
-    const { data: payload } = await cachedQuery(
+    const { data: payload, error: statsError } = await cachedQuery(
       async () => {
         const stats = await fetchSearchStats({
           datasetMode,
@@ -224,6 +234,10 @@ export async function GET(request: NextRequest) {
       CACHE_TTL_24H,
     );
 
+    if (statsError) {
+      logError("Search stats query failed", statsError);
+      return apiJsonErr("Stats unavailable", 503);
+    }
     if (payload) return apiJsonOk(payload);
 
     return apiJsonErr("Invalid type", 400);

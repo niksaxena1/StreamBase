@@ -1,8 +1,17 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { hasCompleteDateFieldInput } from "./dateFieldInput";
 
 type DateParts = { day: number; month: number; year: number };
+
+function toDraft(d: DateParts) {
+  return { day: String(d.day).padStart(2, "0"), month: String(d.month).padStart(2, "0"), year: String(d.year) };
+}
+
+function isSameDay(a: DateParts, b: DateParts) {
+  return a.day === b.day && a.month === b.month && a.year === b.year;
+}
 
 export function DateInput(props: { value?: Date; onChange: (date: Date) => void }) {
   const { value, onChange } = props;
@@ -11,10 +20,21 @@ export function DateInput(props: { value?: Date; onChange: (date: Date) => void 
     return { day: d.getDate(), month: d.getMonth() + 1, year: d.getFullYear() };
   });
 
+  const [draft, setDraft] = useState(() => toDraft(date));
   const dayRef = useRef<HTMLInputElement | null>(null);
   const monthRef = useRef<HTMLInputElement | null>(null);
   const yearRef = useRef<HTMLInputElement | null>(null);
   const initialDate = useRef<DateParts>(date);
+
+  const valueTime = value?.getTime();
+  useEffect(() => {
+    if (valueTime == null) return;
+    const d = new Date(valueTime);
+    const next = { day: d.getDate(), month: d.getMonth() + 1, year: d.getFullYear() };
+    initialDate.current = next;
+    setDate(next);
+    setDraft(toDraft(next));
+  }, [valueTime]);
 
   function validate(field: keyof DateParts, v: number, current: DateParts): boolean {
     if (
@@ -32,27 +52,37 @@ export function DateInput(props: { value?: Date; onChange: (date: Date) => void 
 
   const handleInputChange =
     (field: keyof DateParts) => (e: React.ChangeEvent<HTMLInputElement>) => {
-      const newValue = e.target.value ? Number(e.target.value) : NaN;
-      const next = { ...date, [field]: Number.isNaN(newValue) ? date[field] : newValue } as DateParts;
-      setDate(next);
-
-      if (!Number.isNaN(newValue) && validate(field, newValue, next)) {
+      const raw = e.target.value.replace(/\D/g, "").slice(0, field === "year" ? 4 : 2);
+      setDraft((current) => ({ ...current, [field]: raw }));
+      if (!hasCompleteDateFieldInput(field, raw)) return;
+      const newValue = Number(raw);
+      const current = { day: Number(draft.day) || date.day, month: Number(draft.month) || date.month, year: Number(draft.year) || date.year };
+      const next = { ...current, [field]: newValue } as DateParts;
+      if (validate(field, newValue, next)) {
+        setDate(next);
+        initialDate.current = next;
         onChange(new Date(next.year, next.month - 1, next.day));
       }
     };
 
   const handleBlur =
     (field: keyof DateParts) => (e: React.FocusEvent<HTMLInputElement>) => {
-      if (!e.target.value) {
-        setDate(initialDate.current);
+      const raw = e.target.value;
+      const newValue = Number(raw);
+      const current = { day: Number(draft.day) || date.day, month: Number(draft.month) || date.month, year: Number(draft.year) || date.year };
+      const next = { ...current, [field]: newValue } as DateParts;
+      if (!raw || Number.isNaN(newValue) || !validate(field, newValue, next)) {
+        const restore = initialDate.current;
+        setDate(restore);
+        setDraft(toDraft(restore));
         return;
       }
-      const newValue = Number(e.target.value);
-      if (Number.isNaN(newValue) || !validate(field, newValue, date)) {
-        setDate(initialDate.current);
-        return;
-      }
-      initialDate.current = { ...date, [field]: newValue } as DateParts;
+      setDraft(toDraft(next));
+      // Leaving a field without changing the date must not count as a new selection.
+      if (isSameDay(next, initialDate.current)) return;
+      setDate(next);
+      initialDate.current = next;
+      onChange(new Date(next.year, next.month - 1, next.day));
     };
 
   const handleKeyDown =
@@ -111,6 +141,8 @@ export function DateInput(props: { value?: Date; onChange: (date: Date) => void 
         }
 
         setDate(next);
+        setDraft(toDraft(next));
+        initialDate.current = next;
         onChange(new Date(next.year, next.month - 1, next.day));
       }
 
@@ -146,7 +178,7 @@ export function DateInput(props: { value?: Date; onChange: (date: Date) => void 
         type="text"
         inputMode="numeric"
         maxLength={2}
-        value={String(date.day).padStart(2, "0")}
+        value={draft.day}
         onChange={handleInputChange("day")}
         onKeyDown={handleKeyDown("day")}
         onFocus={(e) => e.currentTarget.select()}
@@ -161,7 +193,7 @@ export function DateInput(props: { value?: Date; onChange: (date: Date) => void 
         type="text"
         inputMode="numeric"
         maxLength={2}
-        value={String(date.month).padStart(2, "0")}
+        value={draft.month}
         onChange={handleInputChange("month")}
         onKeyDown={handleKeyDown("month")}
         onFocus={(e) => e.currentTarget.select()}
@@ -176,7 +208,7 @@ export function DateInput(props: { value?: Date; onChange: (date: Date) => void 
         type="text"
         inputMode="numeric"
         maxLength={4}
-        value={String(date.year)}
+        value={draft.year}
         onChange={handleInputChange("year")}
         onKeyDown={handleKeyDown("year")}
         onFocus={(e) => e.currentTarget.select()}

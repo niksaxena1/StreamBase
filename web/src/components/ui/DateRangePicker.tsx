@@ -429,7 +429,6 @@ const DateRangePickerInner = forwardRef<DateRangePickerHandle, {
                 >
                   <div className="flex items-center gap-2 flex-wrap">
                     <DateInput
-                      key={range?.from ? formatYmd(range.from) : "from-none"}
                       value={range?.from}
                       onChange={(d) => {
                         const from = clampToBounds(d);
@@ -441,7 +440,6 @@ const DateRangePickerInner = forwardRef<DateRangePickerHandle, {
                     />
                     <span className="text-xs opacity-40">–</span>
                     <DateInput
-                      key={range?.to ? formatYmd(range.to) : "to-none"}
                       value={range?.to}
                       onChange={(d) => {
                         const to = clampToBounds(d);

@@ -13,6 +13,8 @@ export type CompetitorLabelScope = {
   playlistKeys: Set<string> | null;
 };
 
+export const COMPETITOR_EFFECTIVE_STREAMS_VIEW = "track_daily_streams_effective_public";
+
 const MEMBERSHIP_ISRC_CHUNK = 500;
 
 /**
@@ -28,11 +30,12 @@ export async function loadCompetitorLabelScope(
     return { scopedIsrcs: null, playlistKeys: null };
   }
 
-  const { data: playlistRows } = await client
+  const { data: playlistRows, error: playlistError } = await client
     .from("playlists")
     .select("playlist_key")
     .eq("is_active", true)
     .eq("label_key", labelKey);
+  if (playlistError) throw new Error(playlistError.message);
 
   const playlistKeys = new Set(
     (playlistRows ?? []).map((r: { playlist_key: string }) => r.playlist_key).filter(Boolean),
@@ -66,11 +69,12 @@ export async function sumCompetitorStreamsForIsrcs(
 
   let total = 0;
   for (const part of chunk(unique, MEMBERSHIP_ISRC_CHUNK)) {
-    const { data: streamRows } = await client
-      .from("track_daily_streams_effective_public")
+    const { data: streamRows, error } = await client
+      .from(COMPETITOR_EFFECTIVE_STREAMS_VIEW)
       .select("streams_cumulative")
       .eq("date", args.latestRunDate)
       .in("isrc", part);
+    if (error) throw new Error(error.message);
     total += (streamRows ?? []).reduce(
       (sum: number, row: { streams_cumulative?: number | null }) =>
         sum + Number(row.streams_cumulative ?? 0),
@@ -94,11 +98,12 @@ export async function loadCompetitorTracksForArtist(
     const isrcList = [...scopedIsrcs];
     const rows: Array<{ isrc: string; spotify_artist_ids: string[] | null }> = [];
     for (const part of chunk(isrcList, MEMBERSHIP_ISRC_CHUNK)) {
-      const { data } = await client
+      const { data, error } = await client
         .from("tracks")
         .select("isrc,spotify_artist_ids")
         .in("isrc", part)
         .contains("spotify_artist_ids", [id]);
+      if (error) throw new Error(error.message);
       rows.push(
         ...((data ?? []) as Array<{ isrc: string; spotify_artist_ids: string[] | null }>),
       );
@@ -106,10 +111,11 @@ export async function loadCompetitorTracksForArtist(
     return rows;
   }
 
-  const { data: trackRows } = await client
+  const { data: trackRows, error } = await client
     .from("tracks")
     .select("isrc,spotify_artist_ids")
     .contains("spotify_artist_ids", [id])
     .limit(5000);
+  if (error) throw new Error(error.message);
   return (trackRows ?? []) as Array<{ isrc: string; spotify_artist_ids: string[] | null }>;
 }

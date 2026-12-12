@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { fetchApiJson } from "@/lib/api";
+import { canDrainSaiQueue, shouldClearConversation } from "./saiQueue";
 import { usePathname, useSearchParams } from "next/navigation";
 
 type Role = "user" | "assistant";
@@ -181,16 +182,13 @@ export function SAIWidget() {
 
   useEffect(() => {
     // Auto-send queued message when streaming ends.
-    if (isStreaming) return;
-    if (!open) return;
-    if (!conversationId) return;
-    if (queue.length === 0) return;
+    if (!canDrainSaiQueue({ streaming: isStreaming, open, conversationId, queueLength: queue.length })) return;
     const next = queue[0];
     setQueue((q) => q.slice(1));
     void sendMessage(next.content);
     // Intentional: sendMessage changes frequently and would cause loops; use isStreaming as trigger
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isStreaming]);
+  }, [isStreaming, open, conversationId, queue.length]);
 
   function buildTranscript(msgs: UiMessage[]) {
     const lines: string[] = [];
@@ -254,10 +252,12 @@ export function SAIWidget() {
     }
   }
 
-  async function newChat(): Promise<string | null> {
-    setIsStreaming(false);
-    setQueue([]);
-    setMessages([]);
+  async function newChat(options: { clear?: boolean } = {}): Promise<string | null> {
+    if (shouldClearConversation(options)) {
+      setIsStreaming(false);
+      setQueue([]);
+      setMessages([]);
+    }
     let cid: string | null = null;
     try {
       const json = await fetchApiJson<{ conversationId?: string }>("/api/sai/new", { method: "POST" });
@@ -299,7 +299,7 @@ export function SAIWidget() {
 
       // If the server says the conversation was deleted (410), auto-create a new one and retry once.
       if (resp.status === 410) {
-        const fresh = await newChat();
+        const fresh = await newChat({ clear: false });
         if (fresh) {
           cid = fresh;
           resp = await doFetch(fresh);
