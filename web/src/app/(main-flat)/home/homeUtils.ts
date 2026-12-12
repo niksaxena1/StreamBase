@@ -1,6 +1,20 @@
 import type { PlaylistDailyStatsRow } from "./homeTypes";
 import { formatMilestoneCompact, generateAutoMilestonesFromMax as generateAutoMilestonesFromMaxShared } from "@/lib/milestones";
 import { formatCompactMoney } from "@/lib/format";
+import type { Granularity } from "@/components/ui/GranularitySelect";
+import { aggregateChartPoints, aggregateCumulativeSeries } from "@/lib/granularity";
+
+export function homeChartSeriesForDisplay<T extends { date: string; value: number | null; ma7?: number | null }>(
+  daily: T[],
+  total: T[],
+  granularity: Granularity,
+  adaptiveHistory: boolean,
+) {
+  const dailyRows = adaptiveHistory ? daily : aggregateChartPoints(daily, granularity);
+  const measuredTotals = total.filter((point): point is T & { value: number } => point.value != null);
+  const totalRows = adaptiveHistory ? measuredTotals : aggregateCumulativeSeries(measuredTotals, granularity);
+  return { daily: dailyRows, total: totalRows };
+}
 
 // ============================================================================
 // Storage keys
@@ -43,7 +57,9 @@ export function parseMilestonesText(
   const out: number[] = [];
   for (const p0 of parts) {
     const cleaned = p0.toLowerCase().trim().replace(/_/g, "").replace(/,/g, "");
-    const isUsd = args.mode === "revenue" || cleaned.startsWith("$");
+    // Explicit currency values are converted to stream thresholds; plain values
+    // always remain stream counts so revenue-mode editor text round-trips.
+    const isUsd = cleaned.startsWith("$");
     const p = cleaned.startsWith("$") ? cleaned.slice(1) : cleaned;
 
     const m = p.match(/^(\d+(?:\.\d+)?)([kmb])?$/i);

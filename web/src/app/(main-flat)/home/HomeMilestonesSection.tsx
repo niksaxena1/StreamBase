@@ -394,7 +394,7 @@ export function HomeMilestonesSection(props: {
                     setMilestoneSettingsError(null);
                     setMilestoneSettingsText(
                       activeMilestonesForEditing
-                        .map((n) => formatMilestoneHeaderLabel(n, milestoneMode, streamPayoutPerStreamUsd))
+                        .map(formatMilestoneForInput)
                         .join(", "),
                     );
                     setMilestoneSettingsOpen(true);
@@ -443,12 +443,12 @@ export function HomeMilestonesSection(props: {
         open={milestoneSettingsOpen}
         onClose={() => { setMilestoneSettingsOpen(false); setMilestoneSettingsError(null); }}
         title="Milestone settings"
-        subtitle="Enter milestones separated by commas/spaces (supports 100k, 250k, 1m, 10m). Minimum is 100k."
+        subtitle="Enter stream thresholds separated by commas/spaces (supports 100k, 250k, 1m, 10m). Minimum is 100k."
         maxWidthClassName="max-w-xl"
         showCloseButton={false}
       >
         <div className="space-y-3">
-          <label className="block text-xs font-medium" style={{ color: "var(--sb-text)" }}>Milestones</label>
+          <label className="block text-xs font-medium" style={{ color: "var(--sb-text)" }}>Stream thresholds</label>
           <textarea
             value={milestoneSettingsText}
             onChange={(e) => { setMilestoneSettingsText(e.target.value); setMilestoneSettingsError(null); }}

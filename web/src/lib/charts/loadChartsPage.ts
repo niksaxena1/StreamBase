@@ -125,14 +125,16 @@ export async function loadTrackChartHistory(args: {
   source: string;
   sourceTrackId: number;
   days: number;
+  endDate: string;
 }): Promise<HistoryPoint[]> {
   const { data, error } = await supabaseService()
     .schema("charts")
-    .rpc("track_chart_history", {
+    .rpc("track_chart_history_until", {
       p_chart_key: args.chartKey,
       p_source: args.source,
       p_source_track_id: args.sourceTrackId,
       p_days: args.days,
+      p_end_date: args.endDate,
     });
   if (error) throw new Error(error.message);
   return ((data ?? []) as Array<{ snapshot_date: string; position: number }>).map((r) => ({

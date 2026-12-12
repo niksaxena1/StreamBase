@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Virtualizer } from "@tanstack/react-virtual";
-import { buildConcentrationTableRows, CONCENTRATION_TRACK_HEIGHT, CONCENTRATION_DIVIDER_HEIGHT, CONCENTRATION_HEADER_HEIGHT } from "./concentrationTableRows";
+import { buildConcentrationTableRows, concentrationPlaylistCsvKey, playlistMembershipFilterResult, CONCENTRATION_TRACK_HEIGHT, CONCENTRATION_DIVIDER_HEIGHT, CONCENTRATION_HEADER_HEIGHT } from "./concentrationTableRows";
 
 describe("concentration virtual rows", () => {
   it("inserts the divider after the threshold without changing track indices", () => {
@@ -28,5 +28,20 @@ describe("concentration virtual rows", () => {
     const lastWindow = virtualizer.getVirtualItems();
     expect(lastWindow.length).toBeLessThan(35);
     expect(rows[lastWindow.at(-1)!.index]).toBe(3189);
+  });
+});
+
+describe("playlist membership results", () => {
+  const points = [{ isrc: "A" }, { isrc: "B" }];
+  it("withholds points until the selected playlist membership has loaded", () => {
+    expect(playlistMembershipFilterResult(points, "playlist-b", "playlist-a", new Set(["A"]))).toBeNull();
+    expect(playlistMembershipFilterResult(points, "playlist-b", null, null)).toBeNull();
+  });
+  it("treats a successful empty playlist as a real empty result", () => {
+    expect(playlistMembershipFilterResult(points, "empty", "empty", new Set())).toEqual([]);
+  });
+  it("matches the own concentration CSV playlist header to its field", () => {
+    expect(concentrationPlaylistCsvKey(false)).toBe("distro_playlist");
+    expect(concentrationPlaylistCsvKey(true)).toBe("playlists");
   });
 });

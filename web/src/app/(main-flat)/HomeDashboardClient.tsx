@@ -20,7 +20,6 @@ import {
   normalizeHomeDiagnosticsApiPayload,
 } from "@/lib/home/homeDiagnosticsApi";
 import { granularityLabel } from "@/components/ui/GranularitySelect";
-import { aggregateCumulativeSeries, aggregateChartPoints } from "@/lib/granularity";
 import { useSharedGranularity } from "@/lib/useSharedGranularity";
 
 import { useMetric } from "@/components/metrics/MetricContext";
@@ -54,6 +53,7 @@ import { HomeFilterBuilderSection } from "./home/HomeFilterBuilderSection";
 import {
   dailyStreamValuesForDataset,
   dailyStreamValuesForMixedOwnHistory,
+  homeChartSeriesForDisplay,
 } from "./home/homeUtils";
 import { completeTrailingDailyAverage } from "@/lib/dailyStreams";
 import { homePeriodCardTitle, homePeriodCardValue } from "@/lib/home/homePeriodCard";
@@ -519,17 +519,12 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
     return { filledSinceLastSnapshot, latestMissing };
   }, [props.datasetMode, props.history]);
 
-  const chartDataDaily: ChartPoint[] = useMemo(
-    () => aggregateChartPoints(series.daily, granularity) as ChartPoint[],
-    [series.daily, granularity],
+  const chartSeriesForDisplay = useMemo(
+    () => homeChartSeriesForDisplay(series.daily, series.total, granularity, props.legacyHistoryEnabled),
+    [props.legacyHistoryEnabled, series.daily, series.total, granularity],
   );
-  const chartDataTotal: ChartPoint[] = useMemo(
-    () => aggregateCumulativeSeries(
-      series.total.filter((p): p is { date: string; value: number } => p.value != null),
-      granularity,
-    ),
-    [series.total, granularity],
-  );
+  const chartDataDaily: ChartPoint[] = chartSeriesForDisplay.daily as ChartPoint[];
+  const chartDataTotal: ChartPoint[] = chartSeriesForDisplay.total as ChartPoint[];
 
   const allCatalogMa7 = useMemo(() => {
     if (props.playlistKey !== "all_catalog") return null;

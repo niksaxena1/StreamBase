@@ -13,6 +13,10 @@ import { todayIsoDate } from "@/lib/csv";
 import { HOME_DETAILS_STORAGE } from "./homeUtils";
 import type { PlaylistDailyStatsRow } from "./homeTypes";
 
+export function homeHistoryCsvDate(runDate: string): string {
+  return dataDateFromRunDate(runDate);
+}
+
 export function HomeHistorySection(props: {
   history: PlaylistDailyStatsRow[];
 }) {
@@ -45,7 +49,7 @@ export function HomeHistorySection(props: {
               <ChartCsvDownloadButton
                 filename={`home-history-${todayIsoDate()}.csv`}
                 rows={(props.history ?? []).map((r) => ({
-                  date: r.date,
+                  date: homeHistoryCsvDate(r.date),
                   track_count: r.track_count,
                   total_streams_cumulative: r.total_streams_cumulative,
                   daily_streams_net: r.daily_streams_net,

@@ -7,6 +7,8 @@ import { FilterBuilder, type TrackDataPoint, type PlaylistDataPoint, type DateDa
 import { fetchApiJson } from "@/lib/api";
 import { addDaysISO, dataDateFromRunDate, SOT_DATA_LAG_DAYS } from "@/lib/sotDates";
 import { deriveDateWindowMetrics } from "@/lib/home/dateWindow";
+import { usePayoutRate } from "@/components/payout/PayoutRateContext";
+import { estimateDateRevenue } from "@/lib/dateRevenue";
 
 const TRACK_ARTIST_STATUS_OPTIONS = [
   { value: "__artist_status:in_house", label: "In-House" },
@@ -26,12 +28,15 @@ export function HomeFilterBuilderSection({
   onRequestScatterData?: () => void;
   datasetMode?: "own" | "competitor";
 }) {
+  const { streamPayoutPerStreamUsd, error: payoutRateError } = usePayoutRate();
   const [filterDataRequested, setFilterDataRequested] = useState(false);
   const [playlistOptions, setPlaylistOptions] = useState<
     Array<{ value: string; label: string; imageUrl?: string | null; isAllCatalog?: boolean }>
   >([]);
   const [playlistData, setPlaylistData] = useState<PlaylistDataPoint[]>([]);
   const [dateData, setDateData] = useState<DateDataPoint[]>([]);
+  const [dateDataError, setDateDataError] = useState<string | null>(null);
+  const [dateRetry, setDateRetry] = useState(0);
   const [dateScopePlaylistKey, setDateScopePlaylistKey] = useState("all_catalog");
   const [artistImagesById, setArtistImagesById] = useState<Map<string, string | null>>(new Map());
   const [inHouseArtistIds, setInHouseArtistIds] = useState<Set<string>>(new Set());
@@ -75,7 +80,7 @@ export function HomeFilterBuilderSection({
           );
         }
       } catch {
-        // ignore
+        // Options are optional here; the filter still works without playlist names.
       }
     }
     void load();
@@ -155,16 +160,22 @@ export function HomeFilterBuilderSection({
     let cancelled = false;
     async function load() {
       if (datasetMode === "competitor") {
-        if (!cancelled) setDateData([]);
+        if (!cancelled) {
+          setDateData([]);
+          setDateDataError(null);
+        }
         return;
       }
+      setDateDataError(null);
       try {
         const url = dateScopePlaylistKey && dateScopePlaylistKey !== "all_catalog"
           ? `/api/dates/catalog-stats?playlist_key=${encodeURIComponent(dateScopePlaylistKey)}`
           : "/api/dates/catalog-stats";
         const obj = await fetchApiJson<{ rows?: unknown[] }>(url);
-        const rows = Array.isArray(obj.rows) ? obj.rows : [];
+        if (!Array.isArray(obj.rows)) throw new Error("Dates response is incomplete");
+        const rows = obj.rows;
         if (!cancelled) {
+          setDateDataError(null);
           // First pass: basic fields (convert run dates to data dates)
           const base = rows.map((r) => {
             const row = r as Record<string, unknown>;
@@ -179,7 +190,11 @@ export function HomeFilterBuilderSection({
               growth_pct: row?.growth_pct != null ? Number(row.growth_pct) : null,
               tracks_added: Number(row?.tracks_added ?? 0),
               day_of_week: dayOfWeek,
-              est_daily_revenue: row?.est_daily_revenue != null ? Number(row.est_daily_revenue) : null,
+              est_daily_revenue: estimateDateRevenue(
+                row?.daily_streams != null ? Number(row.daily_streams) : null,
+                streamPayoutPerStreamUsd,
+                !payoutRateError,
+              ),
               missing_streams_count: Number(row?.missing_streams_count ?? 0),
             };
           });
@@ -200,12 +215,15 @@ export function HomeFilterBuilderSection({
           );
         }
       } catch {
-        // ignore
+        if (!cancelled) {
+          setDateData([]);
+          setDateDataError("Dates could not be loaded. Retry before filtering date rows.");
+        }
       }
     }
     void load();
     return () => { cancelled = true; };
-  }, [dateScopePlaylistKey, datasetMode, filterDataRequested]);
+  }, [dateScopePlaylistKey, datasetMode, filterDataRequested, streamPayoutPerStreamUsd, payoutRateError, dateRetry]);
 
   useEffect(() => {
     if (!filterDataRequested) return;
@@ -349,6 +367,13 @@ export function HomeFilterBuilderSection({
   }, [trackScatterDataDate]);
 
   return (
+    <>
+    {dateDataError || payoutRateError ? (
+      <div className="mb-2 flex items-center gap-2 rounded-lg border p-2 text-xs" role="alert" style={{ borderColor: "var(--sb-border)", color: "var(--sb-error)" }}>
+        <span>{dateDataError ?? "Payout rate could not be loaded. Dates revenue is unavailable."}</span>
+        {dateDataError ? <button type="button" className="underline" onClick={() => setDateRetry((n) => n + 1)}>Retry</button> : null}
+      </div>
+    ) : null}
     <FilterBuilder
       trackData={trackData}
       playlistData={playlistData}
@@ -365,5 +390,6 @@ export function HomeFilterBuilderSection({
       onOpenChange={handleFilterOpenChange}
       datasetMode={datasetMode}
     />
+    </>
   );
 }

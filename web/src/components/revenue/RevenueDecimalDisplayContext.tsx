@@ -6,11 +6,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { fetchApiJson } from "@/lib/api";
 import { fetchUserSettingsBundle, invalidateUserSettingsBundle } from "@/lib/userSettingsBundleFetch";
+import { queuePreferenceSave } from "@/components/revenue/queuePreferenceSave";
 
 const STORAGE_KEY = "sb:revenue:mute-decimals";
 const UPDATED_EVENT = "sb:revenue-decimal-display-updated";
@@ -182,6 +184,8 @@ function removeMutedRevenueDecimals() {
 }
 
 export function RevenueDecimalDisplayProvider({ children }: { children: ReactNode }) {
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const preferenceRevision = useRef(0);
   const revenueDecimalDisplayMode = useSyncExternalStore(
     subscribeToStoredSetting,
     readStoredSetting,
@@ -192,9 +196,10 @@ export function RevenueDecimalDisplayProvider({ children }: { children: ReactNod
 
   useEffect(() => {
     let cancelled = false;
+    const revisionAtStart = preferenceRevision.current;
     void fetchUserSettingsBundle()
       .then((data) => {
-        if (cancelled || data.configured === false) return;
+        if (cancelled || data.configured === false || preferenceRevision.current !== revisionAtStart) return;
         const next = parseStoredSetting(String(data.revenue_decimal_display ?? "normal"));
         writeStoredSetting(next);
         window.dispatchEvent(new Event(UPDATED_EVENT));
@@ -246,18 +251,16 @@ export function RevenueDecimalDisplayProvider({ children }: { children: ReactNod
   }, [revenueDecimalDisplayMode, muteRevenueDecimals]);
 
   const setRevenueDecimalDisplayMode = useCallback((next: RevenueDecimalDisplayMode) => {
+    preferenceRevision.current++;
     writeStoredSetting(next);
     window.dispatchEvent(new Event(UPDATED_EVENT));
-    void fetchApiJson<{ revenue_decimal_display: RevenueDecimalDisplayMode }>("/api/user-settings/revenue-decimals", {
+    void queuePreferenceSave(saveQueue, () => fetchApiJson("/api/user-settings/revenue-decimals", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ revenue_decimal_display: next }),
-    })
-      .then((data) => {
-        const saved = parseStoredSetting(String(data.revenue_decimal_display ?? next));
-        writeStoredSetting(saved);
+    }))
+      .then(() => {
         invalidateUserSettingsBundle();
-        window.dispatchEvent(new Event(UPDATED_EVENT));
       })
       .catch(() => {
         // Local storage keeps the UI responsive even if the remote save fails.

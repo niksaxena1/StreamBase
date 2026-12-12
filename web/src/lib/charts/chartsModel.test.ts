@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildChartSummary,
   buildHistorySeries,
+  chartHistoryApiUrl,
   buildLabelLeaderboard,
   movementBannerText,
   movementDisplay,
@@ -129,5 +130,8 @@ describe("misc helpers", () => {
     );
     expect(s.map((p) => p.date)).toEqual(["2026-10-26", "2026-10-27", "2026-10-28"]);
     expect(s.map((p) => p.position)).toEqual([10, null, 8]);
+  });
+  it("anchors position history requests to the selected snapshot date", () => {
+    expect(chartHistoryApiUrl("beatport", 42, "2026-10-01")).toContain("end_date=2026-10-01");
   });
 });

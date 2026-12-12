@@ -39,7 +39,7 @@ import type { HomeConcentrationPlaylistOption } from "./homeTypes";
 import { IconButton } from "@/components/ui/Button";
 import type { ConcentrationShareSnapshotV1 } from "@/lib/share/concentrationSnapshot";
 import { createHomeRequestCache, scheduleVisibleHomePrefetch } from "@/lib/home/homeSectionPrefetch";
-import { buildConcentrationTableRows, CONCENTRATION_TRACK_HEIGHT, CONCENTRATION_DIVIDER_HEIGHT, CONCENTRATION_HEADER_HEIGHT } from "./concentrationTableRows";
+import { buildConcentrationTableRows, concentrationPlaylistCsvKey, playlistMembershipFilterResult, CONCENTRATION_TRACK_HEIGHT, CONCENTRATION_DIVIDER_HEIGHT, CONCENTRATION_HEADER_HEIGHT } from "./concentrationTableRows";
 
 const STORAGE_KEY_OPEN = "sb:home-concentration-open";
 const STORAGE_KEY_MODE = "sb:home-concentration-mode";
@@ -164,7 +164,10 @@ export function HomeConcentrationSection(props: {
   const [playlistKey, setPlaylistKey] = useState<string | null>(null);
   const [playlists, setPlaylists] = useState<PlaylistOption[]>([]);
   const [playlistIsrcs, setPlaylistIsrcs] = useState<Set<string> | null>(null);
+  const [membershipPlaylistKey, setMembershipPlaylistKey] = useState<string | null>(null);
   const [playlistLoading, setPlaylistLoading] = useState(false);
+  const [playlistError, setPlaylistError] = useState<string | null>(null);
+  const [playlistRetry, setPlaylistRetry] = useState(0);
   const [showCurveModal, setShowCurveModal] = useState(false);
   const animateEntrance = useChartEntrance(showCurveModal && !props.trackScatterLoading && props.trackScatterPoints.length > 0);
   // Distro/ISRC column toggle (default: show distro), same pattern as /catalog top-track tables.
@@ -228,9 +231,13 @@ export function HomeConcentrationSection(props: {
   useEffect(() => {
     if (filterMode !== "playlist" || !playlistKey || !props.latestRunDate) {
       setPlaylistIsrcs(null);
+      setPlaylistLoading(false);
+      setPlaylistError(null);
       return;
     }
     let cancelled = false;
+    setPlaylistIsrcs(null);
+    setPlaylistError(null);
     setPlaylistLoading(true);
 
     const membershipsUrl =
@@ -245,16 +252,23 @@ export function HomeConcentrationSection(props: {
     })
       .then((body) => {
         if (cancelled) return;
-        const isrcs = new Set<string>((body.rows ?? []).map((r) => r.isrc).filter(Boolean));
+        if (!Array.isArray(body.rows)) throw new Error("Playlist membership response is incomplete");
+        const isrcs = new Set<string>(body.rows.map((r) => r.isrc).filter(Boolean));
         setPlaylistIsrcs(isrcs);
+        setMembershipPlaylistKey(playlistKey);
         setPlaylistLoading(false);
       })
       .catch(() => {
-        if (!cancelled) setPlaylistLoading(false);
+        if (!cancelled) {
+          setPlaylistIsrcs(null);
+          setMembershipPlaylistKey(null);
+          setPlaylistError("Playlist membership could not be loaded. Try selecting the playlist again.");
+          setPlaylistLoading(false);
+        }
       });
 
     return () => { cancelled = true; };
-  }, [filterMode, playlistKey, props.datasetMode, props.latestRunDate]);
+  }, [filterMode, playlistKey, props.datasetMode, props.latestRunDate, playlistRetry]);
 
   // Fetch ISRCs for selected collector
   useEffect(() => {
@@ -311,13 +325,13 @@ export function HomeConcentrationSection(props: {
       );
     } else if (filterMode === "collector" && collectorIsrcs) {
       selected = props.trackScatterPoints.filter((p) => collectorIsrcs.has(p.isrc));
-    } else if (filterMode === "playlist" && playlistIsrcs) {
-      selected = props.trackScatterPoints.filter((p) => playlistIsrcs.has(p.isrc));
+    } else if (filterMode === "playlist") {
+      selected = playlistMembershipFilterResult(props.trackScatterPoints, playlistKey, membershipPlaylistKey, playlistIsrcs) ?? [];
     }
     return viewMode === "daily"
       ? selected.filter((point) => Number.isFinite(point.daily_streams_delta))
       : selected;
-  }, [props.trackScatterPoints, filterMode, artistId, collectorIsrcs, playlistIsrcs, viewMode]);
+  }, [props.trackScatterPoints, filterMode, artistId, collectorIsrcs, playlistIsrcs, membershipPlaylistKey, playlistKey, viewMode]);
 
   const getValue = useCallback(
     // Daily view only receives points with a known daily count (see filteredPoints).
@@ -434,6 +448,8 @@ export function HomeConcentrationSection(props: {
     return viewMode === "daily" ? "daily_streams" : "total_streams";
   }, [isRevenue, viewMode]);
 
+  const playlistColumnKey = concentrationPlaylistCsvKey(isCompetitorMode);
+
   const concentrationCsvRows = useMemo(() => {
     return sorted.map((p, i) => {
       const raw = Math.max(0, getValue(p));
@@ -443,7 +459,7 @@ export function HomeConcentrationSection(props: {
         isrc: p.isrc,
         artists: (p.artist_names ?? []).join(", "),
         release_date: p.release_date ?? "",
-        playlists: isCompetitorMode
+        [playlistColumnKey]: isCompetitorMode
           ? (p.memberPlaylists ?? []).map((pl) => pl.name).join(", ")
           : p.distroPlaylistName ?? "",
         [concentrationValueLabel]: valueExport,
@@ -451,9 +467,7 @@ export function HomeConcentrationSection(props: {
         cum_pct: (cumPcts[i] ?? 0).toFixed(2),
       } as Record<string, unknown>;
     });
-  }, [sorted, grandTotal, cumPcts, getValue, isCompetitorMode, isRevenue, streamPayoutPerStreamUsd, concentrationValueLabel]);
-
-  const playlistColumnKey = isCompetitorMode ? "playlists" : "distro_playlist";
+  }, [sorted, grandTotal, cumPcts, getValue, isCompetitorMode, isRevenue, streamPayoutPerStreamUsd, concentrationValueLabel, playlistColumnKey]);
 
   const concentrationCsvHeaders = useMemo(
     () =>
@@ -555,7 +569,7 @@ export function HomeConcentrationSection(props: {
     !concentrationSharePayload ||
     shareBusy ||
     (filterMode === "collector" && !!collectorId && collectorIsrcs === null) ||
-    (filterMode === "playlist" && !!playlistKey && playlistIsrcs === null);
+    (filterMode === "playlist" && !!playlistKey && (playlistIsrcs === null || membershipPlaylistKey !== playlistKey || !!playlistError));
 
   return (
     <>
@@ -653,6 +667,7 @@ export function HomeConcentrationSection(props: {
                   headers={concentrationCsvHeaders}
                   sortForExport={false}
                   title="Download concentration CSV"
+                  disabled={filterMode === "playlist" && (playlistLoading || playlistError !== null || playlistIsrcs === null || membershipPlaylistKey !== playlistKey)}
                 />
                 {shareHint ? (
                   <span className="text-[10px] max-w-[200px] truncate" style={{ color: "var(--sb-muted)" }} title={shareHint}>
@@ -692,7 +707,11 @@ export function HomeConcentrationSection(props: {
               </span>
             </div>
             <div className="text-[11px] text-right whitespace-nowrap" style={{ color: "var(--sb-muted)" }}>
-              {sorted.length} tracks
+              {filterMode === "playlist" && playlistError
+                ? "Membership unavailable"
+                : filterMode === "playlist" && (playlistLoading || membershipPlaylistKey !== playlistKey)
+                  ? "Loading playlist membership…"
+                  : `${sorted.length} tracks`}
               {thresholdIdx >= 0 && tracksAboveThreshold < sorted.length && (
                 <>
                   {" · "}
@@ -709,6 +728,13 @@ export function HomeConcentrationSection(props: {
               )}
             </div>
           </div>
+
+          {playlistError && filterMode === "playlist" ? (
+            <div className="rounded-lg border p-3 text-xs" role="alert" style={{ borderColor: "var(--sb-border)", color: "var(--sb-error)" }}>
+              {playlistError}
+              <button type="button" className="ml-2 underline" onClick={() => setPlaylistRetry((n) => n + 1)}>Retry</button>
+            </div>
+          ) : null}
 
           <GlassTable
             headers={[
@@ -748,7 +774,7 @@ export function HomeConcentrationSection(props: {
             {sorted.length === 0 ? (
               <EmptyState
                 colSpan={tableColumnCount}
-                message={props.trackScatterLoading ? "Loading tracks…" : "No tracks found"}
+                message={filterMode === "playlist" && playlistError ? "Playlist membership is unavailable" : filterMode === "playlist" && playlistLoading ? "Loading playlist membership…" : props.trackScatterLoading ? "Loading tracks…" : "No tracks found"}
               />
             ) : (
               virtualRows.map((virtualRow) => {
