@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import { sortRows } from "./filters";
 import {
   dailyFromCumulative,
+  currentLibraryStreamResult,
   formatCompactStreams,
   formatExactStreams,
   isStreamRange,
+  libraryStreamDataDate,
+  libraryStreamSeriesKey,
   mergeStreams,
   normalizeStream,
   normalizeStreamPoint,
@@ -166,6 +169,14 @@ describe("dailyFromCumulative", () => {
 });
 
 describe("series helpers", () => {
+  it("keys Library chart data by the current normalized ISRC", () => {
+    expect(libraryStreamSeriesKey("TG-1", "usabc2600123", 90)).toBe("TG-1:USABC2600123:90");
+    expect(libraryStreamSeriesKey("TG-1", "USABC2600999", 90)).not.toBe(libraryStreamSeriesKey("TG-1", "USABC2600123", 90));
+    expect(currentLibraryStreamResult({ key: "TG-1:USABC2600123:90", points: [1] }, "TG-1:USABC2600999:90")).toBeNull();
+  });
+  it("uses the shared data date for Library stream points", () => {
+    expect(libraryStreamDataDate("2026-11-09")).toBe("2026-11-07");
+  });
   it("normalizes points and drops broken ones", () => {
     expect(normalizeStreamPoint({ date: "2026-10-01", streams_cumulative: "42" })).toEqual({ date: "2026-10-01", streams_cumulative: 42 });
     expect(normalizeStreamPoint({ date: null, streams_cumulative: 1 })).toBeNull();

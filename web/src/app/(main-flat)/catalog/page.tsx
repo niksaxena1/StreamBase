@@ -27,6 +27,7 @@ import { CatalogArtistUnavailable, CatalogTrackUnavailable } from "./CatalogUnav
 import { renderCompetitorCatalogContent } from "./competitorCatalogContent";
 import {
   fetchAllTrackSeries,
+  fetchCatalogTopTrackRanking,
   fetchArtistOverrideAnnotations,
   fetchCatalogArtistSeries,
   fetchSelectedTrackPlaylistMemberships,
@@ -41,6 +42,8 @@ import {
   clampRangeDays,
   CATALOG_ALL_HISTORY_DAYS,
   sumLastNDays,
+  catalogRunBounds,
+  exactDayValue,
   type CatalogArtistSeriesRow,
   type CatalogSearchParams,
   type CatalogTopTrackRow,
@@ -419,8 +422,8 @@ async function CatalogPageContent({
 
   const { data: latestRun } = await latestRunPromise;
 
-  const latestRunDate = (latestRun as PlaylistDailyStatsRow | null)?.date ?? null;
-  const startRunDate = latestRunDate ? addDays(latestRunDate, -rangeDays) : null;
+  const latestRunDateRaw = (latestRun as PlaylistDailyStatsRow | null)?.date ?? null;
+  const { startRunDate, endRunDate: latestRunDate } = catalogRunBounds(latestRunDateRaw, rangeDays, sp.start, sp.end);
   const maPaddedStartRunDate =
     latestRunDate && startRunDate ? addDays(startRunDate, -MA7_LOOKBACK_DAYS) : null;
 
@@ -506,7 +509,7 @@ async function CatalogPageContent({
   // Observe failures immediately even while independent metadata is loading.
   void trackSeriesPromise.catch(() => {});
   void trackOverridesPromise.catch(() => {});
-  const [{ data: seriesRows, error: artistHistoryError }, { data: topTotalRows }, { data: topDailyRows }] = await Promise.all([
+  const [{ data: seriesRows, error: artistHistoryError }, { data: topTotalRows, error: topTotalError }, { data: topDailyRows, error: topDailyError }] = await Promise.all([
     !trackOnlyRow && latestRunDate && startRunDate && artistMaPaddedStartRunDate
       ? cachedQuery(
           async () =>
@@ -521,33 +524,33 @@ async function CatalogPageContent({
       : Promise.resolve({ data: [] as CatalogArtistSeriesRow[], error: null }),
     !trackOnlyRow && latestRunDate
       ? cachedQuery(
-          async () =>
-            await svc.rpc("catalog_artist_top_tracks_total", {
+          async () => ({ data: await fetchCatalogTopTrackRanking<CatalogTopTrackRow>((from, to) => svc.rpc("catalog_artist_top_tracks_total", {
               artist_id: artistId,
               run_date: latestRunDate,
-              limit_rows: Math.max(isrcs.length, 1000),
-            }),
-          `catalog-artist-top-total-v3-${artistId}-${latestRunDate}-ov${overrideBuster}`,
+              limit_rows: Math.max(isrcs.length, 100000),
+            }, { count: "exact" }).range(from, to)), error: null }),
+          `catalog-artist-top-total-v4-${artistId}-${latestRunDate}-ov${overrideBuster}`,
           CACHE_TTL_1H,
         )
       : Promise.resolve({ data: [] as CatalogTopTrackRow[], error: null }),
     !trackOnlyRow && latestRunDate
       ? cachedQuery(
-          async () =>
-            await svc.rpc("catalog_artist_top_tracks_daily", {
+          async () => ({ data: await fetchCatalogTopTrackRanking<CatalogTopTrackRow>((from, to) => svc.rpc("catalog_artist_top_tracks_daily", {
               artist_id: artistId,
               run_date: latestRunDate,
-              limit_rows: Math.max(isrcs.length, 1000),
-            }),
-          `catalog-artist-top-daily-v3-${artistId}-${latestRunDate}-ov${overrideBuster}`,
+              limit_rows: Math.max(isrcs.length, 100000),
+            }, { count: "exact" }).range(from, to)), error: null }),
+          `catalog-artist-top-daily-v4-${artistId}-${latestRunDate}-ov${overrideBuster}`,
           CACHE_TTL_1H,
         )
       : Promise.resolve({ data: [] as CatalogTopTrackRow[], error: null }),
   ]);
 
   if (artistHistoryError) throw new Error(`Artist history unavailable: ${artistHistoryError.message}`);
+  if (topTotalError || topDailyError) throw new Error(`Artist track rankings unavailable: ${(topTotalError ?? topDailyError)?.message}`);
 
   const cumSeriesAscRunFull = ((seriesRows ?? []) as CatalogArtistSeriesRow[])
+    .filter((r) => r.streams_cumulative != null && Number.isFinite(r.streams_cumulative))
     .map((r) => ({ date: r.date, value: Number(r.streams_cumulative ?? 0) }))
     .sort((a, b) => a.date.localeCompare(b.date));
 
@@ -558,7 +561,7 @@ async function CatalogPageContent({
   // Keep dates as RUN dates in server payload; UI shifts to "data date" for display.
   const cumSeriesAsc = cumSeriesAscRun;
 
-  const latestCum = cumSeriesAscRun.length ? cumSeriesAscRun[cumSeriesAscRun.length - 1].value : 0;
+  const latestCum = cumSeriesAscRun.find((p) => p.date === latestRunDate)?.value ?? null;
 
   const dailyArtistAscRunFull = dailyFromCumulativeAsc(cumSeriesAscRunFull);
   const dailyArtistDescFull = [...dailyArtistAscRunFull].reverse();
@@ -566,7 +569,7 @@ async function CatalogPageContent({
     ? computeDailyRollingAvg7(dailyArtistDescFull).filter((p) => p.date >= artistStartRunDate)
     : computeDailyRollingAvg7(dailyArtistDescFull);
 
-  const artist24h = dailyArtistDesc[0]?.daily ?? 0;
+  const artist24h = exactDayValue(dailyArtistDesc, latestRunDate);
   const artist7d = sumLastNDays(dailyArtistDesc, 7);
   const artist28d = sumLastNDays(dailyArtistDesc, 28);
   const artist30d = sumLastNDays(dailyArtistDesc, 30);
@@ -653,9 +656,10 @@ async function CatalogPageContent({
 
   // Selected track panels (optional). Wrap in cachedQuery: series data only changes
   // when a new ingestion run completes (daily), but can include many paginated rows.
-  const trackSeries = (await trackSeriesPromise).data ?? [];
-
-  const trackOverrideAnnotations = (await trackOverridesPromise).data;
+  const { data: trackSeries, error: trackSeriesError } = await trackSeriesPromise;
+  if (trackSeriesError) throw new Error(`Track history unavailable: ${trackSeriesError.message}`);
+  const { data: trackOverrideAnnotations, error: trackOverrideError } = await trackOverridesPromise;
+  if (trackOverrideError) throw new Error(`Track annotations unavailable: ${trackOverrideError.message}`);
 
   const trackOverrideAnnotationsDataDate = ((trackOverrideAnnotations ?? []) as TrackOverrideRow[])
     .filter((r) => !!r?.date)
@@ -668,12 +672,12 @@ async function CatalogPageContent({
     ? (trackSeries ?? []).filter((r) => r.date >= startRunDate)
     : (trackSeries ?? []);
 
-  const trackCumDesc = trackSeriesInRange.map((r) => ({
+  const trackCumDesc = trackSeriesInRange.filter((r) => r.streams_cumulative != null && Number.isFinite(r.streams_cumulative)).map((r) => ({
     date: r.date,
     value: Number(r.streams_cumulative ?? 0),
   }));
   // Compute daily deltas based on RUN ordering but display DATA dates (include pad before range for MA7).
-  const trackCumDescRun = (trackSeries ?? []).map((r) => ({
+  const trackCumDescRun = (trackSeries ?? []).filter((r) => r.streams_cumulative != null && Number.isFinite(r.streams_cumulative)).map((r) => ({
     date: r.date,
     value: Number(r.streams_cumulative ?? 0),
   }));
@@ -683,7 +687,7 @@ async function CatalogPageContent({
   const trackDailyWithMaDesc = startRunDate
     ? computeDailyRollingAvg7(trackDailyDescFull).filter((p) => p.date >= startRunDate)
     : computeDailyRollingAvg7(trackDailyDescFull);
-  const track24h = trackDailyWithMaDesc[0]?.daily ?? 0;
+  const track24h = exactDayValue(trackDailyWithMaDesc, latestRunDate);
   const track7d = sumLastNDays(trackDailyWithMaDesc, 7);
   const track28d = sumLastNDays(trackDailyWithMaDesc, 28);
   const track30d = sumLastNDays(trackDailyWithMaDesc, 30);

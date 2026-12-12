@@ -449,6 +449,10 @@ export function archivedShadeKeys(keysAsc: readonly string[], firstLiveIso: stri
 
 export type DailyExportRow = { date: string; total: number | null; daily: number | null; archived: boolean };
 
+export function filterDailyExportRowsFromStart<T extends { date: string }>(rows: readonly T[], startDate: string): T[] {
+  return rows.filter((row) => row.date >= startDate);
+}
+
 /**
  * Join the daily and cumulative series by date and keep only the visible window. Always daily resolution; MA7 and
  * bucket columns are intentionally left out.

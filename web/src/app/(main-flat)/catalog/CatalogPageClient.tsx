@@ -47,14 +47,15 @@ import { useLongPress } from "@/components/charts/useLongPress";
 import type { TrackSeriesPoint, TrackDailyPoint, SelectedTrack, TrackPlaylistMembership, TopTrack, ChartDataPoint, DailyDataPoint, ArtistOption, TrackOption } from "./catalogTypes";
 import type { TrackTakedown } from "./catalogPageUtils";
 import { Alert } from "@/components/ui/Alert";
-import { sortTopTracks, toggleSort, type SortState } from "./catalogUtils";
+import { showConcentrationDivider, sortTopTracks, toggleSort, type SortState } from "./catalogUtils";
 import { CATALOG_ALL_HISTORY_DAYS } from "./catalogPageUtils";
-import { buildDailyExportRows, rangeDaysNeededFor, type ViewWindow } from "@/components/charts/aggregateSeries";
+import { buildDailyExportRows, filterDailyExportRowsFromStart, rangeDaysNeededFor, type ViewWindow } from "@/components/charts/aggregateSeries";
 import { useChartViewport } from "@/components/charts/useChartViewport";
 import type { OlderArtistHistoryTarget } from "./useOlderArtistHistory";
 import { ChartStartDateOverride } from "@/components/charts/ChartStartDateContext";
 import { chartClipOverrideIso } from "@/components/charts/chartClip";
 import { FreshnessLabel } from "@/components/ui/DataStates";
+import { useChartStartDate } from "@/components/charts/ChartStartDateContext";
 
 const DailyStreamsChart = dynamic(
   () => import("@/components/charts/DailyStreamsChart").then((mod) => mod.DailyStreamsChart),
@@ -100,7 +101,7 @@ export function CatalogPageClient(props: {
   trackCumDesc: TrackSeriesPoint[];
   trackDailyWithMaDesc: TrackDailyPoint[];
   trackOverrideAnnotations: Array<{ date: string; note: string }>;
-  track24h: number;
+  track24h: number | null;
   track7d: number;
   track28d: number;
   track30d: number;
@@ -113,6 +114,7 @@ export function CatalogPageClient(props: {
   const isCompetitorMode = mode === "competitor";
   const { metric } = useMetric();
   const colors = useThemeColors();
+  const { chartStartDateIso } = useChartStartDate();
   const currentMemberships = props.membershipView === "current";
   const trackDailyRange = useDailyRange("sb:chart-range:catalog-track-daily-streams");
   const [isArtistExpanded, setIsArtistExpanded] = useState(true);
@@ -222,13 +224,13 @@ export function CatalogPageClient(props: {
   // CSV exports the visible range at daily resolution (date, total, daily, archived) whatever the chart granularity.
   const trackExportRows = (window: ViewWindow | null) =>
     trackChartData
-      ? buildDailyExportRows({
+      ? filterDailyExportRowsFromStart(buildDailyExportRows({
           dailyRows: trackChartData.dailySeriesRaw,
           dailyKey: "daily",
           totalRows: trackChartData.cumSeriesRaw,
           totalKey: "value",
           window,
-        })
+        }), chartStartDateIso)
       : [];
 
   // Top-track tables only make sense for streams/revenue; treat "tracks" as streams.
@@ -389,7 +391,7 @@ export function CatalogPageClient(props: {
               </>
             )}
             <GranularitySelect value={granularity} onChange={handleGranularityChange} />
-            <IconButton
+            {!isCompetitorMode ? <IconButton
               variant="secondary"
               aria-label="Catalog config"
               title={configPending ? "Opening catalog config" : "Catalog config"}
@@ -407,7 +409,7 @@ export function CatalogPageClient(props: {
                   <List className="h-4 w-4" style={{ color: "var(--sb-text)" }} />
                 )}
               </Link>
-            </IconButton>
+            </IconButton> : null}
           </>
         }
       />
@@ -638,7 +640,7 @@ export function CatalogPageClient(props: {
                 bodyClassName="overflow-x-auto"
               >
                 {topByCumulativeSorted.map((t) => {
-                  const isThreshold = t.isrc === concentrationTotal.thresholdIsrc;
+                  const isThreshold = t.isrc === concentrationTotal.thresholdIsrc && showConcentrationDivider(topTotalSort, "total");
                   const pct = concentrationTotal.pctByIsrc.get(t.isrc);
                   return (
                     <Fragment key={t.isrc}>
@@ -821,7 +823,7 @@ export function CatalogPageClient(props: {
                 bodyClassName="overflow-x-auto"
               >
                 {topByDailySorted.map((t) => {
-                  const isThreshold = t.isrc === concentrationDaily.thresholdIsrc;
+                  const isThreshold = t.isrc === concentrationDaily.thresholdIsrc && showConcentrationDivider(topDailySort, "daily");
                   const pct = concentrationDaily.pctByIsrc.get(t.isrc);
                   return (
                     <Fragment key={t.isrc}>
@@ -1006,7 +1008,7 @@ export function CatalogPageClient(props: {
                   </div>
                 </div>
                 <ChartCsvDownloadButton
-                  rows={(adaptiveCharts ? trackExportRows(trackTotalView.window) : trackChartData.cumSeries) as unknown as Array<Record<string, unknown>>}
+                  rows={trackExportRows(trackTotalView.window) as unknown as Array<Record<string, unknown>>}
                   filename={`catalog-track-${slugifyForFilename(trackChartData.cumulativeTitle)}-${props.rangeDays}d-${todayIsoDate()}.csv`}
                   title="Download CSV"
                 />
@@ -1045,7 +1047,7 @@ export function CatalogPageClient(props: {
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {metric !== "revenue" ? <DailyRangeToggle {...trackDailyRange} /> : null}
                   <ChartCsvDownloadButton
-                    rows={(adaptiveCharts ? trackExportRows(trackDailyView.window) : trackChartData.dailySeries) as unknown as Array<Record<string, unknown>>}
+                    rows={trackExportRows(trackDailyView.window) as unknown as Array<Record<string, unknown>>}
                     filename={`catalog-track-${slugifyForFilename(trackChartData.dailyTitle)}-${props.rangeDays}d-${todayIsoDate()}.csv`}
                     title="Download CSV"
                   />

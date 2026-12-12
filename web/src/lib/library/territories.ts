@@ -17,20 +17,21 @@ const normIsrc = (isrc: string | null | undefined) => (isrc ?? "").replace(/[^A-
  * Puts the missing territories on each row whose ISRC has a gap. Rows without a gap (live everywhere,
  * never scanned, or no ISRC) are left untouched, so "unknown" and "fine" both show nothing.
  */
-export function mergeTerritoryGaps(rows: LibraryRow[], gaps: LibraryTerritoryGap[]): LibraryRow[] {
+export function mergeTerritoryGaps(rows: LibraryRow[], gaps: LibraryTerritoryGap[] | null): LibraryRow[] {
+  if (gaps === null) return rows.map((row) => ({ ...row, territory_scan_known: false }));
   if (gaps.length === 0) return rows;
-  const byIsrc = new Map(gaps.map((g) => [normIsrc(g.isrc), g.markets]));
+  const byIsrc = new Map((gaps ?? []).map((g) => [normIsrc(g.isrc), g.markets]));
   return rows.map((row) => {
     const markets = row.isrc ? byIsrc.get(normIsrc(row.isrc)) : undefined;
-    return markets && markets.length > 0 ? { ...row, territory_gaps: sortTerritories(markets) } : row;
+    return { ...row, territory_scan_known: true, ...(markets?.length ? { territory_gaps: sortTerritories(markets) } : {}) };
   });
 }
 
 /** "any": the row has territory gaps. "none": it has none (live everywhere or not checked). */
-export function matchesTerritoryGaps(row: Pick<LibraryRow, "territory_gaps">, filter: TerritoryGapsFilter): boolean {
+export function matchesTerritoryGaps(row: Pick<LibraryRow, "territory_gaps" | "territory_scan_known">, filter: TerritoryGapsFilter): boolean {
   if (!filter) return true;
   const has = (row.territory_gaps?.length ?? 0) > 0;
-  return filter === "any" ? has : !has;
+  return filter === "any" ? has : row.territory_scan_known !== false && !has;
 }
 
 /** "−4" (true minus sign) for the Library chip. */

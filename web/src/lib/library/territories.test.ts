@@ -10,6 +10,7 @@ import {
   territoryGapTitle,
 } from "./territories";
 import { makeRow } from "./testRows";
+import { fetchLibraryTerritoryGapRows } from "./loadLibraryTerritories";
 
 describe("Library territory gaps", () => {
   const rows = [
@@ -27,6 +28,19 @@ describe("Library territory gaps", () => {
 
   it("returns the same array when there are no gaps", () => {
     expect(mergeTerritoryGaps(rows, [])).toBe(rows);
+  });
+
+  it("does not classify an incomplete territory read as verified no gaps", () => {
+    const incomplete = mergeTerritoryGaps(rows, null);
+    expect(matchesTerritoryGaps(incomplete[0], "none")).toBe(false);
+    expect(matchesTerritoryGaps(incomplete[0], "any")).toBe(false);
+  });
+
+  it("loads recorded territory gaps after the first 500 ISRCs", async () => {
+    const source = Array.from({ length: 501 }, (_, i) => ({ isrc: `USABC${String(i).padStart(7, "0")}`, unavailable_markets: ["BR"] }));
+    const loaded = await fetchLibraryTerritoryGapRows(async (from, to) => ({ data: source.slice(from, to + 1), error: null }));
+    expect(loaded).toHaveLength(501);
+    expect(loaded.at(-1)?.isrc).toBe(source.at(-1)?.isrc);
   });
 
   it("parses and applies the any / none filter", () => {

@@ -38,6 +38,7 @@ export type LibraryRow = {
   spotify_track_id?: string | null;
   /** Territories this release's Spotify track is not playable in; absent when live everywhere or not checked. */
   territory_gaps?: string[];
+  territory_scan_known?: boolean;
 };
 
 /** One row of `catalog.track_streams()`. */

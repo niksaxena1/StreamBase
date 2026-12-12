@@ -12,8 +12,11 @@ import { formatReleaseDate } from "@/lib/library/format";
 import {
   STREAM_RANGES,
   dailyFromCumulative,
+  currentLibraryStreamResult,
   formatCompactStreams,
   formatExactStreams,
+  libraryStreamDataDate,
+  libraryStreamSeriesKey,
   type StreamRange,
 } from "@/lib/library/streams";
 import type { LibraryRow, LibraryStreamPoint } from "@/lib/library/types";
@@ -55,13 +58,14 @@ export function LibraryStreamsSection({ row, asOf }: { row: LibraryRow; asOf: st
   const [retry, setRetry] = useState(0);
 
   const catalogId = row.catalog_id;
-  const hasIsrc = Boolean(row.isrc);
-  const key = `${catalogId}:${range}`;
+  const normalizedIsrc = row.isrc?.trim().toUpperCase() ?? "";
+  const hasIsrc = Boolean(normalizedIsrc);
+  const key = libraryStreamSeriesKey(catalogId, normalizedIsrc, range);
 
   useEffect(() => {
     if (!hasIsrc) return;
     let cancelled = false;
-    fetchLibraryStreamSeries(catalogId, range)
+    fetchLibraryStreamSeries(catalogId, range, normalizedIsrc)
       .then((res) => {
         if (cancelled) return;
         setLoaded(res.ok ? { key, points: res.points, error: null } : { key, points: null, error: res.error });
@@ -72,9 +76,9 @@ export function LibraryStreamsSection({ row, asOf }: { row: LibraryRow; asOf: st
     return () => {
       cancelled = true;
     };
-  }, [catalogId, range, hasIsrc, key, retry]);
+  }, [catalogId, range, hasIsrc, normalizedIsrc, key, retry]);
 
-  const current = loaded?.key === key ? loaded : null;
+  const current = currentLibraryStreamResult(loaded, key);
   const daily = useMemo(() => (current?.points ? dailyFromCumulative(current.points) : []), [current]);
   const dailyNewestFirst = useMemo(() => [...daily].reverse(), [daily]);
 
@@ -108,7 +112,7 @@ export function LibraryStreamsSection({ row, asOf }: { row: LibraryRow; asOf: st
           <Figure label="Last 7 days" value={row.streams_7d} />
         </div>
         <p className="text-[11px]" style={{ color: "var(--sb-muted)" }}>
-          {asOf ? `Data as of ${formatReleaseDate(asOf)}.` : "Stream figures aren't available right now."}
+          {asOf ? `Data as of ${formatReleaseDate(libraryStreamDataDate(asOf))}.` : "Stream figures aren't available right now."}
         </p>
 
         {hasIsrc ? (
@@ -141,7 +145,7 @@ export function LibraryStreamsSection({ row, asOf }: { row: LibraryRow; asOf: st
             ) : (
               <>
                 {/* DailyStreamsChart expects newest-first data (like every other caller) and reverses it. */}
-                <DailyStreamsChart data={dailyNewestFirst} valueLabel="Streams" heightPx={180} />
+                <DailyStreamsChart data={dailyNewestFirst.map((point) => ({ ...point, date: libraryStreamDataDate(point.date) }))} valueLabel="Streams" heightPx={180} />
                 {daily.some((p) => p.estimated) ? (
                   <p className="text-[11px]" style={{ color: "var(--sb-muted)" }}>
                     Some days have no data; the increase between the days either side is spread evenly across them.

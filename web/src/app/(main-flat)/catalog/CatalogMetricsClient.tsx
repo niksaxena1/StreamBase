@@ -8,7 +8,7 @@ import { getChartColor, getStreamSeriesColor, useThemeColors } from "@/component
 import { catalogDirection } from "./catalogDirection";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { ChartCsvDownloadButton } from "@/components/charts/ChartCsvDownloadButton";
-import { buildDailyExportRows, type ViewWindow } from "@/components/charts/aggregateSeries";
+import { buildDailyExportRows, filterDailyExportRowsFromStart, type ViewWindow } from "@/components/charts/aggregateSeries";
 import { useChartViewport } from "@/components/charts/useChartViewport";
 import { mergeOlderArtistSeries, useOlderArtistHistory, type OlderArtistHistoryTarget } from "./useOlderArtistHistory";
 import { Loader2 } from "lucide-react";
@@ -19,6 +19,7 @@ import { useMetric } from "@/components/metrics/MetricContext";
 import { granularityLabel } from "@/components/ui/GranularitySelect";
 import type { Granularity } from "@/components/ui/GranularitySelect";
 import { aggregateCumulativeSeries, aggregateDailySeries } from "@/lib/granularity";
+import { useChartStartDate } from "@/components/charts/ChartStartDateContext";
 
 type ChartDataPoint = {
   date: string;
@@ -71,6 +72,7 @@ export function CatalogMetricsClient(props: {
   const { streamPayoutPerStreamUsd } = usePayoutRate();
   const { metric } = useMetric();
   const colors = useThemeColors();
+  const { chartStartDateIso } = useChartStartDate();
   const dailyRange = useDailyRange("sb:chart-range:catalog-artist-daily-streams");
 
   const cumulativeSeriesRaw = useMemo(() => {
@@ -90,7 +92,7 @@ export function CatalogMetricsClient(props: {
   }, [metric, cumSeriesAsc, streamPayoutPerStreamUsd]);
 
   const cumulativeSeries = useMemo(
-    () => aggregateCumulativeSeries(cumulativeSeriesRaw, props.granularity),
+    () => aggregateCumulativeSeries([...cumulativeSeriesRaw].sort((a, b) => b.date.localeCompare(a.date)), props.granularity),
     [cumulativeSeriesRaw, props.granularity],
   );
 
@@ -130,13 +132,13 @@ export function CatalogMetricsClient(props: {
 
   // CSV exports the visible range at daily resolution (date, total, daily, archived) whatever the chart granularity.
   const exportRows = (window: ViewWindow | null) =>
-    buildDailyExportRows({
+    filterDailyExportRowsFromStart(buildDailyExportRows({
       dailyRows: dailyDescRaw,
       dailyKey: "daily",
       totalRows: cumulativeSeriesRaw,
       totalKey: "value",
       window,
-    });
+    }), chartStartDateIso);
 
   const gl = granularityLabel(props.granularity).toLowerCase();
   const cumulativeLabel = metric === "revenue" ? "Est. revenue (total)" : "Total streams";
@@ -152,6 +154,9 @@ export function CatalogMetricsClient(props: {
     : props.latestCum;
 
   const latestDaily = metric === "revenue" && props.artist24h != null ? props.artist24h * streamPayoutPerStreamUsd : props.artist24h;
+  const periodDaily = props.granularity === "daily"
+    ? latestDaily
+    : (aggregateDailySeries(dailyDescRaw, props.granularity)[0]?.daily ?? null);
 
   const chartColor = metric === "streams" ? getStreamSeriesColor(colors, { datasetMode: props.mode ?? "own" }) : getChartColor(metric, colors);
   const chartAnnotations = metric === "tracks" ? [] : props.overrideAnnotations;
@@ -192,7 +197,7 @@ export function CatalogMetricsClient(props: {
               </div>
             </div>
             <ChartCsvDownloadButton
-              rows={(adaptive ? exportRows(cumView.window) : cumulativeSeries) as unknown as Array<Record<string, unknown>>}
+              rows={exportRows(cumView.window) as unknown as Array<Record<string, unknown>>}
               filename={`catalog-artist-${slugifyForFilename(cumulativeLabel)}-${props.rangeDays}d-${todayIsoDate()}.csv`}
               title="Download CSV"
             />
@@ -221,13 +226,13 @@ export function CatalogMetricsClient(props: {
                 Artist {dailyLabel}
               </div>
               <div className="mt-1 font-display text-3xl font-bold tracking-tight" style={{ color: catalogDirection(latestDaily).color }}>
-                {latestDaily == null || catalogDirection(latestDaily).value == null ? "\u2014" : <AnimatedCounter value={latestDaily} format={valueFormat} />}
+                {periodDaily == null || catalogDirection(periodDaily).value == null ? "\u2014" : <AnimatedCounter value={periodDaily} format={valueFormat} />}
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
               {metric === "streams" ? <DailyRangeToggle {...dailyRange} /> : null}
               <ChartCsvDownloadButton
-                rows={(adaptive ? exportRows(dailyView.window) : dailyWithMaDesc) as unknown as Array<Record<string, unknown>>}
+                rows={exportRows(dailyView.window) as unknown as Array<Record<string, unknown>>}
                 filename={`catalog-artist-${slugifyForFilename(dailyLabel)}-${props.rangeDays}d-${todayIsoDate()}.csv`}
                 title="Download CSV"
               />

@@ -1,4 +1,17 @@
 import type { LibraryRow, LibraryStream, LibraryStreamPoint } from "./types";
+import { dataDateFromRunDate } from "@/lib/sotDates";
+
+export function libraryStreamSeriesKey(catalogId: string, isrc: string | null | undefined, range: number): string {
+  return `${catalogId}:${isrc?.trim().toUpperCase() ?? ""}:${range}`;
+}
+
+export function libraryStreamDataDate(runDate: string): string {
+  return dataDateFromRunDate(runDate);
+}
+
+export function currentLibraryStreamResult<T extends { key: string }>(loaded: T | null, key: string): T | null {
+  return loaded?.key === key ? loaded : null;
+}
 
 type Raw = Record<string, unknown>;
 

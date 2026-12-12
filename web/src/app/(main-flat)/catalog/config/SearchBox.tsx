@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { readConfigSearch, writeConfigSearch } from "@/lib/catalog/configSearchUrl";
 
 function cx(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
@@ -10,24 +11,22 @@ type SearchBoxProps = {
   onSearchChange: (query: string) => void;
   placeholder?: string;
   className?: string;
+  queryKey: string;
 };
 
-export function SearchBox({ onSearchChange, placeholder = "Search…", className }: SearchBoxProps) {
+export function SearchBox({ onSearchChange, placeholder = "Search…", className, queryKey }: SearchBoxProps) {
   const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
-    // Initialize from URL params if present (only on mount)
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const urlQuery = params.get("q") ?? "";
-      if (urlQuery) {
-        setSearchQuery(urlQuery);
-        onSearchChange(urlQuery);
-      }
-    }
-    // Intentional: sync URL query on mount; don't re-run on onSearchChange changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const sync = () => {
+      const value = readConfigSearch(window.location.search, queryKey);
+      setSearchQuery(value);
+      onSearchChange(value);
+    };
+    sync();
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, [onSearchChange, queryKey]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
@@ -36,13 +35,7 @@ export function SearchBox({ onSearchChange, placeholder = "Search…", className
     
     // Update URL without page reload
     if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      if (value.trim()) {
-        params.set("q", value);
-      } else {
-        params.delete("q");
-      }
-      window.history.pushState({}, "", `${window.location.pathname}?${params.toString()}`);
+      window.history.pushState({}, "", `${window.location.pathname}${writeConfigSearch(window.location.search, queryKey, value)}`);
     }
   };
 

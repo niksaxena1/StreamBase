@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fetchCompleteCatalogPages } from "./catalogPaging";
+import { fetchCatalogTopTrackRanking } from "./catalogPageQueries";
 
 describe("fetchCompleteCatalogPages", () => {
   it("pages beyond 1,000 without widening the bounded query", async () => {
@@ -21,4 +22,13 @@ describe("fetchCompleteCatalogPages", () => {
   it("requires an exact count to verify completeness", async () => {
     await expect(fetchCompleteCatalogPages(async () => ({ data: [1], error: null }))).rejects.toThrow("exact count unavailable");
   });
+});
+
+it("pages complete catalog artist rankings past the PostgREST 1,000 row limit", async () => {
+  const rows = Array.from({ length: 1001 }, (_, i) => ({ isrc: `ISRC-${i}` }));
+  const result = await fetchCatalogTopTrackRanking(async (from, to) => ({
+    data: rows.slice(from, to + 1), count: rows.length, error: null,
+  }));
+  expect(result).toHaveLength(1001);
+  expect(result[1000].isrc).toBe("ISRC-1000");
 });
