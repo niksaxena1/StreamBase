@@ -6,6 +6,7 @@ import { GlassTable, TableCell, TableRow, EmptyState } from "@/components/ui/Gla
 import { Input } from "@/components/ui/Input";
 import { MenuSelect } from "@/components/ui/MenuSelect";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
+import { parseSpotifyPlaylistInput, shouldSaveSpotifyPlaylistInput } from "../playlistConfigUtils";
 
 type Playlist = {
   playlist_key: string;
@@ -38,6 +39,7 @@ export function PlaylistSettingsTable({
   const [playlists, setPlaylists] = useState(initialPlaylists);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [reorderError, setReorderError] = useState(false);
   const [, startTransition] = useTransition();
 
   const [collectorDraft, setCollectorDraft] = useState<Record<string, string>>(() =>
@@ -52,6 +54,7 @@ export function PlaylistSettingsTable({
   const [spotifyDraft, setSpotifyDraft] = useState<Record<string, string>>(() =>
     Object.fromEntries(initialPlaylists.map((p) => [p.playlist_key, String(p.spotify_playlist_id ?? "")])),
   );
+  const spotifyDraftRef = useRef(spotifyDraft);
 
   type FieldStatus = "idle" | "saving" | "saved" | "error";
   const [status, setStatus] = useState<Record<string, FieldStatus>>({});
@@ -185,6 +188,8 @@ export function PlaylistSettingsTable({
   }
 
   function saveSpotifyId(playlist_key: string, raw: string) {
+    const parsed = parseSpotifyPlaylistInput(raw);
+    if (parsed.kind === "invalid") return;
     const fieldKey = `${playlist_key}:spotify`;
     setFieldStatus(fieldKey, "saving");
 
@@ -199,14 +204,16 @@ export function PlaylistSettingsTable({
           // Optimistically keep the user's raw value; server will normalize on next load.
           setPlaylists((prev) =>
             prev.map((p) =>
-              p.playlist_key === playlist_key ? { ...p, spotify_playlist_id: raw || null } : p,
+              p.playlist_key === playlist_key
+                ? { ...p, spotify_playlist_id: parsed.kind === "valid" ? parsed.id : null }
+                : p,
             ),
           );
 
-          setFieldStatus(fieldKey, "saved");
+          setFieldStatus(fieldKey, spotifyDraftRef.current[playlist_key] === raw ? "saved" : "idle");
         } catch (e) {
           console.error("Failed to update Spotify playlist ID:", e);
-          setFieldStatus(fieldKey, "error");
+          setFieldStatus(fieldKey, spotifyDraftRef.current[playlist_key] === raw ? "error" : "idle");
         }
       })();
     });
@@ -228,6 +235,8 @@ export function PlaylistSettingsTable({
       playlist_key: p.playlist_key,
       display_order: index * 10, // Use increments of 10 for easier reordering
     }));
+    const previousPlaylists = playlists;
+    setReorderError(false);
 
     startTransition(async () => {
       try {
@@ -235,6 +244,8 @@ export function PlaylistSettingsTable({
         setPlaylists(newPlaylists);
       } catch (error) {
         console.error("Failed to update playlist order:", error);
+        setPlaylists(previousPlaylists);
+        setReorderError(true);
       }
     });
 
@@ -243,6 +254,7 @@ export function PlaylistSettingsTable({
   }
 
   return (
+    <>
     <GlassTable headers={["", "", "Playlist", "Type", "Collector", "Entity", "Spotify playlist (URL/URI/ID)"]}>
       {playlists.map((p, index) => {
         const isAllCatalog = p.playlist_key === "all_catalog";
@@ -393,34 +405,50 @@ export function PlaylistSettingsTable({
                   Not a Spotify playlist
                 </span>
               ) : (
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={draftSpotify}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setSpotifyDraft((s) => ({ ...s, [p.playlist_key]: next }));
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={draftSpotify}
+                      aria-invalid={parseSpotifyPlaylistInput(draftSpotify).kind === "invalid"}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        spotifyDraftRef.current = { ...spotifyDraftRef.current, [p.playlist_key]: next };
+                        setSpotifyDraft((s) => ({ ...s, [p.playlist_key]: next }));
 
-                      const t = debounceTimersRef.current[p.playlist_key];
-                      if (t) window.clearTimeout(t);
-                      debounceTimersRef.current[p.playlist_key] = window.setTimeout(() => {
-                        saveSpotifyId(p.playlist_key, next);
-                      }, 650);
-                    }}
-                    onBlur={() => {
-                      const currentDraft = spotifyDraft[p.playlist_key] ?? "";
-                      const currentRow = playlistByKey.get(p.playlist_key);
-                      const prevSaved = String(currentRow?.spotify_playlist_id ?? "");
-                      if (currentDraft !== prevSaved) saveSpotifyId(p.playlist_key, currentDraft);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        (e.currentTarget as HTMLInputElement).blur();
-                      }
-                    }}
-                    placeholder="https://open.spotify.com/playlist/…"
-                  />
-                  {renderStatus(`${p.playlist_key}:spotify`)}
+                        const t = debounceTimersRef.current[p.playlist_key];
+                        if (t) window.clearTimeout(t);
+                        setFieldStatus(`${p.playlist_key}:spotify`, "idle");
+                        if (shouldSaveSpotifyPlaylistInput(next, String(p.spotify_playlist_id ?? ""))) {
+                          debounceTimersRef.current[p.playlist_key] = window.setTimeout(() => {
+                            saveSpotifyId(p.playlist_key, next);
+                          }, 650);
+                        }
+                      }}
+                      onBlur={() => {
+                        const currentDraft = spotifyDraft[p.playlist_key] ?? "";
+                        const currentRow = playlistByKey.get(p.playlist_key);
+                        const prevSaved = String(currentRow?.spotify_playlist_id ?? "");
+                        const t = debounceTimersRef.current[p.playlist_key];
+                        if (t) window.clearTimeout(t);
+                        if (shouldSaveSpotifyPlaylistInput(currentDraft, prevSaved, true)) {
+                          saveSpotifyId(p.playlist_key, currentDraft);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          (e.currentTarget as HTMLInputElement).blur();
+                        }
+                      }}
+                      placeholder="https://open.spotify.com/playlist/…"
+                    />
+                    {renderStatus(`${p.playlist_key}:spotify`)}
+                  </div>
+                  {parseSpotifyPlaylistInput(draftSpotify).kind === "invalid" ? (
+                    <span className="text-[11px] text-red-600 dark:text-red-400">
+                      Enter a valid Spotify playlist URL, URI, or ID.
+                    </span>
+                  ) : null}
                 </div>
               )}
             </TableCell>
@@ -431,5 +459,11 @@ export function PlaylistSettingsTable({
         <EmptyState colSpan={7} message="No playlists found." />
       )}
     </GlassTable>
+    {reorderError ? (
+      <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        Could not save playlist order. Try again.
+      </p>
+    ) : null}
+    </>
   );
 }

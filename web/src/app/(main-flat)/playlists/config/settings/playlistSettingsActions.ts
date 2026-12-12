@@ -7,6 +7,8 @@ import { cacheTagForKey } from "@/lib/supabase/cache";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { recomputeActiveWarningSnapshot } from "@/lib/health/activeWarnings";
+import { parseSpotifyPlaylistInput } from "../playlistConfigUtils";
+import { throwOnPlaylistReorderError } from "./playlistSettingsActionUtils";
 
 function revalidatePlaylistCaches() {
   // Config edits also change dashboard defaults, cards, and catalog memberships.
@@ -15,21 +17,6 @@ function revalidatePlaylistCaches() {
   revalidateTag(cacheTagForKey("playlists-settings"), "max");
   revalidateTag(cacheTagForKey("playlists-config"), "max");
   revalidateTag(cacheTagForKey("playlists-config-stats"), "max");
-}
-
-function parseSpotifyPlaylistId(input: string): string | null {
-  const raw = (input ?? "").trim();
-  if (!raw) return null;
-
-  if (/^[A-Za-z0-9]{22}$/.test(raw)) return raw;
-
-  const uriMatch = raw.match(/^spotify:playlist:([A-Za-z0-9]{22})$/);
-  if (uriMatch) return uriMatch[1];
-
-  const urlMatch = raw.match(/open\.spotify\.com\/playlist\/([A-Za-z0-9]{22})/);
-  if (urlMatch) return urlMatch[1];
-
-  return null;
 }
 
 async function requireAdmin() {
@@ -115,13 +102,15 @@ export async function updatePlaylist(formData: FormData) {
   await requireAdmin();
   const playlistKey = String(formData.get("playlist_key") ?? "");
   const raw = String(formData.get("spotify_playlist_id") ?? "");
-  const parsed = parseSpotifyPlaylistId(raw);
+  const parsed = parseSpotifyPlaylistInput(raw);
+  if (parsed.kind === "invalid") throw new Error("Enter a valid Spotify playlist URL, URI, or ID.");
+  const spotifyPlaylistId = parsed.kind === "valid" ? parsed.id : null;
 
   const svc = supabaseService();
   const { error: upErr } = await svc
     .from("playlists")
     .update({
-      spotify_playlist_id: parsed,
+      spotify_playlist_id: spotifyPlaylistId,
       spotify_playlist_name: null,
       spotify_playlist_image_url: null,
       spotify_last_fetched_at: null,
@@ -138,21 +127,8 @@ export async function updatePlaylist(formData: FormData) {
 export async function reorderPlaylists(updates: { playlist_key: string; display_order: number }[]) {
   await requireAdmin();
   const svc = supabaseService();
-
-  try {
-    await Promise.all(
-      updates.map((update) =>
-        svc
-          .from("playlists")
-          .update({ display_order: update.display_order })
-          .eq("playlist_key", update.playlist_key),
-      ),
-    );
-  } catch (error) {
-    throw new Error(
-      `Failed to update playlist order: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
+  const { error } = await svc.rpc("reorder_playlists", { p_updates: updates });
+  throwOnPlaylistReorderError(error);
 
   revalidatePlaylistCaches();
 }

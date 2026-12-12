@@ -11,6 +11,7 @@ import { useMetric } from "@/components/metrics/MetricContext";
 import { downloadCsv, todayIsoDate } from "@/lib/csv";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
 import { MenuSelect } from "@/components/ui/MenuSelect";
+import { comparePlaylistSort } from "./playlistConfigUtils";
 
 type PlaylistRow = {
   playlist_key: string;
@@ -37,13 +38,13 @@ type PlaylistFiltersProps = {
   registerExport?: (fn: () => void) => void;
 };
 
-type SortOption = "name" | "total" | "daily" | "type";
+type SortOption = "manual" | "name" | "total" | "daily" | "type";
 type FilterType = "all" | "Catalog" | "Label" | "Entity" | "Distro" | "Standard";
 
 export function PlaylistFilters({ playlists, statsMap, statsLoading = false, registerExport }: PlaylistFiltersProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<FilterType>("all");
-  const [sortBy, setSortBy] = useState<SortOption>("name");
+  const [sortBy, setSortBy] = useState<SortOption>("manual");
   const [sortAsc, setSortAsc] = useState(true);
   const { metric } = useMetric();
   const { streamPayoutPerStreamUsd } = usePayoutRate();
@@ -70,12 +71,9 @@ export function PlaylistFilters({ playlists, statsMap, statsLoading = false, reg
 
     // Sort
     result.sort((a, b) => {
-      // Default grouping: use display_order if available and sortBy is "name" (default)
-      if (sortBy === "name" && a.display_order !== null && b.display_order !== null) {
-        return a.display_order - b.display_order;
+      if (sortBy === "manual" || sortBy === "name") {
+        return comparePlaylistSort(a, b, sortBy, sortAsc);
       }
-      if (sortBy === "name" && a.display_order !== null) return -1;
-      if (sortBy === "name" && b.display_order !== null) return 1;
 
       let comparison = 0;
 
@@ -109,9 +107,6 @@ export function PlaylistFilters({ playlists, statsMap, statsLoading = false, reg
             : statsB?.daily_streams_net ?? 0;
 
       switch (sortBy) {
-        case "name":
-          comparison = a.display_name.localeCompare(b.display_name);
-          break;
         case "type":
           comparison = (a.playlist_type || (a.is_catalog ? "Catalog" : "Standard")).localeCompare(
             b.playlist_type || (b.is_catalog ? "Catalog" : "Standard"),
@@ -225,6 +220,7 @@ export function PlaylistFilters({ playlists, statsMap, statsLoading = false, reg
           }}
           ariaLabel="Sort playlists"
           options={[
+            { value: "manual-asc", label: "Manual order" },
             { value: "name-asc", label: "Name ↑" },
             { value: "name-desc", label: "Name ↓" },
             { value: "total-desc", label: `${totalHeader} ↓` },
