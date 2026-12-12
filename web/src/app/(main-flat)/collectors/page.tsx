@@ -245,7 +245,7 @@ export default async function CollectorsPage({
       compareToday: async () => ({ data: await fetchAllPages((from, to) => svc
           .from(collectorCompareTable)
           .select(
-            "collector,date,track_count,total_streams_cumulative,daily_streams_net,est_revenue_total,est_revenue_daily_net,daily_streams_delta_yday,daily_streams_delta_ma7,est_revenue_daily_delta_yday,est_revenue_daily_delta_ma7,track_count_delta_yday,track_count_delta_ma7,daily_streams_organic,est_revenue_daily_organic,daily_streams_organic_delta_yday,daily_streams_organic_delta_ma7,est_revenue_daily_organic_delta_yday,est_revenue_daily_organic_delta_ma7",
+            "collector,date,track_count,total_streams_cumulative,daily_streams_net,est_revenue_total,est_revenue_daily_net,daily_streams_delta_yday,daily_streams_delta_ma7,est_revenue_daily_delta_yday,est_revenue_daily_delta_ma7,track_count_delta_yday,track_count_delta_ma7,daily_streams_ma7_prev,daily_streams_organic_ma7_prev,daily_streams_organic,est_revenue_daily_organic,daily_streams_organic_delta_yday,daily_streams_organic_delta_ma7,est_revenue_daily_organic_delta_yday,est_revenue_daily_organic_delta_ma7",
           )
           .eq("date", latestRunDate)
           .order("collector", { ascending: true })
@@ -352,9 +352,13 @@ export default async function CollectorsPage({
       },
 
     },
-    `collectors-${selectedCollector}-${comparisonRangeStart}-${rangeEnd}-${latestRunDate}-artistsScoped1-org1-entity${useEntityPlaylistsForTotals ? 1 : 0}-ov${overrideBuster}-rb${rollbackDate ?? "live"}`,
+    `collectors-${selectedCollector}-${comparisonRangeStart}-${rangeEnd}-${latestRunDate}-artistsScoped1-org2-entity${useEntityPlaylistsForTotals ? 1 : 0}-ov${overrideBuster}-rb${rollbackDate ?? "live"}`,
     CACHE_TTL_1H,
   );
+
+  if (results.compareToday.error || results.spark14.error || results.artistCounts.error) {
+    return <div className="sb-card p-4 text-sm">Could not load collector comparisons.</div>;
+  }
 
   const playlistCountByCollector = new Map<string, number>();
   for (const c of collectors) {
@@ -375,8 +379,8 @@ export default async function CollectorsPage({
     const c = String(r.collector ?? "").toUpperCase();
     const cur = sparkByCollector.get(c);
     if (!cur) continue;
-    cur.rev.push(Number(r.est_revenue_daily_net ?? 0));
-    cur.streams.push(Number(r.daily_streams_net ?? 0));
+    if (r.est_revenue_daily_net != null) cur.rev.push(Number(r.est_revenue_daily_net));
+    if (r.daily_streams_net != null) cur.streams.push(Number(r.daily_streams_net));
     cur.tracks.push(Number(r.track_count ?? 0));
   }
 
@@ -397,9 +401,10 @@ export default async function CollectorsPage({
       artist_count: artistCountByCollector.get(c) ?? 0,
       track_count: Number(row.track_count ?? 0),
       total_streams_cumulative: Number(row.total_streams_cumulative ?? 0),
-      daily_streams_net: Number(row.daily_streams_net ?? 0),
+      daily_streams_net: row.daily_streams_net == null ? null : Number(row.daily_streams_net),
+      daily_streams_ma7_prev: row.daily_streams_ma7_prev == null ? null : Number(row.daily_streams_ma7_prev),
       est_revenue_total: Number(row.est_revenue_total ?? 0),
-      est_revenue_daily_net: Number(row.est_revenue_daily_net ?? 0),
+      est_revenue_daily_net: row.est_revenue_daily_net == null ? null : Number(row.est_revenue_daily_net),
       daily_streams_delta_yday: row.daily_streams_delta_yday == null ? null : Number(row.daily_streams_delta_yday),
       daily_streams_delta_ma7: row.daily_streams_delta_ma7 == null ? null : Number(row.daily_streams_delta_ma7),
       est_revenue_daily_delta_yday:
@@ -521,7 +526,7 @@ export default async function CollectorsPage({
 
   return (
     <>
-    {[results.compareToday, results.series, results.seriesAllTime, results.allCollectorsSeries, results.allCollectorsAllTime].some((result) => result.error) ? (
+    {[results.series, results.seriesAllTime, results.allCollectorsSeries, results.allCollectorsAllTime].some((result) => result.error) ? (
       <div className="mb-3 rounded-lg border p-3 text-sm" style={{ borderColor: "var(--sb-border)", color: "var(--sb-muted)" }}>
         Some data could not be loaded. Figures below may be incomplete.
       </div>

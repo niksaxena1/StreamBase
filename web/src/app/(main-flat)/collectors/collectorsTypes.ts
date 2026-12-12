@@ -72,9 +72,10 @@ export type CollectorSummaryRow = {
   artist_count: number;
   track_count: number;
   total_streams_cumulative: number;
-  daily_streams_net: number;
+  daily_streams_net: number | null;
   est_revenue_total: number;
-  est_revenue_daily_net: number;
+  est_revenue_daily_net: number | null;
+  daily_streams_ma7_prev: number | null;
   daily_streams_delta_yday: number | null;
   daily_streams_delta_ma7: number | null;
   est_revenue_daily_delta_yday: number | null;

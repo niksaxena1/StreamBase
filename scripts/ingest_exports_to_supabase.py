@@ -231,7 +231,7 @@ def detect_artificial_stream_spikes(
 ) -> List[dict]:
     """
     Per-track spike vs same-day-of-week baseline (last N prior weekdays, N=config lookback).
-    Mirrors logic in SQL home_artificial_stream_spikes (raw track_daily_streams, not effective view).
+    Uses raw cumulative observations across storage tiers.
     """
     spike_ratio_th = float(cfg.get("artificial_streams_spike_ratio", ARTIFICIAL_STREAMS_SPIKE_RATIO))
     min_baseline = float(cfg.get("artificial_streams_min_baseline", ARTIFICIAL_STREAMS_MIN_BASELINE))
@@ -240,20 +240,17 @@ def detect_artificial_stream_spikes(
     threshold_max = int(cfg.get("artificial_streams_threshold_crossing_max", ARTIFICIAL_STREAMS_THRESHOLD_CROSSING_MAX))
     include_weekends = bool(int(cfg.get("artificial_streams_include_weekends", ARTIFICIAL_STREAMS_INCLUDE_WEEKENDS) or 0))
 
-    if not include_weekends and run_date.weekday() in (5, 6):
+    if not include_weekends and (run_date - timedelta(days=2)).weekday() in (5, 6):
         return []
 
     start_hist = run_date - timedelta(days=35)
-    try:
-        history_rows = pg.select_all(
-            "track_daily_streams",
-            "date,isrc,streams_cumulative",
-            f"date=gte.{start_hist.isoformat()}&date=lte.{run_date.isoformat()}",
-            page_size=1000,
-        )
-    except Exception as e:
-        print(f"  ⚠ Artificial stream spike history load failed: {e}")
-        return []
+    history_rows = pg.select_all(
+        "track_daily_streams_all",
+        "date,isrc,streams_cumulative",
+        f"date=gte.{start_hist.isoformat()}&date=lte.{run_date.isoformat()}",
+        page_size=1000,
+        order="date.asc,isrc.asc",
+    )
 
     cum_by_isrc: Dict[str, Dict[date, int]] = {}
     for r in history_rows:
@@ -271,8 +268,8 @@ def detect_artificial_stream_spikes(
         else:
             continue
         try:
-            v = int(r.get("streams_cumulative") or 0)
-        except Exception:
+            v = int(r["streams_cumulative"])
+        except (KeyError, TypeError, ValueError):
             continue
         cum_by_isrc.setdefault(isrc, {})[d] = v
 
@@ -289,10 +286,7 @@ def detect_artificial_stream_spikes(
         if not part:
             continue
         filt = "isrc=in.(" + ",".join(part) + ")"
-        try:
-            rows = pg.select("tracks", "isrc,first_seen", filt)
-        except Exception:
-            continue
+        rows = pg.select("tracks", "isrc,first_seen", filt)
         for row in rows or []:
             ii = norm_isrc(row.get("isrc") or "")
             if not ii:

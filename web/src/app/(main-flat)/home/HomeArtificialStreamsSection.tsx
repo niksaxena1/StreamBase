@@ -15,7 +15,7 @@ import {
 } from "recharts";
 import { ChartCsvDownloadButton } from "@/components/charts/ChartCsvDownloadButton";
 import { ViewportAwareTooltip } from "@/components/charts/ViewportAwareTooltip";
-import { computePaddedDomain, formatKmbTick, formatTooltipDateDaily, formatXAxisTick } from "@/components/charts/chartUtils";
+import { computePaddedDomain, formatKmbTick, formatXAxisTick } from "@/components/charts/chartUtils";
 import { getChartAxisStyle, getChartTooltipStyle, getStreamSeriesColor, useThemeColors } from "@/components/charts/useThemeColors";
 import { GlassTable, TableCell, TableRow, EmptyState } from "@/components/ui/GlassTable";
 import { formatDateRangeShort } from "@/components/ui/DateRangePicker";
@@ -23,6 +23,7 @@ import { Modal } from "@/components/ui/Modal";
 import { fetchApiJson } from "@/lib/api";
 import { todayIsoDate } from "@/lib/csv";
 import { dataDateFromRunDate } from "@/lib/sotDates";
+import { spikeDisplayDate } from "@/lib/home/spikeDisplayDate";
 import { formatDateOrdinalDMonYYYY, formatInt } from "@/lib/format";
 import { readStoredBool, writeStoredBool } from "@/lib/storage";
 import type { ArtificialStreamSpikeRow } from "./homeTypes";
@@ -87,7 +88,7 @@ function SpikeHistoryTooltip({
         className="max-w-[280px] rounded-lg border p-3"
         style={tooltipStyle}
       >
-        <div className="mb-2 text-xs font-medium">{formatTooltipDateDaily(label)}</div>
+        <div className="mb-2 text-xs font-medium">{formatDateOrdinalDMonYYYY(label)}</div>
         <div className="space-y-1.5 text-xs">
           <div>
             <span style={{ color: "var(--sb-muted)" }}>
@@ -200,7 +201,7 @@ function SpikeHistoryChart({
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--sb-border)" />
             <XAxis
               dataKey="date"
-              tickFormatter={formatXAxisTick}
+              tickFormatter={(date: string) => formatXAxisTick(spikeDisplayDate(date, datasetMode))}
               tickMargin={6}
               minTickGap={20}
               {...axisStyle}
@@ -217,7 +218,7 @@ function SpikeHistoryChart({
               content={({ active, label, payload }) => (
                 <SpikeHistoryTooltip
                   active={active}
-                  label={label as string}
+                  label={spikeDisplayDate(label as string, datasetMode)}
                   payload={payload as SpikeTooltipPayloadEntry[]}
                   mode={mode}
                   accentColor={streamChartColor}
@@ -288,8 +289,8 @@ function SpikeHistoryChart({
         </ResponsiveContainer>
       </div>
       <div className="mt-2 flex items-center justify-between text-[11px]" style={{ color: "var(--sb-muted)" }}>
-        <span className="font-mono">{points[0]?.date ?? "—"}</span>
-        <span className="font-mono">{points[points.length - 1]?.date ?? "—"}</span>
+        <span className="font-mono">{formatDateOrdinalDMonYYYY(spikeDisplayDate(points[0]?.date, datasetMode))}</span>
+        <span className="font-mono">{formatDateOrdinalDMonYYYY(spikeDisplayDate(points[points.length - 1]?.date, datasetMode))}</span>
       </div>
     </div>
   );
@@ -451,7 +452,7 @@ function SpikeTrackModal({
             <GlassTable headers={["Date", "Daily", "Same-DOW Avg", "Ratio", "Total"]}>
               {group.dateRows.map((row) => (
                 <TableRow key={`${group.isrc}-${row.date}`}>
-                  <TableCell className="text-xs">{formatDateOrdinalDMonYYYY(row.date)}</TableCell>
+                  <TableCell className="text-xs">{formatDateOrdinalDMonYYYY(spikeDisplayDate(row.date, datasetMode))}</TableCell>
                   <TableCell align="right" numeric>{formatInt(row.daily_streams)}</TableCell>
                   <TableCell align="right" numeric>
                     {row.avg_same_dow != null ? row.avg_same_dow.toFixed(1) : "—"}
@@ -717,7 +718,7 @@ export function HomeArtificialStreamsSection(props: {
                     name: r.name,
                     isrc: r.isrc,
                     artists: (r.artist_names ?? []).join(", "),
-                    date: r.date,
+                    date: spikeDisplayDate(r.date, datasetMode),
                     daily_streams: r.daily_streams,
                     avg_same_dow: r.avg_same_dow,
                     spike_ratio: r.spike_ratio,

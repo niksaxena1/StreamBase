@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { supabaseService } from "@/lib/supabase/service";
 import {
-  diagnosticSnapshotVersion, readHomeDiagnosticSnapshot, snapshotOrLive, usesDefaultSpikeParameters,
+  diagnosticSnapshotVersion, readHomeDiagnosticSnapshot, readHomeOverrideCacheKey, snapshotOrLive, usesDefaultSpikeParameters,
 } from "./homeDiagnosticSnapshots";
 
 const row = { override_version: "7-2", payload: [{ isrc: "TRACK", daily_streams: 123 }], computed_at: "2026-10-11T02:00:00Z" };
@@ -44,6 +44,21 @@ describe("snapshot-or-live selection", () => {
       read: async () => ({ ...row, payload: Array.from({ length: 1001 }, () => ({ isrc: "TRACK" })) }), live });
     expect(live).toHaveBeenCalledOnce();
   });
+});
+
+it("reads the active revision and rejects a failed cache-key read", async () => {
+  const own = vi.fn().mockResolvedValueOnce({ data: "own-v2-0", error: null })
+    .mockResolvedValueOnce({ data: null, error: { message: "offline" } });
+  const competitor = vi.fn().mockResolvedValue({ data: "1-1-120", error: null });
+  const schema = vi.fn(() => ({ rpc: competitor }));
+  const svc = { rpc: own, schema } as unknown as ReturnType<typeof supabaseService>;
+
+  expect(await readHomeOverrideCacheKey(svc, "own")).toBe("ownown-v2-0-comp0");
+  await expect(readHomeOverrideCacheKey(svc, "own")).rejects.toThrow("offline");
+  expect(schema).not.toHaveBeenCalled();
+  expect(await readHomeOverrideCacheKey(svc, "competitor")).toBe("own0-comp1-1-120");
+  expect(own).toHaveBeenCalledTimes(2);
+  expect(schema).toHaveBeenCalledWith("competitor");
 });
 
 describe("exact Home arguments", () => {

@@ -258,6 +258,7 @@ const ORGANIC_FIELD_MAP: Array<[net: string, organic: string]> = [
   ["est_revenue_daily_net", "est_revenue_daily_organic"],
   ["daily_streams_delta_yday", "daily_streams_organic_delta_yday"],
   ["daily_streams_delta_ma7", "daily_streams_organic_delta_ma7"],
+  ["daily_streams_ma7_prev", "daily_streams_organic_ma7_prev"],
   ["est_revenue_daily_delta_yday", "est_revenue_daily_organic_delta_yday"],
   ["est_revenue_daily_delta_ma7", "est_revenue_daily_organic_delta_ma7"],
 ];

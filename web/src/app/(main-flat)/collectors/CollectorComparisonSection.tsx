@@ -35,7 +35,7 @@ const CollectorComparisonChart = dynamic(
 
 /** Display values for one comparison-table row (see `computeComparisonRow` in CollectorsClient). */
 type ComparisonRowView = {
-  value: number;
+  value: number | null;
   spark: number[] | null;
   fmtValue: string;
   fmtYday: string;
@@ -297,13 +297,11 @@ export function CollectorComparisonTable({
                   numeric
                   className={`font-medium ${toneClass(row.value)}`}
                 >
-                  <span className={row.isEmpty ? "opacity-50" : ""}>{row.value ? row.fmtValue : "—"}</span>
+                  <span className={row.isEmpty ? "opacity-50" : ""}>{row.fmtValue}</span>
                 </TableCell>
                 <TableCell numeric>
                   <span className={`${toneClass(comparisonBaseline === "ma7" ? row.ma7Value : row.ydayValue)} ${row.isEmpty ? "opacity-50" : ""}`}>
-                    {(comparisonBaseline === "ma7" ? row.ma7Value : row.ydayValue)
-                      ? comparisonBaseline === "ma7" ? row.fmtMa7 : row.fmtYday
-                      : "—"}
+                    {comparisonBaseline === "ma7" ? row.fmtMa7 : row.fmtYday}
                   </span>
                 </TableCell>
                 <TableCell className="hidden md:table-cell">

@@ -335,3 +335,52 @@ def test_integrity_abort_finishes_failed_attempt(pipeline, guard):
     assert pg.run_patches[0]["finished_at"] is None
     assert pg.run["status"] == "failed" and pg.run["finished_at"] not in (None, "old")
     assert not pg.applications
+
+
+@pytest.mark.parametrize("run_date, flagged", [(date(2026, 12, 6), True), (date(2026, 12, 7), False)])
+def test_spike_weekend_filter_uses_stream_dates(run_date, flagged):
+    class History:
+        def select_all(self, *_args, **_kwargs):
+            return [
+                {"date": (run_date - timedelta(days=days)).isoformat(),
+                 "isrc": ISRC, "streams_cumulative": total}
+                for days, total in [(15, 800), (14, 900), (8, 900), (7, 1000)]
+            ]
+
+        def select(self, *_args):
+            return [{"isrc": ISRC, "first_seen": "2026-10-01"}]
+
+    hits = ingest.detect_artificial_stream_spikes(History(), run_date, {ISRC: 1700}, {ISRC: 1500}, {})
+    assert bool(hits) is flagged
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_spike_baseline_keeps_the_preceding_day_after_packing(packed):
+    class History:
+        def select_all(self, table, columns, filters, **_kwargs):
+            assert filters == "date=gte.2027-01-25&date=lte.2027-03-01"
+            run_date = date(2027, 3, 1)
+            return [
+                {"date": d.isoformat(), "isrc": ISRC, "streams_cumulative": total}
+                for days, total in [(29, 1600), (28, 2100), (22, 2200), (21, 2300),
+                                    (15, 2400), (14, 2500), (8, 2600), (7, 2700)]
+                if (d := run_date - timedelta(days=days)).month != 1
+                or not packed or table == "track_daily_streams_all"
+            ]
+
+        def select(self, *_args):
+            return [{"isrc": ISRC, "first_seen": "2026-10-01"}]
+
+    hits = ingest.detect_artificial_stream_spikes(
+        History(), date(2027, 3, 1), {ISRC: 3000}, {ISRC: 2850}, {"artificial_streams_include_weekends": 1},
+    )
+    assert hits == []
+
+
+def test_spike_history_read_failure_is_not_an_empty_result():
+    class History:
+        def select_all(self, *_args, **_kwargs):
+            raise RuntimeError("history unavailable")
+
+    with pytest.raises(RuntimeError, match="history unavailable"):
+        ingest.detect_artificial_stream_spikes(History(), date(2026, 12, 6), {}, {}, {})

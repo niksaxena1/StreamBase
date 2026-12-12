@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, requireAdmin } from "@/lib/api/server";
+import { requireOverrideVersion } from "@/lib/supabase/requireData";
 import { cachedQuery } from "@/lib/supabase/cache";
 import { CACHE_TTL_1H } from "@/lib/constants";
 import { fetchOlderCatalogArtistSeries } from "@/app/(main-flat)/catalog/catalogPageQueries";
@@ -32,12 +33,11 @@ export async function GET(request: NextRequest) {
   }
 
   const svc = supabaseService();
-  let overrideBuster = "0";
+  let overrideBuster: string;
   try {
-    const { data: version } = await svc.rpc("spotibase_override_version");
-    if (typeof version === "string" && version) overrideBuster = version;
+    overrideBuster = requireOverrideVersion(await svc.rpc("spotibase_override_version"));
   } catch {
-    // ignore (function may not exist yet)
+    return apiJsonErr("Could not load stream override version", 500);
   }
 
   const { data, error } = await cachedQuery(
