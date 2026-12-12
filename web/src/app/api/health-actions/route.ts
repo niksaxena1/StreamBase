@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { revalidateTag } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
@@ -7,11 +7,37 @@ import { apiJsonErr, apiJsonOk, readJsonBodyOptional, requireAdmin } from "@/lib
 import { recomputeTotalsFrom, saveStreamOverrides } from "@/lib/overrides/saveStreamOverrides";
 import { healthRepairCacheTags, isTodayUtc, filterActionableIsrcs } from "@/lib/health/repairRules";
 import { recomputeActiveWarningSnapshot } from "@/lib/health/activeWarnings";
+import { logWarn } from "@/lib/logger";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/**
+ * Runs after a repair has been saved, so a failure here must not be reported as a failed save.
+ * The tags expire at once: the page reloads straight after the save and must not show old warnings.
+ */
+async function refreshAfterRepair(date: string) {
+  try {
+    await recomputeActiveWarningSnapshot(date);
+  } catch (error) {
+    logWarn("health-actions: warning refresh failed after a saved repair", {
+      date,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  for (const tag of [...healthRepairCacheTags(date), "supabase"]) revalidateTag(tag, { expire: 0 });
+  for (const path of ["/health", "/settings", "/", "/playlists", "/collectors", "/catalog"]) revalidatePath(path);
+}
+
 export async function POST(request: NextRequest) {
+  try {
+    return await handlePost(request);
+  } catch (error) {
+    return apiJsonErr(error instanceof Error ? error.message : "The repair could not be completed", 500);
+  }
+}
+
+async function handlePost(request: NextRequest) {
   const sb = await supabaseServer();
   const auth = await requireAdmin(sb);
   if (!auth.ok) return auth.response;
@@ -24,10 +50,7 @@ export async function POST(request: NextRequest) {
     const date = String(body.date ?? "").trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return apiJsonErr("Invalid date (YYYY-MM-DD)", 400);
     const recomputeError = await recomputeTotalsFrom(supabaseService(), date);
-    if (!recomputeError) {
-      await recomputeActiveWarningSnapshot(date);
-      for (const tag of healthRepairCacheTags(date)) revalidateTag(tag, "max");
-    }
+    if (!recomputeError) await refreshAfterRepair(date);
     return apiJsonOk({ ok: true as const, action, date, recomputeError });
   }
 
@@ -101,8 +124,7 @@ export async function POST(request: NextRequest) {
         created_by: user.id,
       },
     ], { recompute: true, keepExisting: true });
-    await recomputeActiveWarningSnapshot(date);
-    for (const tag of healthRepairCacheTags(date)) revalidateTag(tag, "max");
+    await refreshAfterRepair(date);
 
     return apiJsonOk({
       ok: true as const,
@@ -193,8 +215,7 @@ export async function POST(request: NextRequest) {
     }));
 
     const saved = await saveStreamOverrides(svc, date, rows, { recompute: true, keepExisting: true });
-    await recomputeActiveWarningSnapshot(date);
-    for (const tag of healthRepairCacheTags(date)) revalidateTag(tag, "max");
+    await refreshAfterRepair(date);
 
     return apiJsonOk({
       ok: true as const,

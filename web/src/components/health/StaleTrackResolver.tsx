@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchApiJson } from "@/lib/api";
 import { TrackListItem } from "@/components/health/TrackListItem";
 import type { PrevNonzeroTrack, StaleTrack, TrackBase } from "@/lib/health/types";
@@ -117,6 +117,12 @@ export function StaleTrackResolver({
   const [testProvider, setTestProvider] = useState<TestableProvider>("music_analytics");
   const [testingProvider, setTestingProvider] = useState<TestableProvider | null>(null);
   const copy = MODE_COPY[mode];
+  // Read through a ref: saving refreshes the page, which passes a new `tracks` array. Depending on
+  // it would reload the lookup state and replace the "done" panel with the review step.
+  const tracksRef = useRef(tracks);
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
 
   const refreshLookupState = useCallback(async () => {
     try {
@@ -129,7 +135,7 @@ export function StaleTrackResolver({
       if (Array.isArray(data.results) && data.results.length > 0) {
         const map = new Map<string, LookupResult>();
         const autoSelect = new Set<string>();
-        const current = new Set(tracks.map((track) => track.isrc.trim().toUpperCase()));
+        const current = new Set(tracksRef.current.map((track) => track.isrc.trim().toUpperCase()));
         for (const r of data.results) {
           const isrc = r.isrc.trim().toUpperCase();
           if (!current.has(isrc) || (data.overriddenIsrcs ?? []).map((value) => value.toUpperCase()).includes(isrc)) continue;
@@ -146,7 +152,7 @@ export function StaleTrackResolver({
     } finally {
       setQuotaLoaded(true);
     }
-  }, [mode, runDate, tracks]);
+  }, [mode, runDate]);
 
   useEffect(() => {
     void refreshLookupState();

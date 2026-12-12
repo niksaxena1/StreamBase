@@ -17,8 +17,8 @@ export async function SettingsHeavySections(props: {
   removeEnrichmentExclusion: (formData: FormData) => Promise<void>;
   addStaleExclusion: (formData: FormData) => Promise<void>;
   removeStaleExclusion: (formData: FormData) => Promise<void>;
-  addStreamOverride: (formData: FormData) => Promise<{ recomputeError: string | null }>;
-  retryRecompute: (date: string) => Promise<void>;
+  addStreamOverride: (formData: FormData) => Promise<{ error: string | null; recomputeError: string | null }>;
+  retryRecompute: (date: string) => Promise<{ error: string | null }>;
   removeStreamOverride: (formData: FormData) => Promise<void>;
 }) {
   const heavy = await loadSettingsHeavyData(props.latestRunDate);

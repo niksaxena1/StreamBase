@@ -34,9 +34,11 @@ export function Combobox(props: {
   const [query, setQuery] = useState(selectedLabel);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const pickedRef = useRef(false);
 
+  // While the field is focused the text belongs to the person typing; blur puts the label back.
   useEffect(() => {
-    setQuery(selectedLabel);
+    if (document.activeElement !== inputRef.current) setQuery(selectedLabel);
   }, [selectedLabel]);
 
   useEffect(() => {
@@ -86,14 +88,18 @@ export function Combobox(props: {
         }}
         onBlur={() => {
           setOpen(false);
-          const exact = exactComboboxOption(props.options, query);
+          // An option was just clicked: its value is already on its way, so the typed text is stale.
+          if (pickedRef.current) {
+            pickedRef.current = false;
+            return;
+          }
+          const typed = query.trim() !== selectedLabel.trim();
+          const exact = typed ? exactComboboxOption(props.options, query) : null;
           if (exact) {
             props.onChange(exact.value);
             setQuery(exact.label);
-          } else if (props.clearOnUnmatched) {
-            props.onChange("");
-            setQuery("");
           } else {
+            // With clearOnUnmatched, typing has already cleared the value, so this is empty then.
             setQuery(selectedLabel);
           }
         }}
@@ -148,8 +154,12 @@ export function Combobox(props: {
                 }}
                 onClick={() => {
                   props.onChange(o.value);
+                  setQuery(o.label);
                   setOpen(false);
-                  inputRef.current?.blur();
+                  if (document.activeElement === inputRef.current) {
+                    pickedRef.current = true;
+                    inputRef.current?.blur();
+                  }
                 }}
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">

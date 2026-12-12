@@ -1,3 +1,4 @@
+import Link from "@/components/shell/RouteLink";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 
@@ -232,7 +233,7 @@ export default async function CollectorsPage({
     ? capCollectorRangeEnd(requestedRangeEnd, latestRunDate)
     : null;
   if (isCollectorRangeAfterEnd(rangeStart, rangeEnd)) {
-    return <div className="sb-card p-4 text-sm" style={{ color: "var(--sb-muted)" }}>No data in this date range.</div>;
+    return <div className="sb-card p-4 text-sm" style={{ color: "var(--sb-muted)" }}>No data in this date range. <Link className="underline" href={`/collectors?collector=${encodeURIComponent(selectedCollector)}`}>Show the latest days</Link></div>;
   }
   // Seed strict trailing MA7 lines with the six points before the visible range.
   const comparisonRangeStart = rangeStart ? addDaysIso(rangeStart, -7) : rangeStart;

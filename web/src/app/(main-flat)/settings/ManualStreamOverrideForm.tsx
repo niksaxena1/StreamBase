@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/Input";
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
 import { InlineDatePicker } from "@/components/ui/InlineDatePicker";
 import { showToast } from "@/lib/toast";
-import { suggestionOverrideFields } from "./manualOverrideModel";
+import { formatDateISO } from "@/lib/format";
+import { nextPendingTotals, suggestionOverrideFields, type PendingTotals } from "./manualOverrideModel";
 
 type Track = {
   isrc: string;
@@ -19,8 +20,8 @@ type Track = {
 };
 
 type ManualStreamOverrideFormProps = {
-  addStreamOverride: (formData: FormData) => Promise<{ recomputeError: string | null }>;
-  retryRecompute: (date: string) => Promise<void>;
+  addStreamOverride: (formData: FormData) => Promise<{ error: string | null; recomputeError: string | null }>;
+  retryRecompute: (date: string) => Promise<{ error: string | null }>;
   tracks: Track[];
   defaultRunDate?: string | null;
   /** Optional: if provided, only these run dates are selectable. */
@@ -49,7 +50,8 @@ export function ManualStreamOverrideForm({
   const [suggestQ, setSuggestQ] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [recomputeError, setRecomputeError] = useState<string | null>(null);
+  // The earliest run date whose totals still need rebuilding. Rebuilding covers every later date.
+  const [pendingTotals, setPendingTotals] = useState<PendingTotals | null>(null);
   const [retryingRecompute, setRetryingRecompute] = useState(false);
 
   const trackOptions: ComboboxOption[] = useMemo(
@@ -113,12 +115,12 @@ export function ManualStreamOverrideForm({
       formData.set("recompute", recompute ? "true" : "false");
 
       const result = await addStreamOverride(formData);
-      if (result?.recomputeError) {
-        setRecomputeError(result.recomputeError);
-      } else {
-        showToast("Override saved");
-        setRecomputeError(null);
+      if (result.error) {
+        setError(result.error);
+        return;
       }
+      setPendingTotals((current) => nextPendingTotals(current, d, recompute, result.recomputeError));
+      if (!result.recomputeError) showToast("Override saved");
 
       // Reset input fields (keep runDate for convenience).
       setSelectedIsrc("");
@@ -299,7 +301,7 @@ export function ManualStreamOverrideForm({
           {error}
         </Alert>
       )}
-      {recomputeError && (
+      {pendingTotals && (
         <Alert
           variant="warning"
           title="Override saved, but playlist and artist totals were not updated"
@@ -308,18 +310,18 @@ export function ManualStreamOverrideForm({
             <Button type="button" size="sm" disabled={retryingRecompute} onClick={async () => {
               setRetryingRecompute(true);
               try {
-                await retryRecompute(runDate);
-                setRecomputeError(null);
-                showToast("Playlist and artist totals updated");
-              } catch (err) {
-                setRecomputeError(err instanceof Error ? err.message : "Totals could not be updated");
+                const { error: retryError } = await retryRecompute(pendingTotals.date);
+                setPendingTotals(retryError ? { ...pendingTotals, message: retryError } : null);
+                if (!retryError) showToast("Playlist and artist totals updated");
+              } catch {
+                setPendingTotals({ ...pendingTotals, message: "Totals could not be updated. Try again." });
               } finally {
                 setRetryingRecompute(false);
               }
             }}>{retryingRecompute ? "Retrying…" : "Retry totals"}</Button>
           )}
         >
-          {recomputeError}
+          From {formatDateISO(pendingTotals.date)}: {pendingTotals.message}
         </Alert>
       )}
     </div>

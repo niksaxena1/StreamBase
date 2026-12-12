@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { formatDisplayDateTimeUtc } from "@/lib/format";
 import { redirect } from "next/navigation";
-import { revalidatePath, revalidateTag } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import type { Metadata } from "next";
 
 import { normalizeAppAccess, streamBaseAccessRedirectPath } from "@/lib/appAccess";
@@ -248,10 +248,12 @@ export default async function SettingsPage() {
     revalidatePath("/settings");
   }
 
-  async function addStreamOverride(formData: FormData): Promise<{ recomputeError: string | null }> {
+  async function addStreamOverride(formData: FormData): Promise<{ error: string | null; recomputeError: string | null }> {
     "use server";
 
     const { userId } = await requireAdmin();
+    // Returned, not thrown: production hides the text of errors thrown by server actions.
+    const fail = (error: string) => ({ error, recomputeError: null });
     const date = String(formData.get("date") ?? "").trim();
     const isrc = String(formData.get("isrc") ?? "")
       .trim()
@@ -261,13 +263,13 @@ export default async function SettingsPage() {
     const note = String(formData.get("note") ?? "").trim() || null;
     const recompute = String(formData.get("recompute") ?? "").trim() === "true";
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid date. Expected YYYY-MM-DD.");
-    if (!/^[A-Z0-9]{12}$/.test(isrc)) throw new Error("Invalid ISRC. Expected 12 characters (A-Z/0-9).");
-    if (!/^\d+$/.test(streamsRaw)) throw new Error("Streams must be a whole number (digits only).");
-    if (!note) throw new Error("Please add a note (required for auditability).");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("Invalid date. Expected YYYY-MM-DD.");
+    if (!/^[A-Z0-9]{12}$/.test(isrc)) return fail("Invalid ISRC. Expected 12 characters (A-Z/0-9).");
+    if (!/^\d+$/.test(streamsRaw)) return fail("Streams must be a whole number (digits only).");
+    if (!note) return fail("Please add a note (required for auditability).");
 
     const streams = Number(streamsRaw);
-    if (!Number.isFinite(streams) || streams < 0) throw new Error("Streams must be a non-negative number.");
+    if (!Number.isFinite(streams) || streams < 0) return fail("Streams must be a non-negative number.");
 
     const svc = supabaseService();
 
@@ -278,20 +280,24 @@ export default async function SettingsPage() {
       .select("isrc")
       .eq("isrc", isrc)
       .maybeSingle();
-    if (trackErr) throw new Error(trackErr.message);
-    if (!trackRow) throw new Error(`ISRC ${isrc} not found in the tracks table. Only existing tracks can be overridden.`);
+    if (trackErr) return fail(trackErr.message);
+    if (!trackRow) return fail(`ISRC ${isrc} not found in the tracks table. Only existing tracks can be overridden.`);
 
-    const result = await saveStreamOverrides(svc, date, [{
-      date,
-      isrc,
-      streams_cumulative_override: streams,
-      note,
-      created_by: userId,
-    }], { recompute });
+    let result: Awaited<ReturnType<typeof saveStreamOverrides>>;
+    try {
+      result = await saveStreamOverrides(
+        svc,
+        date,
+        [{ date, isrc, streams_cumulative_override: streams, note, created_by: userId }],
+        { recompute },
+      );
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : "Failed to save override");
+    }
 
     // Invalidate all Supabase query caches (unstable_cache uses tags in `cachedQuery`).
     // Without this, playlist tables may stay stale for up to 24h.
-    revalidateTag("supabase", "max");
+    updateTag("supabase");
 
     revalidatePath("/health");
     revalidatePath("/settings");
@@ -299,17 +305,18 @@ export default async function SettingsPage() {
     revalidatePath("/playlists");
     revalidatePath("/collectors");
     revalidatePath("/catalog");
-    return { recomputeError: result.recomputeError };
+    return { error: null, recomputeError: result.recomputeError };
   }
 
   async function retryStreamOverrideTotals(date: string) {
     "use server";
     await requireAdmin();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid run date.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: "Invalid run date." };
     const error = await recomputeTotalsFrom(supabaseService(), date);
-    if (error) throw new Error(error);
-    revalidateTag("supabase", "max");
+    if (error) return { error };
+    updateTag("supabase");
     for (const path of ["/health", "/settings", "/", "/playlists", "/collectors", "/catalog"]) revalidatePath(path);
+    return { error: null };
   }
 
   async function removeStreamOverride(formData: FormData) {
@@ -326,7 +333,7 @@ export default async function SettingsPage() {
     const { error: rpcErr } = await svc.rpc("spotibase_remove_stream_override", { p_override_id: id });
     if (rpcErr) throw new Error(rpcErr.message);
 
-    revalidateTag("supabase", "max");
+    updateTag("supabase");
 
     revalidatePath("/health");
     revalidatePath("/settings");
@@ -343,7 +350,7 @@ export default async function SettingsPage() {
 
     // `cachedQuery` uses unstable_cache tags: ["supabase", cacheTagForKey(key)].
     // Purge the shared tag to invalidate all cached Supabase reads immediately.
-    revalidateTag("supabase", "max");
+    updateTag("supabase");
 
     revalidatePath("/settings");
     revalidatePath("/health");

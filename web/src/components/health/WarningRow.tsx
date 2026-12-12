@@ -42,6 +42,24 @@ function QuickOverrideButton({
   );
   const [errMsg, setErrMsg] = useState("");
   const [recomputeError, setRecomputeError] = useState("");
+  const [kept, setKept] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+
+  const retryTotals = useCallback(async () => {
+    setRetrying(true);
+    try {
+      const result = await fetchApiJson<{ recomputeError?: string | null }>("/api/health-actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "retry_recompute", date }),
+      });
+      setRecomputeError(result.recomputeError ?? "");
+    } catch (e) {
+      setRecomputeError(e instanceof Error ? e.message : "Retry failed");
+    } finally {
+      setRetrying(false);
+    }
+  }, [date]);
 
   const handleSubmit = useCallback(async () => {
     const n = Number(streams);
@@ -56,7 +74,7 @@ function QuickOverrideButton({
     setState("loading");
     setErrMsg("");
     try {
-      const result = await fetchApiJson<{ recomputeError?: string | null }>("/api/health-actions", {
+      const result = await fetchApiJson<{ kept?: boolean; recomputeError?: string | null }>("/api/health-actions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -68,6 +86,7 @@ function QuickOverrideButton({
         }),
       });
       setRecomputeError(result.recomputeError ?? "");
+      setKept(result.kept === true);
       setState("done");
       setOpen(false);
     } catch (e) {
@@ -76,8 +95,23 @@ function QuickOverrideButton({
     }
   }, [isrc, date, streams, note]);
 
-  if (state === "done")
-    return recomputeError ? <span className="text-[10px] text-amber-600">Saved, but totals were not updated <button type="button" className="underline" onClick={async () => { const result = await fetchApiJson<{ recomputeError?: string | null }>("/api/health-actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "retry_recompute", date }) }); setRecomputeError(result.recomputeError ?? ""); }}>Retry</button></span> : <span className="text-[10px] text-green-700 dark:text-green-500">Overridden</span>;
+  if (state === "done") {
+    if (recomputeError) {
+      return (
+        <span className="text-[10px] text-amber-600" title={recomputeError}>
+          Saved, but totals were not updated{" "}
+          <button type="button" className="underline disabled:opacity-50" disabled={retrying} onClick={retryTotals}>
+            {retrying ? "Retrying…" : "Retry"}
+          </button>
+        </span>
+      );
+    }
+    return kept ? (
+      <span className="text-[10px] text-amber-600">Not saved: an earlier correction exists. Change it in Settings.</span>
+    ) : (
+      <span className="text-[10px] text-green-700 dark:text-green-500">Overridden</span>
+    );
+  }
 
   if (!open) {
     return (
