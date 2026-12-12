@@ -85,6 +85,12 @@ describe("growth", () => {
     expect(growthPercentFor(zero, "added")).toBeNull();
   });
 
+  it("keeps an unobserved Friday window unavailable for removed tracks", () => {
+    const removed = row({ name: "removed", removedDate: "2026-11-03", latestDate: "2026-11-03", latestPlaycount: 300, history: [["2026-11-01", 100], ["2026-11-03", 300]] });
+    expect(growthFor(removed, "fri", "2026-11-06")).toBeNull();
+    expect(growthFor(row({ name: "zero", latestDate: "2026-11-07", latestPlaycount: 100, history: [["2026-11-06", 100]] }), "fri", "2026-11-06")).toBe(0);
+  });
+
   it("formats percent", () => {
     expect(formatPercent(null)).toBe("-");
     expect(formatPercent(11.111)).toBe("+11.1%");
@@ -152,6 +158,11 @@ describe("summarize / params", () => {
     expect(s.totalStreams).toBe(2500);
     expect(s.windowGrowth).toBe(400);
     expect(s.topGainer?.row.name).toBe("b");
+  });
+
+  it("shows total streams unavailable when none are measured but preserves a real zero", () => {
+    expect(summarize([row({ name: "unknown", latestPlaycount: null })], "fri").totalStreams).toBeNull();
+    expect(summarize([row({ name: "zero", latestPlaycount: 0 })], "fri").totalStreams).toBe(0);
   });
 
   it("returns null growth with no baselines", () => {

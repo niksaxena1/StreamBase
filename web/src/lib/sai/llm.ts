@@ -11,6 +11,7 @@ import {
   formatDataPayload,
   runDataQuery,
   searchEntities,
+  unsupportedCompetitorToolMessage,
 } from "./tools";
 
 const SAI_MODEL_OPTIONS = [
@@ -116,6 +117,8 @@ function buildSystemPrompt(envelope: SaiEnvelope): string {
     `Query params: ${JSON.stringify(search)}`,
     `Selected: playlist_key=${contextPlaylistKey ?? "none"}, artist_id=${contextArtistId ?? "none"}, isrc=${contextIsrc ?? "none"}, collector=${contextCollector ?? "none"}`,
     `UI hints: ${JSON.stringify(ui)}`,
+    `Active dataset: ${envelope.dataset?.mode ?? "own"}${envelope.dataset?.mode === "competitor" ? `; label=${envelope.dataset.labelKey ?? "unselected"}` : ""}`,
+    envelope.dataset?.mode === "competitor" ? "Competitor data tools are unavailable in this SAI build. Never answer with own-catalog numbers; explain that competitor metrics are not supported." : "",
     "",
     "When the user says 'this page', 'this artist', 'this track', 'this playlist' — use the ids above.",
     contextArtistId ? `The user is viewing artist ${contextArtistId}. Use this for artist_* queries unless they specify another.` : "",
@@ -135,6 +138,7 @@ function buildSystemPrompt(envelope: SaiEnvelope): string {
 function makeDataTool(
   sb: SupabaseClient,
   ctx: SaiTurnContext,
+  dataset: SaiEnvelope["dataset"],
   templateId: DataQueryTemplateId,
   description: string,
   schema: z.ZodObject<any>,
@@ -143,6 +147,12 @@ function makeDataTool(
     description,
     inputSchema: schema,
     execute: async (params: Record<string, unknown>) => {
+      const unavailable = unsupportedCompetitorToolMessage(dataset);
+      if (unavailable) {
+        ctx.toolCalls.push({ tool: "data_query", templateId, params, rowCount: null, notes: unavailable });
+        ctx.warnings.push(unavailable);
+        return { ok: false, error: unavailable, params_received: params };
+      }
       logDebug(`[SAI] ${templateId} params=`, JSON.stringify(params));
       const res = await runDataQuery(sb, { templateId, params });
       ctx.toolCalls.push(res.toolCall);
@@ -162,7 +172,7 @@ function makeDataTool(
   });
 }
 
-export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
+export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext, dataset?: SaiEnvelope["dataset"]) {
   return {
     search_entities: tool({
       description:
@@ -172,6 +182,12 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
         max_results: z.number().int().min(1).max(30).optional().describe("Max rows (default 10)"),
       }),
       execute: async ({ query, max_results }) => {
+        const unavailable = unsupportedCompetitorToolMessage(dataset);
+        if (unavailable) {
+          ctx.warnings.push(unavailable);
+          ctx.toolCalls.push({ tool: "search_entities", params: { query, max_results: max_results ?? 10 }, rowCount: null, notes: unavailable });
+          return { ok: false, error: unavailable, count: 0, results: [] };
+        }
         const mr = max_results ?? 10;
         logDebug(`[SAI] search_entities query=`, query, `max=${mr}`);
         const { toolCall, rows, error } = await searchEntities(sb, query, mr);
@@ -207,12 +223,12 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
       },
     }),
 
-    get_system_stats: makeDataTool(sb, ctx, "system_stats",
+    get_system_stats: makeDataTool(sb, ctx, dataset, "system_stats",
       "Get system-wide stats: total tracks, playlists, distinct artists, latest data date. No parameters needed.",
       z.object({}),
     ),
 
-    get_artist_streams: makeDataTool(sb, ctx, "artist_total_streams",
+    get_artist_streams: makeDataTool(sb, ctx, dataset, "artist_total_streams",
       "Get total cumulative streams for one artist. Requires artist_id (22-char Spotify ID from search_entities).",
       z.object({
         artist_id: z.string().describe("Spotify artist ID (22 characters), get this from search_entities"),
@@ -220,7 +236,7 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
       }),
     ),
 
-    get_track_streams: makeDataTool(sb, ctx, "track_total_streams",
+    get_track_streams: makeDataTool(sb, ctx, dataset, "track_total_streams",
       "Get total cumulative streams for one track. Requires isrc (12-char ISRC from search_entities).",
       z.object({
         isrc: z.string().describe("Track ISRC (12 characters), get this from search_entities"),
@@ -228,7 +244,7 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
       }),
     ),
 
-    get_playlist_streams: makeDataTool(sb, ctx, "playlist_total_streams",
+    get_playlist_streams: makeDataTool(sb, ctx, dataset, "playlist_total_streams",
       "Get total cumulative streams for a playlist. Use playlist_key='all_catalog' for the entire catalog.",
       z.object({
         playlist_key: z.string().describe("Playlist key, e.g. 'all_catalog', 'releases', 'ext', or a key from search_entities"),
@@ -236,7 +252,7 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
       }),
     ),
 
-    get_artist_series: makeDataTool(sb, ctx, "artist_series",
+    get_artist_series: makeDataTool(sb, ctx, dataset, "artist_series",
       "Get daily stream time series for one artist over a date range (default ~30 days).",
       z.object({
         artist_id: z.string().describe("Spotify artist ID (22 characters)"),
@@ -245,7 +261,7 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
       }),
     ),
 
-    get_track_series: makeDataTool(sb, ctx, "track_series",
+    get_track_series: makeDataTool(sb, ctx, dataset, "track_series",
       "Get daily stream time series for one track over a date range (default ~30 days).",
       z.object({
         isrc: z.string().describe("Track ISRC (12 characters)"),
@@ -254,7 +270,7 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
       }),
     ),
 
-    get_playlist_series: makeDataTool(sb, ctx, "playlist_series",
+    get_playlist_series: makeDataTool(sb, ctx, dataset, "playlist_series",
       "Get daily stream time series for a playlist over a date range (default ~30 days).",
       z.object({
         playlist_key: z.string().describe("Playlist key"),
@@ -263,7 +279,7 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
       }),
     ),
 
-    get_artist_top_tracks: makeDataTool(sb, ctx, "artist_top_tracks_total",
+    get_artist_top_tracks: makeDataTool(sb, ctx, dataset, "artist_top_tracks_total",
       "Get an artist's top tracks ranked by total cumulative streams.",
       z.object({
         artist_id: z.string().describe("Spotify artist ID (22 characters)"),
@@ -272,7 +288,7 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
       }),
     ),
 
-    get_artist_top_tracks_daily: makeDataTool(sb, ctx, "artist_top_tracks_daily",
+    get_artist_top_tracks_daily: makeDataTool(sb, ctx, dataset, "artist_top_tracks_daily",
       "Get an artist's top tracks ranked by daily streams (most popular right now).",
       z.object({
         artist_id: z.string().describe("Spotify artist ID (22 characters)"),
@@ -281,7 +297,7 @@ export function createSaiTools(sb: SupabaseClient, ctx: SaiTurnContext) {
       }),
     ),
 
-    get_playlist_top_tracks: makeDataTool(sb, ctx, "playlist_top_tracks_total",
+    get_playlist_top_tracks: makeDataTool(sb, ctx, dataset, "playlist_top_tracks_total",
       "Get top tracks in a playlist ranked by total cumulative streams.",
       z.object({
         playlist_key: z.string().optional().describe("Playlist key (use 'all_catalog' for entire catalog)"),
@@ -346,7 +362,7 @@ export function streamSaiChat(opts: {
   const openai = createOpenAI(provider);
   const model = openai(modelId);
 
-  const tools = createSaiTools(supabase, ctx);
+  const tools = createSaiTools(supabase, ctx, envelope.dataset);
 
   const messages: ModelMessage[] = [
     ...history,

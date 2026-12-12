@@ -4,6 +4,7 @@ import {
   addedDateOf,
   buildChartData,
   computeStats,
+  historyStatsLabel,
   dailyGainPoints,
   filterByRange,
   generateDemoHistory,
@@ -101,6 +102,10 @@ describe("snapMarkerDate", () => {
 });
 
 describe("computeStats", () => {
+  it("labels candidate history as tracking history and membership history as added history", () => {
+    expect(historyStatsLabel(null)).toBe("Streams since tracking began");
+    expect(historyStatsLabel({ added_at: null, first_seen_date: "2026-11-01", removed_date: null })).toBe("Streams since added");
+  });
   it("is null with fewer than two snapshots", () => {
     expect(computeStats(snaps.slice(0, 1), null)).toBeNull();
   });
@@ -110,6 +115,10 @@ describe("computeStats", () => {
   });
   it("falls back to the first snapshot without membership", () => {
     expect(computeStats(snaps, null)?.streamsSinceAdded).toBe(240);
+  });
+  it("does not credit pre-add snapshots when no post-add baseline exists", () => {
+    const beforeAdd = snaps.slice(0, 2);
+    expect(computeStats(beforeAdd, { added_at: null, first_seen_date: "2026-11-04", removed_date: null })).toBeNull();
   });
 });
 

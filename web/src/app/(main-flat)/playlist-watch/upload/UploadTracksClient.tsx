@@ -693,7 +693,7 @@ export function UploadTracksClient({
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
         <MetricTile label="Tracks in playlist" value={formatInt(summary.trackCount)} />
-        <MetricTile label="Total streams" value={formatInt(summary.totalStreams)} />
+        <MetricTile label="Total streams" value={summary.totalStreams === null ? "-" : formatInt(summary.totalStreams)} />
         <MetricTile
           label={`Streams gained (${windowLabel(window, refFriday)})`}
           value={summary.windowGrowth === null ? "-" : fmtDelta(summary.windowGrowth)}

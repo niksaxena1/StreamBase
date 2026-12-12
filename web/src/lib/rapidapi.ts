@@ -30,6 +30,12 @@ export const STREAM_LOOKUP_PROVIDER_WINDOWS: Record<
   music_metrics: "daily",
 };
 
+export function streamLookupReservationCap(provider: StreamLookupProvider, allowMusicMetricsOverage: boolean): number {
+  return provider === "music_metrics" && allowMusicMetricsOverage
+    ? 2_147_483_647
+    : STREAM_LOOKUP_PROVIDER_CAPS[provider];
+}
+
 export const STREAM_LOOKUP_PROVIDER_DAILY_CAPS = {
   beat_analytics: STREAM_LOOKUP_PROVIDER_CAPS.beat_analytics,
   music_metrics: STREAM_LOOKUP_PROVIDER_CAPS.music_metrics,

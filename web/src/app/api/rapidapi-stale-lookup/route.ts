@@ -16,6 +16,7 @@ import {
   STREAM_LOOKUP_PROVIDER_CAPS,
   STREAM_LOOKUP_PROVIDER_LABELS,
   STREAM_LOOKUP_PROVIDER_WINDOWS,
+  streamLookupReservationCap,
   type StreamLookupProvider,
 } from "@/lib/rapidapi";
 import { apiJsonErr, apiJsonOk, readJsonBodyOptional, requireAdmin } from "@/lib/api/server";
@@ -337,8 +338,8 @@ async function lookupStreams({
     if (remaining.music_analytics <= 0) {
       return { streams: null, provider: "music_analytics", error: "MusicAnalytics monthly quota is exhausted" };
     }
+    if (!(await recordProviderCall("music_analytics"))) return { streams: null, provider: "music_analytics", error: "MusicAnalytics quota is exhausted" };
     remaining.music_analytics -= 1;
-    await recordProviderCall("music_analytics");
     return lookupMusicAnalytics(spotifyTrackId, musicAnalyticsKey);
   }
 
@@ -348,7 +349,6 @@ async function lookupStreams({
       isrc,
       spotifyTrackId,
       checkLeakedCcKey,
-      musicAnalyticsKey,
       beatAnalyticsKey,
       musicMetricsKey,
       remaining,
@@ -357,8 +357,8 @@ async function lookupStreams({
   }
 
   if (beatAnalyticsKey && spotifyTrackId && remaining.beat_analytics > 0) {
+    if (!(await recordProviderCall("beat_analytics"))) return { streams: null, provider: "beat_analytics", error: "Beat Analytics quota is exhausted" };
     remaining.beat_analytics -= 1;
-    await recordProviderCall("beat_analytics");
     try {
       const beat = await lookupBeatAnalytics(spotifyTrackId, beatAnalyticsKey);
       if (beat.streams != null) return beat;
@@ -368,8 +368,8 @@ async function lookupStreams({
   }
 
   if (musicMetricsKey && remaining.music_metrics > 0) {
+    if (!(await recordProviderCall("music_metrics", allowMusicMetricsOverage))) return { streams: null, provider: "music_metrics", error: "Music Metrics free quota is exhausted" };
     remaining.music_metrics -= 1;
-    await recordProviderCall("music_metrics");
     try {
       return await lookupMusicMetrics(isrc, musicMetricsKey);
     } catch {
@@ -382,8 +382,8 @@ async function lookupStreams({
   }
 
   if (musicAnalyticsKey && spotifyTrackId && remaining.music_analytics > 0) {
+    if (!(await recordProviderCall("music_analytics"))) return { streams: null, provider: "music_analytics", error: "MusicAnalytics quota is exhausted" };
     remaining.music_analytics -= 1;
-    await recordProviderCall("music_analytics");
     try {
       const musicAnalytics = await lookupMusicAnalytics(spotifyTrackId, musicAnalyticsKey);
       if (musicAnalytics.streams != null) return musicAnalytics;
@@ -393,8 +393,8 @@ async function lookupStreams({
   }
 
   if (checkLeakedCcKey && spotifyTrackId && remaining.checkleakedcc > 0) {
+    if (!(await recordProviderCall("checkleakedcc"))) return { streams: null, provider: "checkleakedcc", error: "CheckLeakedCC quota is exhausted" };
     remaining.checkleakedcc -= 1;
-    await recordProviderCall("checkleakedcc");
     try {
       const checkLeakedCc = await lookupCheckLeakedCc(isrc, spotifyTrackId, checkLeakedCcKey);
       if (checkLeakedCc.streams != null) return checkLeakedCc;
@@ -404,8 +404,8 @@ async function lookupStreams({
   }
 
   if (musicMetricsKey && allowMusicMetricsOverage) {
+    if (!(await recordProviderCall("music_metrics", allowMusicMetricsOverage))) return { streams: null, provider: "music_metrics", error: "Music Metrics free quota is exhausted" };
     remaining.music_metrics -= 1;
-    await recordProviderCall("music_metrics");
     try {
       return await lookupMusicMetrics(isrc, musicMetricsKey);
     } catch {
@@ -437,7 +437,6 @@ async function lookupPreferredProvider({
   isrc,
   spotifyTrackId,
   checkLeakedCcKey,
-  musicAnalyticsKey,
   beatAnalyticsKey,
   musicMetricsKey,
   remaining,
@@ -447,7 +446,6 @@ async function lookupPreferredProvider({
   isrc: string;
   spotifyTrackId?: string;
   checkLeakedCcKey: string;
-  musicAnalyticsKey: string;
   beatAnalyticsKey: string;
   musicMetricsKey: string;
   remaining: Record<StreamLookupProvider, number>;
@@ -463,8 +461,8 @@ async function lookupPreferredProvider({
     if (remaining.checkleakedcc <= 0) {
       return { streams: null, provider: "checkleakedcc", error: "CheckLeakedCC monthly quota is exhausted" };
     }
+    if (!(await recordProviderCall("checkleakedcc"))) return { streams: null, provider: "checkleakedcc", error: "CheckLeakedCC quota is exhausted" };
     remaining.checkleakedcc -= 1;
-    await recordProviderCall("checkleakedcc");
     return lookupCheckLeakedCc(isrc, spotifyTrackId, checkLeakedCcKey);
   }
 
@@ -478,8 +476,8 @@ async function lookupPreferredProvider({
     if (remaining.beat_analytics <= 0) {
       return { streams: null, provider: "beat_analytics", error: "Beat Analytics daily quota is exhausted" };
     }
+    if (!(await recordProviderCall("beat_analytics"))) return { streams: null, provider: "beat_analytics", error: "Beat Analytics quota is exhausted" };
     remaining.beat_analytics -= 1;
-    await recordProviderCall("beat_analytics");
     return lookupBeatAnalytics(spotifyTrackId, beatAnalyticsKey);
   }
 
@@ -489,8 +487,8 @@ async function lookupPreferredProvider({
   if (remaining.music_metrics <= 0 && !allowMusicMetricsOverage) {
     return { streams: null, provider: "music_metrics", error: "Music Metrics free quota is exhausted" };
   }
+  if (!(await recordProviderCall("music_metrics", allowMusicMetricsOverage))) return { streams: null, provider: "music_metrics", error: "Music Metrics free quota is exhausted" };
   remaining.music_metrics -= 1;
-  await recordProviderCall("music_metrics");
   return lookupMusicMetrics(isrc, musicMetricsKey);
 }
 
@@ -545,38 +543,20 @@ async function loadQuotaState(): Promise<QuotaState> {
   };
 }
 
-async function recordProviderCall(provider: StreamLookupProvider) {
+async function recordProviderCall(provider: StreamLookupProvider, allowMusicMetricsOverage = false): Promise<boolean> {
   const date = todayKey();
-  try {
-    const svc = supabaseService();
-    // Today's row holds today's calls only; quota "used" is month-to-date for monthly
-    // providers, so building on it would double-count when the month is summed.
-    const { data: todayRow, error: readError } = await svc
-      .from("stream_lookup_usage")
-      .select("calls")
-      .eq("usage_date", date)
-      .eq("provider", provider)
-      .maybeSingle();
-    if (readError) throw readError;
-    const nextCalls = Number((todayRow as { calls?: number } | null)?.calls ?? 0) + 1;
-    const { error } = await svc.from("stream_lookup_usage").upsert(
-      [
-        {
-          usage_date: date,
-          provider,
-          calls: nextCalls,
-          updated_at: new Date().toISOString(),
-        },
-      ],
-      { onConflict: "usage_date,provider" },
-    );
-    if (error) throw error;
-  } catch {
-    memoryUsage.__streambaseStreamLookupUsage ??= {};
-    memoryUsage.__streambaseStreamLookupUsage[date] ??= {};
-    memoryUsage.__streambaseStreamLookupUsage[date][provider] =
-      Number(memoryUsage.__streambaseStreamLookupUsage[date][provider] ?? 0) + 1;
-  }
+  const svc = supabaseService();
+  const rpc = svc as unknown as {
+    rpc: (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
+  };
+  const { data, error } = await rpc.rpc("reserve_stream_lookup_call", {
+    p_usage_date: date,
+    p_provider: provider,
+    p_cap: streamLookupReservationCap(provider, allowMusicMetricsOverage),
+    p_monthly: STREAM_LOOKUP_PROVIDER_WINDOWS[provider] === "monthly",
+  });
+  if (error) throw error;
+  return data !== null;
 }
 
 function quotaForProvider(provider: StreamLookupProvider, used: number): ProviderQuota {

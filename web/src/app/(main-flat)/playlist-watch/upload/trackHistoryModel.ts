@@ -116,7 +116,8 @@ export function computeStats(snapshots: HistorySnapshot[], membership: HistoryMe
   if (snapshots.length < 2) return null;
   const latest = snapshots[snapshots.length - 1];
   const from = isoDay(membership?.first_seen_date) ?? addedDateOf(membership);
-  const base = (from ? snapshots.find((s) => s.date >= from) : null) ?? snapshots[0];
+  const base = from ? snapshots.find((s) => s.date >= from) : snapshots[0];
+  if (!base) return null;
   const streamsSinceAdded = latest.playcount - base.playcount;
   const spanDays = diffDays(base.date, latest.date);
   let bestDay: HistoryStats["bestDay"] = null;
@@ -130,6 +131,10 @@ export function computeStats(snapshots: HistorySnapshot[], membership: HistoryMe
     bestDay,
     daysTracked: snapshots.length,
   };
+}
+
+export function historyStatsLabel(membership: HistoryMembership | null): string {
+  return membership ? "Streams since added" : "Streams since tracking began";
 }
 
 /** First snapshot date when the track was in the playlist before it, else null. */
