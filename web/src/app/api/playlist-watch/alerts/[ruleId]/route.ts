@@ -32,19 +32,38 @@ export async function PATCH(
   if (minAbsoluteJump === null && minPercentJump === null) return apiJsonErr("threshold_required", 400);
 
   const svc = supabaseService().schema("playlist_watch");
-  const { error } = await svc.rpc("save_alert_rule", {
-    p_rule_id: ruleId,
-    p_user_id: auth.user.id,
-    p_recipient_email: String(body.recipientEmail ?? auth.user.email ?? "").trim(),
-    p_rule_name: String(body.ruleName ?? "Playlist follower spike").trim() || "Playlist follower spike",
-    p_is_active: body.isActive !== false,
-    p_min_absolute_jump: minAbsoluteJump,
-    p_min_percent_jump: minPercentJump,
-    p_comparison_window_days: comparisonWindowDays,
-    p_playlist_ids: playlistIds,
-  });
-  if (error?.code === "P0002") return apiJsonErr("not_found", 404);
-  if (error) return apiJsonErr(error.message, 500);
+  const { data: existing, error: existingErr } = await svc
+    .from("alert_rules")
+    .select("id")
+    .eq("id", ruleId)
+    .eq("user_id", auth.user.id)
+    .maybeSingle();
+  if (existingErr) return apiJsonErr(existingErr.message, 500);
+  if (!existing) return apiJsonErr("not_found", 404);
+
+  const { error: updateErr } = await svc
+    .from("alert_rules")
+    .update({
+      recipient_email: String(body.recipientEmail ?? auth.user.email ?? "").trim(),
+      rule_name: String(body.ruleName ?? "Playlist follower spike").trim() || "Playlist follower spike",
+      is_active: body.isActive !== false,
+      min_absolute_jump: minAbsoluteJump,
+      min_percent_jump: minPercentJump,
+      comparison_window_days: comparisonWindowDays,
+    })
+    .eq("id", ruleId)
+    .eq("user_id", auth.user.id);
+  if (updateErr) return apiJsonErr(updateErr.message, 500);
+
+  const { error: deleteScopeErr } = await svc.from("alert_rule_playlists").delete().eq("rule_id", ruleId);
+  if (deleteScopeErr) return apiJsonErr(deleteScopeErr.message, 500);
+
+  if (playlistIds.length > 0) {
+    const { error: insertScopeErr } = await svc
+      .from("alert_rule_playlists")
+      .insert(playlistIds.map((playlistId) => ({ rule_id: ruleId, spotify_playlist_id: playlistId })));
+    if (insertScopeErr) return apiJsonErr(insertScopeErr.message, 500);
+  }
 
   return apiJsonOk({ id: ruleId });
 }

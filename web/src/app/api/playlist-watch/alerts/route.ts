@@ -78,23 +78,33 @@ export async function POST(req: Request) {
   const minPercentJump = toPositiveNumber(body.minPercentJump);
   const comparisonWindowDays = Math.max(1, Math.min(30, Math.round(Number(body.comparisonWindowDays ?? 7) || 7)));
   const playlistIds = parseAlertPlaylistIds(body.playlistIds);
+  if (playlistIds === null) return apiJsonErr("invalid_playlist_scope", 400);
 
   if (!recipientEmail) return apiJsonErr("recipient_email_required", 400);
-  if (playlistIds === null) return apiJsonErr("invalid_playlist_scope", 400);
   if (minAbsoluteJump === null && minPercentJump === null) return apiJsonErr("threshold_required", 400);
 
   const svc = supabaseService().schema("playlist_watch");
-  const { data: inserted, error: insertErr } = await svc.rpc("save_alert_rule", {
-    p_rule_id: null,
-    p_user_id: auth.user.id,
-    p_recipient_email: recipientEmail,
-    p_rule_name: ruleName,
-    p_is_active: body.isActive !== false,
-    p_min_absolute_jump: minAbsoluteJump,
-    p_min_percent_jump: minPercentJump,
-    p_comparison_window_days: comparisonWindowDays,
-    p_playlist_ids: playlistIds,
-  });
+  const { data: inserted, error: insertErr } = await svc
+    .from("alert_rules")
+    .insert({
+      user_id: auth.user.id,
+      recipient_email: recipientEmail,
+      rule_name: ruleName,
+      is_active: body.isActive !== false,
+      min_absolute_jump: minAbsoluteJump,
+      min_percent_jump: minPercentJump,
+      comparison_window_days: comparisonWindowDays,
+    })
+    .select("id,recipient_email,rule_name,is_active,min_absolute_jump,min_percent_jump,comparison_window_days,created_at,updated_at")
+    .single();
   if (insertErr) return apiJsonErr(insertErr.message, 500);
-  return apiJsonOk({ rule: mapRule(inserted as Record<string, unknown>, playlistIds) }, { status: 201 });
+
+  if (playlistIds.length > 0) {
+    const { error: scopeErr } = await svc
+      .from("alert_rule_playlists")
+      .insert(playlistIds.map((playlistId) => ({ rule_id: inserted.id, spotify_playlist_id: playlistId })));
+    if (scopeErr) return apiJsonErr(scopeErr.message, 500);
+  }
+
+  return apiJsonOk({ rule: mapRule(inserted, playlistIds) }, { status: 201 });
 }

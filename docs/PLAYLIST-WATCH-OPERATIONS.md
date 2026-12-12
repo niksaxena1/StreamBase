@@ -64,11 +64,6 @@ INSERT INTO playlist_watch.alert_rules (
 
 ## App Access
 
-Alert rules save the rule and its playlist scope in one database transaction. An empty scope is the
-intentional all-active-playlists setting; a failed scope write rolls back the entire save.
-Alert delivery reserves its unique event before sending. An uncertain send is left recorded so a rerun
-cannot send the same alert twice.
-
 Access is controlled through `public.app_user_access`:
 
 - `playlist_watch` allows viewing `/playlist-watch`.

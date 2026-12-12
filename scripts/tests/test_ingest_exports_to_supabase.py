@@ -160,7 +160,7 @@ def test_export_application_sends_membership_snapshot_to_atomic_reconciler(pipel
 
 
 def test_atomic_export_reconciler_retracts_day_changes_and_preserves_later_membership_days():
-    sql_path = Path(__file__).resolve().parents[2] / "supabase/migrations/20261213010001_apply_own_export_atomically.sql"
+    sql_path = Path(__file__).resolve().parents[2] / "supabase/migrations/20261212202619_apply_own_export_atomically.sql"
     sql = sql_path.read_text(encoding="utf-8")
     body = sql.split("AS $fn$", 1)[1].split("$fn$;", 1)[0]
 
@@ -245,7 +245,7 @@ def test_catchup_warning_write_failure_keeps_applied_own_ingest_successful(pipel
 
 
 def test_atomic_smoothing_rpc_commits_recompute_with_the_override_transaction():
-    sql_path = Path(__file__).resolve().parents[2] / "supabase/migrations/20261213010002_smooth_own_catchups_and_recompute.sql"
+    sql_path = Path(__file__).resolve().parents[2] / "supabase/migrations/20261212202624_smooth_own_catchups_and_recompute.sql"
     sql = sql_path.read_text(encoding="utf-8")
     body = sql.split("AS $fn$", 1)[1].split("$fn$;", 1)[0]
 
