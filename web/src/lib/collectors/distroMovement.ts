@@ -173,8 +173,16 @@ async function computeDistroMovement(args: {
     };
   }
 
-  const firstMemberships = await loadDistroMembershipPages({ svc, playlistKeys, field: "valid_from", start: "0001-01-01", end: args.runDate });
-  if (firstMemberships.error) return { data: null, error: firstMemberships.error };
+  // One row per playlist (its first membership) is enough to spot initial imports.
+  const firstPages = await Promise.all(playlistKeys.map((key) => svc
+    .from("playlist_memberships")
+    .select("isrc,playlist_key,valid_from,valid_to")
+    .eq("playlist_key", key)
+    .order("valid_from", { ascending: true })
+    .limit(1)));
+  const firstError = firstPages.find((page) => page.error)?.error;
+  if (firstError) return { data: null, error: firstError };
+  const firstMemberships = firstPages.flatMap((page) => (page.data ?? []) as MembershipRow[]);
 
   // Full membership history for the affected tracks so re-listings on the same
   // distro merge into one interval instead of counting as churn.
@@ -260,7 +268,7 @@ async function computeDistroMovement(args: {
 
   // A distro playlist whose earliest membership starts inside the window was
   // just onboarded — its inflow is an initial import, not movement.
-  const importTargets = getInitialImportTargets(playlists, firstMemberships.data ?? [], windowStart);
+  const importTargets = getInitialImportTargets(playlists, firstMemberships, windowStart);
 
   const built = buildRosterMovement(additions, removals, trackMeta, DISTRO_PAIR_WINDOW_DAYS);
   const movements = built.movements.slice(0, 250).map((movement) => {
