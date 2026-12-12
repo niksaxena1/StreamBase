@@ -134,7 +134,7 @@ export function CompetitorsWorkspace({ core }: { core: CompetitorsPageCoreProps 
               showCards={false}
             />
             <CompetitorMa7Table labels={activeLabels} labelSeries={core.labelSeries} />
-            <CompetitorComparisonInsights labels={activeLabels} labelSeries={core.labelSeries} />
+            <CompetitorComparisonInsights labels={activeLabels} labelSeries={core.labelSeries} labelSeriesErrors={core.labelSeriesErrors} />
           </div>
         ) : null}
 

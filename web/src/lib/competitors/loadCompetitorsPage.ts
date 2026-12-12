@@ -30,6 +30,7 @@ import {
   mergeCatalogStatsIntoByDataDate,
   ownCatalogLabelRow,
   OWN_CATALOG_PLAYLIST_KEY,
+  OWN_CATALOG_STATS_KEY,
 } from "@/lib/competitors/ownCatalog";
 import { supabaseService } from "@/lib/supabase/service";
 
@@ -285,7 +286,10 @@ export async function loadCompetitorsPageCore(user: User): Promise<CompetitorsPa
   const statsByDataDate = buildStatsByDataDate((dataResults.anchoredStats.data ?? []) as AnchoredStatRow[]);
   mergeCatalogStatsIntoByDataDate(
     statsByDataDate,
-    (dataResults.ownCatalogAnchored.data ?? []) as AnchoredStatRow[],
+    ((dataResults.ownCatalogAnchored.data ?? []) as AnchoredStatRow[]).map((row) => ({
+      ...row,
+      playlist_key: OWN_CATALOG_STATS_KEY,
+    })),
   );
 
   if (weekAgoDataDate) {
@@ -310,10 +314,10 @@ export async function loadCompetitorsPageCore(user: User): Promise<CompetitorsPa
   );
   if (ownWeekAgoRow && weekAgoDataDate) {
     const byPlaylist = statsByDataDate.get(weekAgoDataDate) ?? new Map();
-    if (!byPlaylist.has(OWN_CATALOG_PLAYLIST_KEY)) {
+    if (!byPlaylist.has(OWN_CATALOG_STATS_KEY)) {
       const rowDataDate = dataDateFromRunDate(ownWeekAgoRow.date.slice(0, 10));
       if (rowDataDate === weekAgoDataDate) {
-        byPlaylist.set(OWN_CATALOG_PLAYLIST_KEY, {
+        byPlaylist.set(OWN_CATALOG_STATS_KEY, {
           date: weekAgoDataDate,
           track_count: ownWeekAgoRow.track_count,
           total_streams_cumulative: ownWeekAgoRow.total_streams_cumulative,

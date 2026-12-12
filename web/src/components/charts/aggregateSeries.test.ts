@@ -149,6 +149,14 @@ describe("aggregateSeries (average per covered day)", () => {
     expect(buckets[0]).toMatchObject({ date: "2024-03-11", coverageDays: 7, value: 14 });
   });
 
+  it("clips bucket aggregation to both ends of a zoomed selection", () => {
+    const series = days("2026-11-01", 30, (i) => i < 10 ? 10 : 100);
+    const [average] = aggregateSeries(series, "monthly", "average", { start: "2026-11-11", end: "2026-11-20" });
+    expect(average).toMatchObject({ value: 100, total: 1000, coverageDays: 10, calendarDays: 30, partial: true });
+    const [last] = aggregateSeries(series.map((point, index) => ({ ...point, value: index + 1 })), "monthly", "last", { start: "2026-11-11", end: "2026-11-20" });
+    expect(last.value).toBe(20);
+  });
+
   it("returns nothing for empty or non-ISO input", () => {
     expect(aggregateSeries([], "weekly", "average")).toEqual([]);
     expect(aggregateSeries([{ date: "2024-W10", value: 1 }], "weekly", "average")).toEqual([]);

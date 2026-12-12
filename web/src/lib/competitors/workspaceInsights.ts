@@ -60,6 +60,10 @@ export function isIsoDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
+export function membershipRemovalCandidateStart(windowStart: string): string {
+  return addDaysISO(windowStart, -1);
+}
+
 async function loadMembershipPages(args: {
   comp: CompetitorSchemaClient;
   field?: "valid_from" | "valid_to";
@@ -137,7 +141,7 @@ async function loadMovementInsights(args: {
   const windowStart = addDaysISO(args.runDate, -29);
   const [additionCandidates, removalCandidates] = await Promise.all([
     loadMembershipPages({ comp, field: "valid_from", start: windowStart, end: args.runDate }),
-    loadMembershipPages({ comp, field: "valid_to", start: windowStart, end: args.runDate }),
+    loadMembershipPages({ comp, field: "valid_to", start: membershipRemovalCandidateStart(windowStart), end: args.runDate }),
   ]);
   if (additionCandidates.error) return { data: null, error: additionCandidates.error };
   if (removalCandidates.error) return { data: null, error: removalCandidates.error };
@@ -254,7 +258,7 @@ async function loadCatalogInsights(args: {
         artist_names: row.artist_names,
         album_image_url: row.album_image_url,
         total_streams_cumulative: Number(row.total_streams_cumulative ?? 0),
-        daily_streams_delta: Number(row.daily_streams_delta ?? 0),
+        daily_streams_delta: row.daily_streams_delta == null ? null : Number(row.daily_streams_delta),
         label_key: label.label_key,
       });
     }

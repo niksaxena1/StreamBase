@@ -4,7 +4,7 @@ import { broadcastUniverseChange } from "@/components/shell/universeSyncEvents";
 
 import dynamic from "next/dynamic";
 import Link from "@/components/shell/RouteLink";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { useNavigationRouter as useRouter } from "@/components/shell/useNavigationRouter";
 import { Activity } from "lucide-react";
@@ -40,7 +40,10 @@ import {
   buildSeriesColorMap,
   buildSeriesLabelMap,
   buildSparkByLabel,
+  comparisonRowDestination,
+  hasSelectedHistoryError,
   labelSeriesToCollectorDailyData,
+  parseComparisonSelection,
 } from "./competitorComparisonAdapter";
 import { LabelMultiSelect } from "./LabelMultiSelect";
 import {
@@ -74,13 +77,6 @@ const COMPARISON_MODES = Object.keys(COMPARISON_MODE_LABELS) as ComparisonMode[]
 
 function parseComparisonMode(value: string | null): ComparisonMode | null {
   return COMPARISON_MODES.find((mode) => mode === value) ?? null;
-}
-
-function parseSelectedLabels(value: string | null, active: Set<string>): string[] | null {
-  if (value == null) return null;
-  if (value === "") return [];
-  const keys = [...new Set(value.split(","))].filter((key) => active.has(key));
-  return keys.length ? keys : null;
 }
 
 function replaceComparisonQuery(updates: { labels?: string; mode?: ComparisonMode }) {
@@ -122,8 +118,8 @@ export function CompetitorsClient(props: {
   const activeLabelKeys = useMemo(() => new Set(activeLabels.map((label) => label.label_key)), [activeLabels]);
   const urlLabels = searchParams.get("labels");
   const selectedLabels = useMemo(() =>
-    parseSelectedLabels(urlLabels, activeLabelKeys)
-    ?? (hydrated ? parseSelectedLabels(readStoredString(COMPETITORS_COMPARISON_STORAGE.labels), activeLabelKeys) : null)
+    parseComparisonSelection(urlLabels, activeLabelKeys)
+    ?? (hydrated ? parseComparisonSelection(readStoredString(COMPETITORS_COMPARISON_STORAGE.labels), activeLabelKeys) : null)
     ?? [...activeLabelKeys],
   [activeLabelKeys, hydrated, urlLabels]);
 
@@ -147,6 +143,7 @@ export function CompetitorsClient(props: {
   const [breakdownLoading, setBreakdownLoading] = useState(false);
   const [breakdownError, setBreakdownError] = useState<string | null>(null);
   const selectLabelInFlight = useRef(false);
+  const [rowOpenError, setRowOpenError] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveLabelKey(props.selectedCompetitorLabelKey);
@@ -163,9 +160,7 @@ export function CompetitorsClient(props: {
   const effectiveMode: ComparisonMode =
     !canCompare && mode === "percentage" ? "individual" : mode;
   const trendMode = effectiveMode === "indexed" || effectiveMode === "individual";
-  const historyUnavailable = selectedLabels.some((key) =>
-    isOwnCatalogLabelKey(key) ? props.labelSeriesErrors.ownCatalog : props.labelSeriesErrors.competitors,
-  );
+  const historyUnavailable = hasSelectedHistoryError(selectedLabels, props.labelSeriesErrors);
 
   const seriesColors = useMemo(() => buildSeriesColorMap(labels), [labels]);
   const seriesLabels = useMemo(() => buildSeriesLabelMap(labels), [labels]);
@@ -411,11 +406,7 @@ export function CompetitorsClient(props: {
             : formatInt(Math.round(n));
 
       const playlistKey = props.playlistsByLabel[row.label.label_key]?.[0]?.playlist_key;
-      const href = isOwnCatalogLabelKey(row.label.label_key)
-        ? "/catalog"
-        : playlistKey
-          ? `/playlists?playlist_key=${encodeURIComponent(playlistKey)}`
-          : "/playlists";
+      const { href } = comparisonRowDestination(row.label.label_key, playlistKey);
       const isSelectedLabel = row.label.label_key === activeLabelKey;
 
       return {
@@ -528,6 +519,36 @@ export function CompetitorsClient(props: {
     [activeLabelKey, labels, props.selectedCompetitorLabelKey, router],
   );
 
+  const openComparisonRow = useCallback(async (event: MouseEvent<HTMLAnchorElement>, labelKey: string, href: string) => {
+    event.stopPropagation();
+    // Leave "open in a new tab/window" clicks to the browser.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (selectLabelInFlight.current) return;
+    selectLabelInFlight.current = true;
+    setRowOpenError(null);
+    const own = isOwnCatalogLabelKey(labelKey);
+    try {
+      const res = await fetch("/api/user-settings/dataset-context", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(own ? { dataset_mode: "own" } : { dataset_mode: "competitor", competitor_label_key: labelKey }),
+      });
+      if (!res.ok) throw new Error("dataset_switch_failed");
+      if (!own) {
+        dispatchCompetitorLabelChange({ labelKey, accentHex: labels.find((label) => label.label_key === labelKey)?.accent_hex ?? null });
+      }
+      broadcastUniverseChange();
+      router.push(href);
+      // The shell and any prefetched pages still belong to the previous dataset.
+      router.refresh();
+    } catch {
+      setRowOpenError("Could not switch to that label. Please try again.");
+    } finally {
+      selectLabelInFlight.current = false;
+    }
+  }, [labels, router]);
+
   return (
     <div className="space-y-6">
       {props.showCards !== false ? (
@@ -601,7 +622,7 @@ export function CompetitorsClient(props: {
               </div>
             ) : null}
 
-            {trendMode && historyUnavailable ? (
+            {historyUnavailable ? (
               <SectionErrorState
                 title="Stream history is incomplete"
                 message="Some selected stream history could not be loaded."
@@ -617,7 +638,7 @@ export function CompetitorsClient(props: {
             ) : null}
 
             <div className="mt-2" style={{ minHeight: COMPETITOR_CHART_MIN_HEIGHT }}>
-              {trendMode ? (
+              {historyUnavailable ? null : trendMode ? (
                 chartStartLoading && selectedLabels.length > 0 ? <ChartSkeleton height={COMPETITOR_CHART_MIN_HEIGHT} /> : (
                   <CompetitorTrendChart
                     series={props.labelSeries}
@@ -658,6 +679,9 @@ export function CompetitorsClient(props: {
                 Showing {comparisonTableMetricLabel} on data date{" "}
                 {props.latestDataDate ? formatDateISO(props.latestDataDate) : "—"}
               </div>
+              {rowOpenError ? (
+                <div role="alert" className="mt-1 text-xs" style={{ color: "var(--sb-error)" }}>{rowOpenError}</div>
+              ) : null}
             </div>
           </div>
 
@@ -785,7 +809,7 @@ export function CompetitorsClient(props: {
                   <TableCell className="sticky left-0 z-10 px-0 py-0" style={{ background: stickyBg }}>
                     <Link
                       href={computed.href}
-                      onClick={(e) => e.stopPropagation()}
+                      onClick={(e) => openComparisonRow(e, row.label.label_key, computed.href)}
                       className={[
                         "flex h-full w-full items-center gap-2 px-3 py-2 font-medium transition-colors sb-link-hover",
                         computed.isSelectedLabel ? "opacity-100" : "opacity-70",

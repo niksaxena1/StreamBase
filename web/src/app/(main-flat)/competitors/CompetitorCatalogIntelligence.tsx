@@ -39,7 +39,7 @@ function MomentumTooltip({ active, payload }: { active?: boolean; payload?: Arra
     <div className="rounded-lg border p-3 text-xs" style={{ background: colors.card, borderColor: colors.border, boxShadow: "var(--sb-shadow-compact)" }}>
       <div className="font-semibold">{row.artist_name}</div>
       <div className="mt-1" style={{ color: colors.muted }}>{formatInt(Math.round(row.total_per_track))} total / track</div>
-      <div style={{ color: row.daily_per_track >= 0 ? colors.positive : colors.error }}>{row.daily_per_track >= 0 ? "+" : ""}{formatInt(Math.round(row.daily_per_track))} daily / track</div>
+      <div style={{ color: row.daily_per_track == null ? colors.muted : row.daily_per_track >= 0 ? colors.positive : colors.error }}>{row.daily_per_track == null ? "Unavailable" : `${row.daily_per_track >= 0 ? "+" : ""}${formatInt(Math.round(row.daily_per_track))}`} daily / track</div>
       <div style={{ color: colors.muted }}>{formatInt(row.track_count)} tracked tracks</div>
     </div>
   );
@@ -86,13 +86,13 @@ export function CompetitorCatalogIntelligence({
 
   const artists = useMemo(() => data?.artists ?? [], [data?.artists]);
   const scatterRows = useMemo(
-    () => artists.filter((row) => row.total_per_track > 0).slice(0, 250),
+    () => artists.filter((row) => row.total_per_track > 0 && row.daily_per_track != null).slice(0, 250),
     [artists],
   );
   const xMedian = useMemo(() => median(scatterRows.map((row) => row.total_per_track)), [scatterRows]);
-  const yMedian = useMemo(() => median(scatterRows.map((row) => row.daily_per_track)), [scatterRows]);
+  const yMedian = useMemo(() => median(scatterRows.map((row) => row.daily_per_track!).filter(Number.isFinite)), [scatterRows]);
   const leaderboard = useMemo(
-    () => [...artists].sort((a, b) => b.daily_streams - a.daily_streams).slice(0, 15),
+    () => [...artists].sort((a, b) => a.daily_streams == null ? (b.daily_streams == null ? 0 : 1) : b.daily_streams == null ? -1 : b.daily_streams - a.daily_streams).slice(0, 15),
     [artists],
   );
   const cohortMonths = useMemo(
@@ -104,7 +104,7 @@ export function CompetitorCatalogIntelligence({
     () => new Map((data?.cohorts ?? []).map((row) => [`${row.release_month}|${row.age_band}`, row])),
     [data?.cohorts],
   );
-  const maxCohortDaily = Math.max(1, ...(data?.cohorts ?? []).map((row) => Math.abs(row.median_daily_streams)));
+  const maxCohortDaily = Math.max(1, ...(data?.cohorts ?? []).map((row) => Math.abs(row.median_daily_streams ?? 0)));
   const labelByKey = useMemo(() => new Map(labels.map((label) => [label.label_key, label])), [labels]);
 
   if (loading && !data) return <TableSkeleton rows={8} cols={5} />;
@@ -197,7 +197,7 @@ export function CompetitorCatalogIntelligence({
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="font-mono text-xs font-semibold tabular-nums" style={{ color: artist.daily_streams >= 0 ? colors.positive : colors.error }}>{artist.daily_streams >= 0 ? "+" : ""}{formatInt(Math.round(artist.daily_streams))}</div>
+                  <div className="font-mono text-xs font-semibold tabular-nums" style={{ color: artist.daily_streams == null ? colors.muted : artist.daily_streams >= 0 ? colors.positive : colors.error }}>{artist.daily_streams == null ? "Unavailable" : `${artist.daily_streams >= 0 ? "+" : ""}${formatInt(Math.round(artist.daily_streams))}`}</div>
                   <div className="text-[9px]" style={{ color: colors.muted }}>{formatInt(artist.track_count)} tracks</div>
                 </div>
               </div>
@@ -231,9 +231,9 @@ export function CompetitorCatalogIntelligence({
                         key={`${month}-${band}`}
                         className="flex h-10 items-center justify-center rounded-sm font-mono text-[9px] tabular-nums"
                         style={{ background: fill, color: row ? colors.text : colors.muted }}
-                        title={row ? `${month}, ${band}: median ${formatInt(Math.round(value))} daily streams across ${formatInt(row.track_count)} tracks` : `${month}, ${band}: no tracks`}
+                        title={row ? `${month}, ${band}: ${row.median_daily_streams == null ? "daily streams unavailable" : `median ${formatInt(Math.round(value))} daily streams`} across ${formatInt(row.track_count)} tracks` : `${month}, ${band}: no tracks`}
                       >
-                        {row ? formatKmbTick(value) : "-"}
+                        {row ? row.median_daily_streams == null ? "-" : formatKmbTick(value) : "-"}
                       </div>
                     );
                   })}

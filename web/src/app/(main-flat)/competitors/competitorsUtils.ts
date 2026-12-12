@@ -10,7 +10,7 @@ import {
 import {
   isOwnCatalogLabelKey,
   ownCatalogAccentCssColor,
-  OWN_CATALOG_PLAYLIST_KEY,
+  OWN_CATALOG_STATS_KEY,
 } from "@/lib/competitors/ownCatalog";
 
 import type {
@@ -290,7 +290,7 @@ export function enrichChurnRows(
 ): ChurnRow[] {
   return rows.map((row) => {
     const keys = isOwnCatalogLabelKey(row.label_key)
-      ? [OWN_CATALOG_PLAYLIST_KEY]
+      ? [OWN_CATALOG_STATS_KEY]
       : (playlistsByLabel.get(row.label_key) ?? []).map((p) => p.playlist_key);
     const latest = sumLabelAtDataDate(keys, latestDataDate, statsByDataDate, "track_count");
     const weekAgo = sumLabelAtDataDate(keys, weekAgoDataDate, statsByDataDate, "track_count");

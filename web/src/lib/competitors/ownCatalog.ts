@@ -6,6 +6,7 @@ import { parseCount, sumLabelAtDataDate } from "@/app/(main-flat)/competitors/co
 
 export const OWN_CATALOG_LABEL_KEY = "__own_catalog__";
 export const OWN_CATALOG_PLAYLIST_KEY = "all_catalog";
+export const OWN_CATALOG_STATS_KEY = `${OWN_CATALOG_LABEL_KEY}:${OWN_CATALOG_PLAYLIST_KEY}`;
 /** Canonical own-catalog lime (matches Home “All Catalog”); not competitor --sb-accent. */
 export const OWN_CATALOG_ACCENT_HEX = "c7f33c";
 
@@ -81,7 +82,7 @@ export function buildOwnCatalogComparisonRow(args: {
     artistCountWeekAgo,
   } = args;
 
-  const keys = [OWN_CATALOG_PLAYLIST_KEY];
+  const keys = [OWN_CATALOG_STATS_KEY];
   const trackCount = sumLabelAtDataDate(keys, latestDataDate, statsByDataDate, "track_count") ?? 0;
   const previousTrackCount = sumLabelAtDataDate(keys, previousDataDate, statsByDataDate, "track_count");
   const totalStreams =

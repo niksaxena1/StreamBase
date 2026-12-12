@@ -17,6 +17,12 @@ export function formatBucketValue(value: number, isAverage: boolean, fmt: (n: nu
   return /[$€£]/.test(precise) ? precise : fmt(Math.round(value));
 }
 
+export function nullableTooltipNumber(value: unknown): number | null {
+  if (value == null) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 function formatFollowerDeltaDisplay(value: number, isBaseline?: boolean) {
   if (isBaseline) return "0";
   const sign = value > 0 ? "+" : "";
@@ -94,10 +100,7 @@ export function DailySeriesTooltip({
   const lastSentKeyRef = useRef<string>("");
 
   const safePayload = payload ?? [];
-  const toNum = (v: unknown): number | null => {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : null;
-  };
+  const toNum = nullableTooltipNumber;
 
   // Sort payload: main series first, then ma7
   const sorted = safePayload.length

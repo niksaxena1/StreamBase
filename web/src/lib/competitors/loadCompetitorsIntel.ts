@@ -8,6 +8,7 @@ import { CACHE_TTL_1H } from "@/lib/constants";
 import {
   OWN_CATALOG_LABEL_KEY,
   OWN_CATALOG_PLAYLIST_KEY,
+  OWN_CATALOG_STATS_KEY,
   parseOwnOverlapCells,
 } from "@/lib/competitors/ownCatalog";
 import { logDebug } from "@/lib/logger";
@@ -214,7 +215,7 @@ export async function loadCompetitorsIntel(args: {
       for (const row of (ownAnchoredForChurnResult.data ?? []) as AnchoredStatRow[]) {
         const dataDate = dataDateFromRunDate(row.date.slice(0, 10));
         const byPlaylist = statsByDataDate.get(dataDate) ?? new Map();
-        byPlaylist.set(row.playlist_key, {
+        byPlaylist.set(OWN_CATALOG_STATS_KEY, {
           date: dataDate,
           track_count: row.track_count,
           total_streams_cumulative: row.total_streams_cumulative,
@@ -241,10 +242,10 @@ export async function loadCompetitorsIntel(args: {
         const ownWeekAgoRow = ((ownWeekAgoStatsResult.data ?? []) as AnchoredStatRow[]).find(
           (r) => r.playlist_key === OWN_CATALOG_PLAYLIST_KEY,
         );
-        if (ownWeekAgoRow && !byPlaylist.has(OWN_CATALOG_PLAYLIST_KEY)) {
+        if (ownWeekAgoRow && !byPlaylist.has(OWN_CATALOG_STATS_KEY)) {
           const rowDataDate = dataDateFromRunDate(ownWeekAgoRow.date.slice(0, 10));
           if (rowDataDate === weekAgoDataDate) {
-            byPlaylist.set(OWN_CATALOG_PLAYLIST_KEY, {
+            byPlaylist.set(OWN_CATALOG_STATS_KEY, {
               date: weekAgoDataDate,
               track_count: ownWeekAgoRow.track_count,
               total_streams_cumulative: ownWeekAgoRow.total_streams_cumulative,

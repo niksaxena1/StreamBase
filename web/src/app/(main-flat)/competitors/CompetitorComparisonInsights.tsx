@@ -33,6 +33,9 @@ import {
 import { smoothLabelSeriesMa7 } from "./competitorMa7";
 import type { LabelDailyPoint, LabelRow } from "./competitorsTypes";
 import { labelColor } from "./competitorsUtils";
+import { hasSelectedHistoryError, parseComparisonSelection } from "./competitorComparisonAdapter";
+import { SectionErrorState } from "@/components/ui/DataStates";
+import { useNavigationRouter as useRouter } from "@/components/shell/useNavigationRouter";
 
 const BENCHMARK_MA7_STORAGE = "sb:competitors-benchmark-ma7";
 
@@ -53,10 +56,13 @@ function formatBenchmarkValue(value: number, mode: BenchmarkMode): string {
 export function CompetitorComparisonInsights({
   labels,
   labelSeries,
+  labelSeriesErrors,
 }: {
   labels: LabelRow[];
   labelSeries: LabelDailyPoint[];
+  labelSeriesErrors: { competitors: boolean; ownCatalog: boolean };
 }) {
+  const router = useRouter();
   const colors = useThemeColors();
   const tooltipStyle = getChartTooltipStyle(colors);
   const searchParams = useSearchParams();
@@ -70,13 +76,10 @@ export function CompetitorComparisonInsights({
   };
   const activeLabels = useMemo(() => labels.filter((label) => label.is_active !== false), [labels]);
   const selectedLabels = useMemo(() => {
-    const fromUrl = String(searchParams.get("labels") ?? "")
-      .split(",")
-      .map((key) => key.trim())
-      .filter(Boolean);
-    const valid = fromUrl.filter((key) => activeLabels.some((label) => label.label_key === key));
-    return valid.length ? valid : activeLabels.map((label) => label.label_key);
+    return parseComparisonSelection(searchParams.get("labels"), new Set(activeLabels.map((label) => label.label_key)))
+      ?? activeLabels.map((label) => label.label_key);
   }, [activeLabels, searchParams]);
+  const historyUnavailable = hasSelectedHistoryError(selectedLabels, labelSeriesErrors);
   const selectedRows = useMemo(
     () => activeLabels.filter((label) => selectedLabels.includes(label.label_key)),
     [activeLabels, selectedLabels],
@@ -116,6 +119,7 @@ export function CompetitorComparisonInsights({
 
   return (
     <div className="space-y-4">
+      {historyUnavailable ? <SectionErrorState title="Stream history is incomplete" message="Some selected stream history could not be loaded." retry={() => router.refresh()} /> : null}
       <section className="sb-card p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -140,7 +144,7 @@ export function CompetitorComparisonInsights({
           </div>
         </div>
 
-        <div className="mt-3 h-80 min-w-0">
+        {historyUnavailable ? null : !selectedRows.length ? <p className="mt-3 text-sm" style={{ color: colors.muted }}>Select a label to compare stream history.</p> : benchmarkMode === "median_growth" && !competitorKeys.length ? <p className="mt-3 text-sm" style={{ color: colors.muted }}>Select a competitor to compare growth with peers.</p> : <div className="mt-3 h-80 min-w-0">
           <ResponsiveContainer
             width="100%"
             height="100%"
@@ -195,7 +199,7 @@ export function CompetitorComparisonInsights({
               ) : null}
             </LineChart>
           </ResponsiveContainer>
-        </div>
+        </div>}
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
           {selectedRows.map((label, index) => (
             <span key={label.label_key} className="inline-flex items-center gap-1.5 text-[10px]" style={{ color: colors.muted }}>
@@ -219,7 +223,7 @@ export function CompetitorComparisonInsights({
             Share of selected competitor-label daily streams. Tracks present under multiple labels count in each label.
           </p>
         </div>
-        <div className="mt-3 h-72 min-w-0">
+        {!selectedRows.length ? <p className="mt-3 text-sm" style={{ color: colors.muted }}>Select a competitor to view tracked stream share.</p> : historyUnavailable ? null : !competitorKeys.length ? <p className="mt-3 text-sm" style={{ color: colors.muted }}>Select a competitor to view tracked stream share.</p> : <div className="mt-3 h-72 min-w-0">
           <ResponsiveContainer
             width="100%"
             height="100%"
@@ -252,7 +256,7 @@ export function CompetitorComparisonInsights({
               ))}
             </AreaChart>
           </ResponsiveContainer>
-        </div>
+        </div>}
       </section>
     </div>
   );

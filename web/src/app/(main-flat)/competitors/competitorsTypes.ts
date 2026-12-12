@@ -168,9 +168,9 @@ export type ArtistMomentumRow = {
   image_url: string | null;
   label_keys: string[];
   track_count: number;
-  daily_streams: number;
+  daily_streams: number | null;
   total_streams: number;
-  daily_per_track: number;
+  daily_per_track: number | null;
   total_per_track: number;
 };
 
@@ -179,7 +179,7 @@ export type ReleaseCohortRow = {
   age_band: string;
   age_band_order: number;
   track_count: number;
-  median_daily_streams: number;
+  median_daily_streams: number | null;
   median_total_streams: number;
 };
 

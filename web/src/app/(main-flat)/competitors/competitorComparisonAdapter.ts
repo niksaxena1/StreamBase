@@ -3,6 +3,26 @@ import { filterDailySeriesFromIsoDate } from "@/components/charts/chartUtils";
 
 import type { LabelDailyPoint, LabelRow } from "./competitorsTypes";
 import { labelColor } from "./competitorsUtils";
+import { isOwnCatalogLabelKey } from "@/lib/competitors/ownCatalog";
+
+export function parseComparisonSelection(value: string | null, active: Set<string>): string[] | null {
+  if (value == null) return null;
+  if (value === "") return [];
+  const keys = [...new Set(value.split(",").map((key) => key.trim()))].filter((key) => active.has(key));
+  return keys.length ? keys : null;
+}
+
+export function hasSelectedHistoryError(selected: string[], errors: { competitors: boolean; ownCatalog: boolean }): boolean {
+  return selected.some((key) => isOwnCatalogLabelKey(key) ? errors.ownCatalog : errors.competitors);
+}
+
+export function comparisonRowDestination(labelKey: string, playlistKey?: string): { mode: "own" | "competitor"; href: string } {
+  if (isOwnCatalogLabelKey(labelKey)) return { mode: "own", href: "/catalog" };
+  return {
+    mode: "competitor",
+    href: playlistKey ? `/playlists?playlist_key=${encodeURIComponent(playlistKey)}` : "/playlists",
+  };
+}
 
 export function labelSeriesToCollectorDailyData(rows: LabelDailyPoint[]): CollectorDailyData[] {
   const sorted = [...rows].sort(

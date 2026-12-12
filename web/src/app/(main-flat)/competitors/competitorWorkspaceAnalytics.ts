@@ -86,13 +86,13 @@ export function buildBenchmarkRows(
   }
 
   const dates = [...byDate.keys()].sort().slice(-BENCHMARK_WINDOW_DAYS);
-  const baselines = new Map<string, number>();
+  const baselines = new Map<string, number | null>();
   for (const key of labelKeys) {
     const first = dates
       .map((date) => byDate.get(date)?.get(key)?.daily_streams_net ?? 0)
       .filter((value) => value > 0)
       .slice(0, 7);
-    baselines.set(key, first.length ? first.reduce((sum, value) => sum + value, 0) / first.length : 0);
+    baselines.set(key, first.length ? first.reduce((sum, value) => sum + value, 0) / first.length : null);
   }
 
   return dates.map((date) => {
@@ -105,25 +105,32 @@ export function buildBenchmarkRows(
         continue;
       }
       const daily = Number(point?.daily_streams_net ?? 0);
-      const baseline = baselines.get(key) ?? 0;
-      const growth = percentChange(daily, baseline);
-      if (mode === "absolute") output[key] = daily;
-      if (mode === "indexed") output[key] = baseline > 0 ? (daily / baseline) * 100 : 0;
-      if (mode === "per_track") {
-        output[key] = point && point.track_count > 0 ? daily / point.track_count : 0;
+      const baseline = baselines.get(key) ?? null;
+      if (mode === "absolute") {
+        output[key] = daily;
+        continue;
       }
+      if (mode === "per_track") {
+        output[key] = point.track_count > 0 ? daily / point.track_count : 0;
+        continue;
+      }
+      if (baseline == null || baseline <= 0) {
+        output[key] = null;
+        continue;
+      }
+      const growth = percentChange(daily, baseline);
+      if (mode === "indexed") output[key] = (daily / baseline) * 100;
       growthByKey.set(key, growth);
     }
     if (mode === "median_growth") {
-      const competitorMedian = median(
-        medianLabelKeys
-          .filter((key) => growthByKey.has(key) && (baselines.get(key) ?? 0) > 0)
-          .map((key) => growthByKey.get(key) ?? 0),
-      );
+      const peerGrowth = medianLabelKeys.filter((key) => growthByKey.has(key)).map((key) => growthByKey.get(key)!);
+      const competitorMedian = peerGrowth.length ? median(peerGrowth) : null;
       for (const key of labelKeys) {
-        output[key] = growthByKey.has(key) ? (growthByKey.get(key) ?? 0) - competitorMedian : null;
+        output[key] = growthByKey.has(key) && competitorMedian != null
+          ? (growthByKey.get(key) ?? 0) - competitorMedian
+          : null;
       }
-      output.__median = 0;
+      output.__median = competitorMedian == null ? null : 0;
     }
     return output;
   });
@@ -308,7 +315,7 @@ export type CatalogTrackPoint = {
   artist_names: string[] | null;
   album_image_url: string | null;
   total_streams_cumulative: number;
-  daily_streams_delta: number;
+  daily_streams_delta: number | null;
   label_key: string;
 };
 
@@ -337,7 +344,7 @@ export function buildCatalogInsights(
     uniqueTracks.set(point.isrc, { ...point, label_keys: new Set([point.label_key]) });
   }
 
-  const artists = new Map<string, ArtistMomentumRow & { labels: Set<string>; tracks: Set<string> }>();
+  const artists = new Map<string, ArtistMomentumRow & { labels: Set<string>; tracks: Set<string>; observedTracks: Set<string> }>();
   for (const point of uniqueTracks.values()) {
     const ids = point.artist_ids ?? [];
     const names = point.artist_names ?? [];
@@ -349,16 +356,20 @@ export function buildCatalogInsights(
         image_url: point.album_image_url,
         label_keys: [],
         track_count: 0,
-        daily_streams: 0,
+        daily_streams: null,
         total_streams: 0,
-        daily_per_track: 0,
+        daily_per_track: null,
         total_per_track: 0,
         labels: new Set<string>(),
         tracks: new Set<string>(),
+        observedTracks: new Set<string>(),
       };
       if (!row.tracks.has(point.isrc)) {
         row.tracks.add(point.isrc);
-        row.daily_streams += Number(point.daily_streams_delta ?? 0);
+        if (point.daily_streams_delta != null && Number.isFinite(point.daily_streams_delta)) {
+          row.daily_streams = (row.daily_streams ?? 0) + point.daily_streams_delta;
+          row.observedTracks.add(point.isrc);
+        }
         row.total_streams += Number(point.total_streams_cumulative ?? 0);
       }
       point.label_keys.forEach((labelKey) => row.labels.add(labelKey));
@@ -377,16 +388,16 @@ export function buildCatalogInsights(
         track_count: trackCount,
         daily_streams: row.daily_streams,
         total_streams: row.total_streams,
-        daily_per_track: trackCount ? row.daily_streams / trackCount : 0,
+        daily_per_track: row.observedTracks.size ? row.daily_streams! / row.observedTracks.size : null,
         total_per_track: trackCount ? row.total_streams / trackCount : 0,
       };
     })
-    .sort((a, b) => Math.abs(b.daily_streams) - Math.abs(a.daily_streams))
+    .sort((a, b) => Math.abs(b.daily_streams ?? 0) - Math.abs(a.daily_streams ?? 0))
     .slice(0, 400);
 
   const cohortMap = new Map<
     string,
-    { release_month: string; age_band: string; age_band_order: number; daily: number[]; total: number[] }
+    { release_month: string; age_band: string; age_band_order: number; track_count: number; daily: number[]; total: number[] }
   >();
   for (const point of uniqueTracks.values()) {
     const releaseDate = String(point.release_date ?? "").slice(0, 10);
@@ -398,10 +409,12 @@ export function buildCatalogInsights(
       release_month: releaseMonth,
       age_band: age.label,
       age_band_order: age.order,
+      track_count: 0,
       daily: [],
       total: [],
     };
-    row.daily.push(Number(point.daily_streams_delta ?? 0));
+    row.track_count += 1;
+    if (point.daily_streams_delta != null && Number.isFinite(point.daily_streams_delta)) row.daily.push(point.daily_streams_delta);
     row.total.push(Number(point.total_streams_cumulative ?? 0));
     cohortMap.set(key, row);
   }
@@ -411,8 +424,8 @@ export function buildCatalogInsights(
       release_month: row.release_month,
       age_band: row.age_band,
       age_band_order: row.age_band_order,
-      track_count: row.daily.length,
-      median_daily_streams: median(row.daily),
+      track_count: row.track_count,
+      median_daily_streams: row.daily.length ? median(row.daily) : null,
       median_total_streams: median(row.total),
     }))
     .sort((a, b) => a.release_month.localeCompare(b.release_month) || a.age_band_order - b.age_band_order)
