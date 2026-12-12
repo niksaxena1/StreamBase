@@ -282,13 +282,25 @@ def build_override_rows(run_date: str, fixed: list) -> list:
     ]
 
 
-def flush_override_batch(pg: Postgrest, run_date: str, pending: list) -> int:
+def flush_override_batch(pg: Postgrest, run_date: str, pending: list) -> list:
     if not pending:
-        return 0
-    pg.upsert("track_daily_stream_overrides", build_override_rows(run_date, pending), "date,isrc")
-    flushed = len(pending)
+        return []
+    batch = list(pending)
+    inserted = pg.upsert(
+        "track_daily_stream_overrides",
+        build_override_rows(run_date, batch),
+        "date,isrc",
+        ignore_duplicates=True,
+        return_representation=True,
+    ) or []
+    inserted_isrcs = {str(row.get("isrc", "")).strip().upper() for row in inserted}
     pending.clear()
-    return flushed
+    return [item for item in batch if str(item.get("isrc", "")).strip().upper() in inserted_isrcs]
+
+
+def recompute_stale_fixes(pg: Postgrest, run_date: str) -> None:
+    pg.rpc("spotibase_recompute_playlist_daily_stats_cascade", {"p_start_date": run_date})
+    refresh_own_home_snapshots(pg, date.fromisoformat(run_date))
 
 
 def _chunks(items: list, size: int):
@@ -487,6 +499,9 @@ def main():
 
     if budget <= 0:
         print("No stale tracks remain eligible for auto-fix. Exiting.")
+        if existing:
+            print("Recovering recompute for previously saved stale-fix overrides.")
+            recompute_stale_fixes(pg, run_date)
         write_summary(run_date, 0, 0, [], status="nothing_to_do", affected_count=len(affected_tracks))
         sys.exit(0)
 
@@ -518,6 +533,9 @@ def main():
 
     if not candidates:
         print("All stale tracks already fixed or none eligible. Nothing to do.")
+        if existing:
+            print("Recovering recompute for previously saved stale-fix overrides.")
+            recompute_stale_fixes(pg, run_date)
         write_summary(
             run_date, 0, 0, [], status="nothing_to_do", affected_count=len(affected_tracks), second_look=second_look
         )
@@ -643,25 +661,25 @@ def main():
                 "provider": provider,
                 "note": sc.provenance_note(decision, second_look=second_look),
             }
-            fixed.append(item)
             pending_overrides.append(item)
             if len(pending_overrides) >= OVERRIDE_FLUSH_BATCH_SIZE:
-                flushed = flush_override_batch(pg, run_date, pending_overrides)
-                print(f"  Persisted {flushed} override(s) mid-run.")
+                inserted = flush_override_batch(pg, run_date, pending_overrides)
+                fixed.extend(inserted)
+                print(f"  Persisted {len(inserted)} override(s) mid-run.")
 
         if i < len(candidates) - 1:
             time.sleep(RATE_LIMIT_MS / 1000)
 
-    flushed = flush_override_batch(pg, run_date, pending_overrides)
-    if flushed:
-        print(f"  Persisted final {flushed} override(s).")
+    inserted = flush_override_batch(pg, run_date, pending_overrides)
+    fixed.extend(inserted)
+    if inserted:
+        print(f"  Persisted final {len(inserted)} override(s).")
 
     if fixed:
         print(f"\n  Wrote {len(fixed)} override(s). Triggering recompute...")
 
-        pg.rpc("spotibase_recompute_playlist_daily_stats_cascade", {"p_start_date": run_date})
+        recompute_stale_fixes(pg, run_date)
         print("  Recompute complete.")
-        refresh_own_home_snapshots(pg, date.fromisoformat(run_date))
     else:
         print("\n  No overrides to write.")
 

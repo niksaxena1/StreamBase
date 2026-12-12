@@ -87,15 +87,29 @@ class Postgrest:
         assert last_exc is not None
         raise last_exc
 
-    def upsert(self, table: str, rows: List[dict], on_conflict: str):
+    def upsert(
+        self,
+        table: str,
+        rows: List[dict],
+        on_conflict: str,
+        *,
+        ignore_duplicates: bool = False,
+        return_representation: bool = False,
+    ):
         if not rows:
-            return
+            return [] if return_representation else None
         url = f"{self.base}/{table}?on_conflict={on_conflict}"
         headers = dict(self.h)
-        headers["Prefer"] = "resolution=merge-duplicates,return=minimal"
-        r = self._request("POST", url, headers, data=json.dumps(rows), idempotent=True)
+        resolution = "ignore-duplicates" if ignore_duplicates else "merge-duplicates"
+        returned = "representation" if return_representation else "minimal"
+        headers["Prefer"] = f"resolution={resolution},return={returned}"
+        # A retry after a committed ignore-duplicates write can return no rows,
+        # hiding which rows this call actually inserted. Let the caller retry the job.
+        idempotent = not (ignore_duplicates and return_representation)
+        r = self._request("POST", url, headers, data=json.dumps(rows), idempotent=idempotent)
         if r.status_code not in (200, 201, 204):
             raise RuntimeError(f"Upsert {table} failed: {r.status_code} {r.text[:500]}")
+        return r.json() if return_representation and r.content else ([] if return_representation else None)
 
     def insert(self, table: str, rows: List[dict]):
         if not rows:

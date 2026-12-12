@@ -16,6 +16,7 @@ from streambase_catchup import smooth_own_catalog
 from streambase_postgrest import Postgrest, upsert_daily_streams
 from streambase_home_snapshots import refresh_own_home_snapshots
 from streambase_rate import load_stream_payout_usd
+from stale_track_detection import configured_thresholds, isrc_excluded_by_current_membership
 
 STREAM_PAYOUT_USD = 0.002
 
@@ -838,36 +839,25 @@ def main():
         individual_tracks_stale_count = 0
         stale_track_threshold = 2000  # default
         stale_track_min_avg_daily = 10  # default
-        try:
-            settings_rows = pg.select(
-                "user_settings",
-                "stale_track_min_streams,stale_track_min_avg_daily",
-                "limit=1",
-            )
-            if settings_rows:
-                stale_track_threshold = int(settings_rows[0].get("stale_track_min_streams", 2000) or 2000)
-                stale_track_min_avg_daily = int(settings_rows[0].get("stale_track_min_avg_daily", 10) or 10)
-        except Exception:
-            # Table/column may not exist yet; use default.
-            pass
+        settings_rows = pg.select(
+            "user_settings",
+            "stale_track_min_streams,stale_track_min_avg_daily",
+            "order=id.asc&limit=1",
+        )
+        stale_track_threshold, stale_track_min_avg_daily = configured_thresholds(settings_rows)
 
         # Fetch ISRCs excluded from stale track detection.
-        stale_excluded_isrcs: set = set()
-        try:
-            excl_rows = pg.select_all(
-                "health_warning_exclusions",
-                "isrc",
-                "code=eq.individual_tracks_stale&order=id",
-            )
-            for r in excl_rows:
-                ex_isrc = str(r.get("isrc", "")).strip().upper()
-                if ex_isrc:
-                    stale_excluded_isrcs.add(ex_isrc)
-            if stale_excluded_isrcs:
-                print(f"  ℹ Stale track detection: {len(stale_excluded_isrcs)} excluded ISRC(s)")
-        except Exception:
-            # Table may not exist yet; no exclusions.
-            pass
+        excl_rows = pg.select_all(
+            "health_warning_exclusions",
+            "playlist_key,isrc",
+            "code=eq.individual_tracks_stale&order=id",
+        )
+        stale_excluded_isrcs = {
+            isrc for isrc in catalog_streams_today
+            if isrc_excluded_by_current_membership(isrc, excl_rows, playlist_to_isrcs)
+        }
+        if stale_excluded_isrcs:
+            print(f"  ? Stale track detection: {len(stale_excluded_isrcs)} excluded ISRC(s)")
 
         # Compare against yesterday's corrected value: when yesterday was stale and repaired by an
         # override, SOT often reports that repaired value today (still a day behind). Raw-to-raw
