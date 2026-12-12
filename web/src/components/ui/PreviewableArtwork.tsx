@@ -47,6 +47,7 @@ export function PreviewableArtwork({
 
   const imgStyle = { objectPosition };
 
+  // max-w-none: Tailwind caps images at 100% width, which lets auto-width table columns squash them.
   const visual =
     width != null && height != null ? (
       <Image
@@ -54,7 +55,7 @@ export function PreviewableArtwork({
         alt={alt}
         width={width}
         height={height}
-        className={className}
+        className={`max-w-none ${className}`}
         style={imgStyle}
       />
     ) : (

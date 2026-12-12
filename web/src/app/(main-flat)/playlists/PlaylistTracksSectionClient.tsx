@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "@/components/shell/RouteLink";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
+import { TrackTitleBlock } from "@/components/ui/TrackTitleBlock";
 import { Download } from "lucide-react";
 
 import { fetchApiJson } from "@/lib/api";
@@ -16,7 +17,7 @@ import { readStoredBool, writeStoredBool } from "@/lib/storage";
 import { useLongPress } from "@/components/charts/useLongPress";
 import { SilentSortHeader } from "@/components/ui/SilentSortHeader";
 import { IconButton } from "@/components/ui/Button";
-import { finiteNumber, formatPlaylistDirection, playlistTrackLabel } from "./playlistPresentation";
+import { finiteNumber, formatPlaylistDirection } from "./playlistPresentation";
 
 const PLAYLIST_TRACKS_STORAGE = {
   artistsOpen: "sb:playlists:details:artists_open",
@@ -563,14 +564,7 @@ export function PlaylistTracksSectionClient(props: {
                   )}
                 </TableCell>
                 <TableCell className="max-w-[28rem]">
-                  <Link href={`/tracks/${t.isrc}`} className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover" title={playlistTrackLabel(t)}>
-                    {playlistTrackLabel(t)}
-                  </Link>
-                  {t.artist_names?.length ? (
-                    <div className="mt-0.5 text-xs opacity-60">
-                      <ArtistLinks artistNames={t.artist_names} artistIds={t.artist_ids ?? undefined} />
-                    </div>
-                  ) : null}
+                  <TrackTitleBlock isrc={t.isrc} name={t.name} artistNames={t.artist_names} artistIds={t.artist_ids} href={`/tracks/${t.isrc}`} />
                 </TableCell>
                 <TableCell mono className="text-xs" style={{ color: "var(--sb-muted)" }}>
                   {showAddedOnMobile ? formatDateISO(t.valid_from) : formatDateISO(t.release_date)}
@@ -662,14 +656,7 @@ export function PlaylistTracksSectionClient(props: {
                   )}
                 </TableCell>
                 <TableCell className="max-w-[28rem]">
-                  <Link href={`/tracks/${m.isrc}`} className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover" title={playlistTrackLabel(m)}>
-                    {playlistTrackLabel(m)}
-                  </Link>
-                  {m.artist_names?.length ? (
-                    <div className="mt-0.5 text-xs opacity-60">
-                      <ArtistLinks artistNames={m.artist_names} artistIds={m.artist_ids ?? undefined} />
-                    </div>
-                  ) : null}
+                  <TrackTitleBlock isrc={m.isrc} name={m.name} artistNames={m.artist_names} artistIds={m.artist_ids} href={`/tracks/${m.isrc}`} />
                 </TableCell>
                 <TableCell mono className="text-xs" style={{ color: "var(--sb-muted)" }}>
                   {formatDateISO(m.release_date)}
@@ -764,14 +751,7 @@ export function PlaylistTracksSectionClient(props: {
                     )}
                   </TableCell>
                   <TableCell className="max-w-[28rem]">
-                    <Link href={`/tracks/${m.isrc}`} className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover" title={playlistTrackLabel(m)}>
-                      {playlistTrackLabel(m)}
-                    </Link>
-                    {m.artist_names?.length ? (
-                      <div className="mt-0.5 text-xs opacity-60">
-                        <ArtistLinks artistNames={m.artist_names} artistIds={m.artist_ids ?? undefined} />
-                      </div>
-                    ) : null}
+                    <TrackTitleBlock isrc={m.isrc} name={m.name} artistNames={m.artist_names} artistIds={m.artist_ids} href={`/tracks/${m.isrc}`} />
                   </TableCell>
                   <TableCell mono className="text-xs" style={{ color: "var(--sb-muted)" }}>
                     {formatDateISO(m.release_date)}

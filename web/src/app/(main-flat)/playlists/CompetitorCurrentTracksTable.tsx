@@ -1,6 +1,7 @@
 "use client";
 
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
+import { TrackTitleBlock } from "@/components/ui/TrackTitleBlock";
 import Link from "@/components/shell/RouteLink";
 import { useMemo, useState } from "react";
 
@@ -9,7 +10,7 @@ import { useMetric } from "@/components/metrics/MetricContext";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
 import { formatDateISO, formatInt, formatUsd } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
-import { finiteNumber, formatPlaylistDirection, playlistTrackLabel } from "./playlistPresentation";
+import { finiteNumber, formatPlaylistDirection } from "./playlistPresentation";
 
 export type CompetitorCurrentTrackRow = {
   isrc: string;
@@ -136,22 +137,7 @@ export function CompetitorCurrentTracksTable({ rows }: { rows: CompetitorCurrent
               ) : (
                 <div className="h-8 w-8 shrink-0 rounded-lg bg-white/10 sb-ring" />
               )}
-              <div className="min-w-0">
-                <Link href={`/catalog?isrc=${encodeURIComponent(row.isrc)}`} className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover" title={playlistTrackLabel(row)}>
-                  {playlistTrackLabel(row)}
-                </Link>
-                <div className="truncate text-xs opacity-60">
-                  {(row.artist_names ?? []).map((artistName, idx) => {
-                    const artistId = row.artist_ids?.[idx];
-                    return (
-                      <span key={`${row.isrc}-${artistId ?? artistName}-${idx}`}>
-                        {idx > 0 ? ", " : null}
-                        {artistId ? <Link href={`/catalog?artist_id=${encodeURIComponent(artistId)}`} className="transition-colors sb-link-hover">{artistName}</Link> : artistName}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
+              <TrackTitleBlock isrc={row.isrc} name={row.name} artistNames={row.artist_names} artistIds={row.artist_ids} href={`/catalog?isrc=${encodeURIComponent(row.isrc)}`} />
             </div>
             <div className="font-mono text-xs opacity-70">{row.release_date ? formatDateISO(row.release_date) : "—"}</div>
             <div className="text-right tabular-nums whitespace-nowrap font-mono text-xs font-medium">{formatMetric(row.total)}</div>

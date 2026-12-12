@@ -35,6 +35,7 @@ import { SpotifyTerritoryCard } from "@/components/spotify/SpotifyTerritoryCard"
 import type { SpotifyTrackMarkets } from "@/lib/health/spotifyMarketTypes";
 import { SpotifyNotFoundBadge } from "@/components/ui/SpotifyNotFoundBadge";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
+import { TrackTitleBlock } from "@/components/ui/TrackTitleBlock";
 import { RememberTrackSelection } from "@/components/dashboard/RememberTrackSelection";
 import { lastCatalogTrackIsrcStorageKey, writeDatasetSelectionStorage } from "@/lib/datasetSelectionStorage";
 import { GranularitySelect, RangeSelect, handleGranularityWithRangeRestore, granularityLabel } from "@/components/ui/GranularitySelect";
@@ -316,6 +317,8 @@ export function CatalogPageClient(props: {
   // On mobile, ISRC column is hidden and the Release column toggles
   // between Release date and ISRC via long press.
   const [showIsrcOnMobile, setShowIsrcOnMobile] = useState(false);
+  // Hide the ISRC under the title wherever the table already shows it in a column.
+  const trackIsrcClassName = `${isCompetitorMode || showIsrcInDistroCol ? "sm:hidden" : ""} ${showIsrcOnMobile ? "max-sm:hidden" : ""}`.trim();
   const lpFiredRef = useRef(false);
 
   const toggleIsrcRelease = useCallback(() => {
@@ -654,25 +657,16 @@ export function CatalogPageClient(props: {
                           )}
                         </TableCell>
                         <TableCell className="max-w-[28rem]">
-                          <div className="min-w-0">
-                            <Link
-                              href={topCumulativeHrefs.get(t.isrc) ?? "#"}
-                              className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover"
-                              title={catalogTrackLabel({ ...t, artistNames: t.artistNames ?? [props.artistName] })}
-                            >
-                              {catalogTrackLabel({ ...t, artistNames: t.artistNames ?? [props.artistName] })}
-                            </Link>
-                            <SpotifyNotFoundBadge since={t.spotifyNotFoundSince} imageUrl={t.albumImageUrl} />
-                            {t.artistNames?.length ? (
-                              <div className="mt-0.5 truncate text-xs" style={{ color: "var(--sb-muted)" }}>
-                                <ArtistLinks
-                                  artistNames={t.artistNames}
-                                  artistIds={t.artistIds}
-                                  className="inline"
-                                />
-                              </div>
-                            ) : null}
-                          </div>
+                          <TrackTitleBlock
+                            isrc={t.isrc}
+                            name={t.name}
+                            artistNames={t.artistNames}
+                            artistIds={t.artistIds}
+                            fallbackArtist={props.artistName ?? undefined}
+                            href={topCumulativeHrefs.get(t.isrc) ?? "#"}
+                            badge={<SpotifyNotFoundBadge since={t.spotifyNotFoundSince} imageUrl={t.albumImageUrl} />}
+                            isrcClassName={trackIsrcClassName}
+                          />
                         </TableCell>
                         <TableCell className="hidden sm:table-cell">
                           {isCompetitorMode || showIsrcInDistroCol ? (
@@ -846,25 +840,16 @@ export function CatalogPageClient(props: {
                           )}
                         </TableCell>
                         <TableCell className="max-w-[28rem]">
-                          <div className="min-w-0">
-                            <Link
-                              href={topDailyHrefs.get(t.isrc) ?? "#"}
-                              className="block max-w-[28rem] truncate font-medium transition-colors sb-link-hover"
-                              title={catalogTrackLabel({ ...t, artistNames: t.artistNames ?? [props.artistName] })}
-                            >
-                              {catalogTrackLabel({ ...t, artistNames: t.artistNames ?? [props.artistName] })}
-                            </Link>
-                            <SpotifyNotFoundBadge since={t.spotifyNotFoundSince} imageUrl={t.albumImageUrl} />
-                            {t.artistNames?.length ? (
-                              <div className="mt-0.5 truncate text-xs" style={{ color: "var(--sb-muted)" }}>
-                                <ArtistLinks
-                                  artistNames={t.artistNames}
-                                  artistIds={t.artistIds}
-                                  className="inline"
-                                />
-                              </div>
-                            ) : null}
-                          </div>
+                          <TrackTitleBlock
+                            isrc={t.isrc}
+                            name={t.name}
+                            artistNames={t.artistNames}
+                            artistIds={t.artistIds}
+                            fallbackArtist={props.artistName ?? undefined}
+                            href={topDailyHrefs.get(t.isrc) ?? "#"}
+                            badge={<SpotifyNotFoundBadge since={t.spotifyNotFoundSince} imageUrl={t.albumImageUrl} />}
+                            isrcClassName={trackIsrcClassName}
+                          />
                         </TableCell>
                         <TableCell className="hidden sm:table-cell">
                           {isCompetitorMode || showIsrcInDistroCol ? (
@@ -943,7 +928,7 @@ export function CatalogPageClient(props: {
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-2">
                 <h2 className="min-w-0 flex-1 truncate font-display text-2xl font-semibold tracking-tight" title={catalogTrackLabel({ ...props.selectedTrack, isrc: props.isrc })}>
-                  {catalogTrackLabel({ ...props.selectedTrack, isrc: props.isrc })}
+                  {props.selectedTrack.name ?? "Untitled track"}
                 </h2>
                 <SpotifyNotFoundBadge since={props.selectedTrack.spotifyNotFoundSince} imageUrl={props.selectedTrack.albumImageUrl} />
                 {props.selectedTrack.spotifyTrackId && (

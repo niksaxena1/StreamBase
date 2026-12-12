@@ -406,7 +406,7 @@ export function HomeDailyDistributionSection(props: {
                       <div className="flex items-center gap-2">
                         {p.album_image_url ? <PreviewableArtwork src={p.album_image_url} alt="" width={36} height={36} className="h-9 w-9 shrink-0 rounded-md object-cover sb-ring" label={title} /> : <div className="h-9 w-9 shrink-0 rounded-md sb-ring bg-white/60 dark:bg-white/10" />}
                         <div className="min-w-0">
-                          <Link href={`/catalog?isrc=${encodeURIComponent(p.isrc)}`} className="block max-w-[28rem] truncate text-sm font-medium hover:underline" style={{ color: "var(--sb-text)" }} title={identity}>{identity}</Link>
+                          <Link href={`/catalog?isrc=${encodeURIComponent(p.isrc)}`} className="block max-w-[28rem] truncate text-sm font-medium hover:underline" style={{ color: "var(--sb-text)" }} title={identity}>{title}</Link>
                           <div className="truncate text-[11px] opacity-70" style={{ color: "var(--sb-muted)" }}>
                             <CopyableIsrc isrc={p.isrc} className="font-mono" />
                           </div>

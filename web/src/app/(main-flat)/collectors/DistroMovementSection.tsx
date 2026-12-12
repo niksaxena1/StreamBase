@@ -208,9 +208,9 @@ export function DistroMovementSection() {
                           className="h-9 w-9 shrink-0 rounded"
                         />
                         <div className="min-w-0">
-                          <div className="min-w-0 max-w-[240px] truncate text-xs font-medium" title={trackDisplayName(movement)}>{trackDisplayName(movement)}</div>
+                          <div className="min-w-0 max-w-[240px] truncate text-xs font-medium" title={trackDisplayName(movement)}>{movement.name || movement.isrc}</div>
                           <div className="min-w-0 max-w-[240px] truncate text-[10px]" title={(movement.artist_names ?? []).join(", ")} style={{ color: colors.muted }}>
-                            {movement.isrc}
+                            {(movement.artist_names ?? []).join(", ") || "Unknown artist"} <span className="ml-1 font-mono opacity-60">{movement.isrc}</span>
                           </div>
                         </div>
                       </div>
@@ -255,9 +255,9 @@ export function DistroMovementSection() {
                     <div className="flex items-center gap-2.5">
                       <PreviewableArtwork src={movement.album_image_url} alt="" className="h-8 w-8 shrink-0 rounded" />
                       <div className="min-w-0">
-                        <div className="min-w-0 max-w-[240px] truncate text-xs font-medium" title={trackDisplayName(movement)}>{trackDisplayName(movement)}</div>
+                        <div className="min-w-0 max-w-[240px] truncate text-xs font-medium" title={trackDisplayName(movement)}>{movement.name || movement.isrc}</div>
                         <div className="min-w-0 max-w-[240px] truncate text-[10px]" title={(movement.artist_names ?? []).join(", ")} style={{ color: colors.muted }}>
-                          {movement.isrc}
+                          {(movement.artist_names ?? []).join(", ") || "Unknown artist"} <span className="ml-1 font-mono opacity-60">{movement.isrc}</span>
                         </div>
                       </div>
                     </div>

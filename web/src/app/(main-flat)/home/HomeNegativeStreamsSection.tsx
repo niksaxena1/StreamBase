@@ -195,7 +195,7 @@ export function HomeNegativeStreamsSection(props: {
                         className="font-medium transition-colors sb-link-hover block max-w-[28rem] truncate"
                         title={`${row.artist_names?.join(", ") || "Unknown artist"} – ${row.name || row.isrc} (${row.isrc})`}
                       >
-                        {row.artist_names?.join(", ") || "Unknown artist"} – {row.name || row.isrc} ({row.isrc})
+                        {row.name || row.isrc}
                       </Link>
                       <div className="text-[10px] opacity-50 truncate">
                         {row.artist_names && row.artist_names.length > 0
