@@ -221,6 +221,7 @@ jobs:
         run: bash scripts/pipeline_record_stage.sh competitor "$RUN_DATE" sync_export started
 
       - uses: ./.github/actions/sot-setup
+        if: needs.precheck.outputs.historical != 'true'
         timeout-minutes: 12
         with:
           storage_state_b64: ${{ secrets.SOT_STORAGE_STATE_B64 }}

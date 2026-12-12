@@ -152,6 +152,15 @@ def has_complete_playlist_coverage(expected_keys: Set[str], present_keys: Set[st
     return expected_keys.issubset(present_keys)
 
 
+def has_complete_run_coverage(expected_keys: Set[str], stats_rows: List[dict], run_id: int) -> bool:
+    present_keys = {
+        str(row["playlist_key"])
+        for row in stats_rows
+        if str(row.get("source_run_id")) == str(run_id)
+    }
+    return has_complete_playlist_coverage(expected_keys, present_keys)
+
+
 def date_batches(start: date, end: date, batch_days: int) -> List[Tuple[date, date]]:
     if batch_days < 1:
         raise ValueError("batch_days must be at least 1")
@@ -533,14 +542,18 @@ def main():
 
     current_stats = pg.select_all(
         "playlist_daily_stats",
-        "playlist_key",
+        "playlist_key,source_run_id",
         f"date=eq.{run_date.isoformat()}",
         order="playlist_key.asc",
     )
     expected_playlist_keys = {playlist.playlist_key for playlist in configured_playlists}
-    current_playlist_keys = {str(row["playlist_key"]) for row in current_stats}
-    if not has_complete_playlist_coverage(expected_playlist_keys, current_playlist_keys):
-        missing_keys = sorted(expected_playlist_keys - current_playlist_keys)
+    current_run_keys = {
+        str(row["playlist_key"])
+        for row in current_stats
+        if str(row.get("source_run_id")) == str(run_id)
+    }
+    if not has_complete_run_coverage(expected_playlist_keys, current_stats, run_id):
+        missing_keys = sorted(expected_playlist_keys - current_run_keys)
         print(
             "WARN Skipping global competitor normalization for an incomplete run; "
             f"missing stats for: {', '.join(missing_keys)}"

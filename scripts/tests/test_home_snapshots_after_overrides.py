@@ -34,7 +34,7 @@ class RepairPG:
                          "track_daily_streams_effective_public", "artist_tools_track_streams")
         return []
 
-    def upsert(self, table, rows, *_):
+    def upsert(self, table, rows, *_, **kwargs):
         if table == "stream_consolidation_rejects":
             return rows
         assert table == "track_daily_stream_overrides"
@@ -66,7 +66,7 @@ def rapid_job(monkeypatch, fail_snapshot=False, streams=120):
     monkeypatch.setattr(rapid, "attach_spotify_track_ids", lambda _, rows: [
         {**row, "spotify_track_id": f"spotify-{row['isrc']}"} for row in rows])
     monkeypatch.setattr(rapid, "fetch_beat_analytics_streams", lambda *_: streams)
-    monkeypatch.setattr(rapid, "record_provider_call", lambda *_: None)
+    monkeypatch.setattr(rapid, "record_provider_call", lambda *_: True)
     monkeypatch.setattr(rapid, "enrich_fixed_tracks", lambda _, rows: rows)
     monkeypatch.setattr(rapid.time, "sleep", lambda _: None)
     monkeypatch.setattr(rapid, "OVERRIDE_FLUSH_BATCH_SIZE", 1)

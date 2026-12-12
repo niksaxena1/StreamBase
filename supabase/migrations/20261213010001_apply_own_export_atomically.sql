@@ -11,6 +11,7 @@ CREATE FUNCTION public.spotibase_apply_own_export(
 RETURNS jsonb
 LANGUAGE plpgsql
 SET search_path = public, pg_temp
+SET statement_timeout = '150s'
 AS $fn$
 DECLARE
   v_playlist record;

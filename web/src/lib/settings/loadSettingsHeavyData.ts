@@ -194,7 +194,6 @@ export async function loadSettingsHeavyData(latestRunDate: string | null): Promi
   }, `settings-heavy-overrides-${latestRunDate ?? "none"}`, CACHE_TTL_1H);
 
   return {
-    loadError: cached.error?.message ?? null,
     ...(cached.data ?? {
       allTracks: [],
       unenrichedTracks: [],
@@ -207,5 +206,6 @@ export async function loadSettingsHeavyData(latestRunDate: string | null): Promi
     }),
     streamOverrides: (overrides.data ?? []) as SettingsHeavyData["streamOverrides"],
     streamOverridesError: overrides.error?.message ?? null,
+    loadError: cached.error?.message ?? null,
   };
 }

@@ -124,6 +124,7 @@ export type MissingEnrichmentDetailsJson = {
 };
 
 export type CatalogMissingSnapshotsDetailsJson = {
+  missing_stream_snapshots_count?: number;
   missing_isrcs_sample?: string[];
   missing_isrcs_with_prev_sample?: {
     isrc: string;

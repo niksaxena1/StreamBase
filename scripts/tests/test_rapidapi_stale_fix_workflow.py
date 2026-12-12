@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,7 +14,7 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/rapidapi_sta
 STEPS = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["fix"]["steps"]
 
 
-@unittest.skipUnless(shutil.which("bash"), "Workflow shell checks require bash")
+@unittest.skipUnless(shutil.which("bash") and sys.platform != "win32", "Workflow shell checks require a POSIX runner")
 class RapidApiStaleFixWorkflowTests(unittest.TestCase):
     def test_mock_email_preview_forces_notification_with_explicit_subject(self):
         step = next(step for step in STEPS if step.get("name") == "Check results for notification")

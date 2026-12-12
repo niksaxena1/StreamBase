@@ -22,6 +22,28 @@ def test_precheck_retries_outages_before_accepting_valid_response(monkeypatch, p
     assert get.call_count == 2
 
 
+def test_precheck_stdout_is_only_the_result_and_retry_logs_go_to_stderr(monkeypatch, capsys):
+    monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "key")
+    unavailable = Mock(status_code=503, text="unavailable")
+    response = Mock(status_code=200)
+    response.json.return_value = []
+    monkeypatch.setattr("scripts.streambase_postgrest.requests.request", Mock(side_effect=[unavailable, response]))
+    monkeypatch.setattr("scripts.streambase_postgrest.time.sleep", Mock())
+    def make_client(*args, **kwargs):
+        kwargs["max_retries"] = 1
+        return Postgrest(*args, **kwargs)
+
+    monkeypatch.setattr(precheck, "Postgrest", make_client)
+    monkeypatch.setattr("sys.argv", ["precheck", "--run-date", "2026-12-12"])
+
+    precheck.main()
+
+    captured = capsys.readouterr()
+    assert captured.out == "false\n"
+    assert "[postgrest] GET" in captured.err
+
+
 @pytest.mark.parametrize("payload", [{}, None, {"error": "unavailable"}, [{"status": "failed"}]])
 def test_precheck_rejects_invalid_status_payload(payload):
     db = Mock()

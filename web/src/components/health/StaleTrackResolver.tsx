@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchApiJson } from "@/lib/api";
 import { TrackListItem } from "@/components/health/TrackListItem";
 import type { PrevNonzeroTrack, StaleTrack, TrackBase } from "@/lib/health/types";
-import { filterActionableIsrcs, isTodayUtc } from "@/lib/health/repairRules";
+import { filterActionableIsrcs, isTodayUtc, repairSavedMessage } from "@/lib/health/repairRules";
 
 type LookupResult = {
   isrc: string;
@@ -108,6 +108,7 @@ export function StaleTrackResolver({
   const [appliedCount, setAppliedCount] = useState(0);
   const [keptCount, setKeptCount] = useState(0);
   const [recomputeError, setRecomputeError] = useState("");
+  const [retryingRecompute, setRetryingRecompute] = useState(false);
   const [quota, setQuota] = useState<QuotaPayload["quota"] | null>(null);
   const [quotaLoaded, setQuotaLoaded] = useState(false);
   const [quotaError, setQuotaError] = useState("");
@@ -145,7 +146,7 @@ export function StaleTrackResolver({
     } finally {
       setQuotaLoaded(true);
     }
-  }, [runDate, tracks]);
+  }, [mode, runDate, tracks]);
 
   useEffect(() => {
     void refreshLookupState();
@@ -401,6 +402,7 @@ export function StaleTrackResolver({
   }, [copy.notePrefix, selected, results, runDate, tracks, mode]);
 
   const retryRecompute = useCallback(async () => {
+    setRetryingRecompute(true);
     try {
       const retry = await fetchApiJson<{ recomputeError?: string | null }>("/api/health-actions", {
         method: "POST",
@@ -410,6 +412,8 @@ export function StaleTrackResolver({
       setRecomputeError(retry.recomputeError ?? "");
     } catch (e) {
       setRecomputeError(e instanceof Error ? e.message : "Retry failed");
+    } finally {
+      setRetryingRecompute(false);
     }
   }, [runDate]);
 
@@ -530,7 +534,7 @@ export function StaleTrackResolver({
               onClick={handleFetch}
               title={lookupTooltip}
               aria-label={`Fetch stream counts. ${lookupTooltip}`}
-              disabled={lookupLimit === 0}
+              disabled={lookupLimit === 0 || lookupUnavailable}
               className="inline-flex items-center gap-1.5 text-[11px] font-medium px-3 py-1.5 rounded-lg transition-all
                 bg-[var(--sb-accent)]/15 text-[var(--sb-positive)] hover:bg-[var(--sb-accent)]/25
                 disabled:opacity-40 disabled:cursor-not-allowed sb-ring"
@@ -627,10 +631,10 @@ export function StaleTrackResolver({
 
         {phase === "done" && unresolvedTracks.length > 0 && (
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[11px] text-green-700 dark:text-green-400 font-medium">
-              {recomputeError ? "Saved, but totals were not updated" : `${appliedCount} override${appliedCount !== 1 ? "s" : ""} applied`}{keptCount ? `; ${keptCount} existing correction${keptCount === 1 ? " was" : "s were"} kept` : ""}
+            <span className={`text-[11px] font-medium ${recomputeError ? "text-amber-700 dark:text-amber-300" : "text-green-700 dark:text-green-400"}`}>
+              {recomputeError ? repairSavedMessage(recomputeError, keptCount) : repairSavedMessage(null, keptCount).replace("Saved", `${appliedCount} override${appliedCount !== 1 ? "s" : ""} applied`)}
             </span>
-            {recomputeError ? <button type="button" onClick={retryRecompute} className="text-[10px] underline">Retry</button> : null}
+            {recomputeError ? <button type="button" disabled={retryingRecompute} onClick={retryRecompute} className="text-[10px] underline disabled:opacity-50">{retryingRecompute ? "Retrying..." : "Retry totals"}</button> : null}
             <button
               type="button"
               onClick={handleFetch}
@@ -650,10 +654,12 @@ export function StaleTrackResolver({
         )}
 
         {phase === "done" && unresolvedTracks.length === 0 && (
-          <span className="text-[11px] text-green-700 dark:text-green-400 font-medium">
-            {recomputeError ? "Saved, but totals were not updated" : `${appliedCount} override${appliedCount !== 1 ? "s" : ""} applied`}{keptCount ? `; ${keptCount} existing correction${keptCount === 1 ? " was" : "s were"} kept` : ""}
-          </span>
-          {recomputeError ? <button type="button" onClick={retryRecompute} className="text-[10px] underline">Retry</button> : null}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className={`text-[11px] font-medium ${recomputeError ? "text-amber-700 dark:text-amber-300" : "text-green-700 dark:text-green-400"}`}>
+              {recomputeError ? repairSavedMessage(recomputeError, keptCount) : repairSavedMessage(null, keptCount).replace("Saved", `${appliedCount} override${appliedCount !== 1 ? "s" : ""} applied`)}
+            </span>
+            {recomputeError ? <button type="button" disabled={retryingRecompute} onClick={retryRecompute} className="text-[10px] underline disabled:opacity-50">{retryingRecompute ? "Retrying..." : "Retry totals"}</button> : null}
+          </div>
         )}
       </div>
 

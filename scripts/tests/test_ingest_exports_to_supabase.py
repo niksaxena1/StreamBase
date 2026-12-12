@@ -1,6 +1,7 @@
 import csv
 import sys
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +27,7 @@ class FakePostgrest:
         self.previous_count = None
         self.history = []
         self.calls = []
+        self.upserts = []
         self.fail = set()
 
     def select(self, table, columns, filters):
@@ -71,6 +73,7 @@ class FakePostgrest:
         self.warnings.clear()
 
     def upsert(self, table, rows, on_conflict):
+        self.upserts.append((table, rows, on_conflict))
         assert table in {"playlists", "raw_exports", "playlist_daily_stats"}
 
     def patch(self, table, data, filters):
@@ -141,6 +144,56 @@ def test_verified_header_only_export_reconciles_empty_playlist(pipeline):
     assert pg.applications[0]["p_playlists"] == {"releases": [ISRC], "distro": []}
     assert pg.applications[0]["p_streams"] == {ISRC: 0}
     assert pg.run["status"] == "success"
+
+
+def test_export_application_sends_membership_snapshot_to_atomic_reconciler(pipeline):
+    pg, _, _, write = pipeline
+    write("releases", [(ISRC, 3100)])
+
+    ingest.main()
+
+    assert len(pg.applications) == 1
+    assert pg.applications[0]["p_playlists"] == {"releases": [ISRC]}
+    assert not any(table == "playlist_memberships" for table, *_ in pg.upserts)
+
+
+def test_atomic_export_reconciler_retracts_day_changes_and_preserves_later_membership_days():
+    sql_path = Path(__file__).resolve().parents[2] / "supabase/migrations/20261213010001_apply_own_export_atomically.sql"
+    sql = sql_path.read_text(encoding="utf-8")
+    body = sql.split("AS $fn$", 1)[1].split("$fn$;", 1)[0]
+
+    assert "PERFORM pg_advisory_xact_lock(hashtext('streambase:own-export'))" in body
+    assert "SELECT min(r.run_date) INTO v_next" in body
+    assert "FOR UPDATE" in body
+    assert "IF v_member.valid_from = p_date THEN" in body
+    assert "DELETE FROM public.playlist_memberships WHERE id = v_member.id" in body
+    assert "UPDATE public.playlist_memberships SET valid_to = p_date - 1" in body
+    assert "VALUES (v_playlist.key, v_member.isrc, v_resume, v_member.valid_to)" in body
+
+
+def test_own_ingest_uses_atomic_smoothing_and_stats_recompute_rpc(pipeline):
+    pg, _, _, write = pipeline
+    write("releases", [(ISRC, 3100)])
+
+    ingest.main()
+
+    names = [name for name, _ in pg.calls]
+    assert OWN_SMOOTH_AND_RECOMPUTE in names
+    assert "spotibase_smooth_catchups" not in names
+    assert "spotibase_recompute_playlist_daily_stats_cascade" not in names
+
+
+def test_atomic_smoothing_rpc_commits_recompute_with_the_override_transaction():
+    sql_path = Path(__file__).resolve().parents[2] / "supabase/migrations/20261213010002_smooth_own_catchups_and_recompute.sql"
+    sql = sql_path.read_text(encoding="utf-8")
+    body = sql.split("AS $fn$", 1)[1].split("$fn$;", 1)[0]
+
+    smoothing = body.index("FROM public.spotibase_smooth_catchups(")
+    cascade = body.index("PERFORM public.spotibase_recompute_playlist_daily_stats_cascade")
+    assert smoothing < cascade
+    assert "IF v_start IS NOT NULL THEN" in body
+    assert "PERFORM pg_advisory_xact_lock(hashtext('streambase:own-export'))" in body
+    assert "REVOKE ALL ON FUNCTION public.spotibase_smooth_own_catchups_and_recompute" in sql
 
 
 @pytest.mark.parametrize("valid_total", [0, 3100])

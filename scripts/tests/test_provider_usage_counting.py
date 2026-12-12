@@ -3,7 +3,7 @@ from scripts import rapidapi_stale_fix as rapid
 
 class FakePg:
     def __init__(self, rows):
-        self.rows = dict(rows)  # (usage_date, provider) -> calls
+        self.rows = None if rows is None else dict(rows)  # (usage_date, provider) -> calls
 
     def select(self, table, cols, query):
         if self.rows is None:

@@ -855,7 +855,10 @@ def run_sync(
                     "skip",
                     f"{note} (task_retries={TASK_RETRIES}) debug_html={html_p or 'n/a'} debug_png={png_p or 'n/a'}",
                 )
-                total_skipped += 1
+                # If an existing checkpoint already points to this tracked
+                # mismatch, clear it silently; a first-time short scan is actionable.
+                if playlist_tracks is None or not short_source or prior_checkpoint is None:
+                    total_skipped += 1
                 checkpoint()
                 continue
 

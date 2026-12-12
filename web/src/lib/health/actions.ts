@@ -5,7 +5,7 @@ import { updateTag } from "next/cache";
 import { requireUser } from "@/lib/api/server";
 import { supabaseServer } from "@/lib/supabase/server";
 import { recomputeActiveWarningSnapshot } from "@/lib/health/activeWarnings";
-import { healthWarningsCacheTag } from "@/lib/health/repairRules";
+import { healthRepairCacheTags } from "@/lib/health/repairRules";
 
 /**
  * Recompute the stored health warning snapshot and bust the cached health
@@ -17,6 +17,9 @@ export async function refreshHealthData(runDate?: string) {
   const auth = await requireUser(sb);
   if (!auth.ok) return;
   await recomputeActiveWarningSnapshot(runDate);
-  updateTag("health");
-  if (runDate) updateTag(healthWarningsCacheTag(runDate));
+  if (runDate) {
+    for (const tag of healthRepairCacheTags(runDate)) updateTag(tag);
+  } else {
+    updateTag("health");
+  }
 }

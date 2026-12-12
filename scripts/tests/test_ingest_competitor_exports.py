@@ -14,6 +14,7 @@ from scripts.ingest_competitor_exports_to_supabase import (
     preserve_track_first_seen,
     plan_membership_changes,
     has_complete_playlist_coverage,
+    has_complete_run_coverage,
 )
 
 
@@ -44,6 +45,35 @@ class CompetitorIngestTests(unittest.TestCase):
     def test_complete_empty_playlist_coverage_is_a_real_complete_day(self):
         self.assertTrue(has_complete_playlist_coverage({"empty", "active"}, {"empty", "active"}))
         self.assertFalse(has_complete_playlist_coverage({"empty", "active"}, {"active"}))
+
+    def test_forced_rerun_requires_coverage_from_this_ingestion_run(self):
+        expected = {"p", "q"}
+        old_same_day_stats = [
+            {"playlist_key": "p", "source_run_id": 21},
+            {"playlist_key": "q", "source_run_id": 21},
+        ]
+        this_run_stats = [
+            {"playlist_key": "p", "source_run_id": 22},
+            {"playlist_key": "q", "source_run_id": 21},
+        ]
+
+        self.assertFalse(has_complete_run_coverage(expected, old_same_day_stats, 22))
+        self.assertFalse(has_complete_run_coverage(expected, this_run_stats, 22))
+        self.assertTrue(has_complete_run_coverage(
+            expected,
+            [*this_run_stats, {"playlist_key": "q", "source_run_id": 22}],
+            22,
+        ))
+
+    def test_current_run_can_confirm_a_truly_empty_playlist(self):
+        self.assertTrue(has_complete_run_coverage(
+            {"empty", "active"},
+            [
+                {"playlist_key": "empty", "source_run_id": 22},
+                {"playlist_key": "active", "source_run_id": 22},
+            ],
+            22,
+        ))
 
     def test_load_competitor_playlists_csv_includes_label_key(self):
         with tempfile.TemporaryDirectory() as td:

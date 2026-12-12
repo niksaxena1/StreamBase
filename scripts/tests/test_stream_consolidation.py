@@ -191,7 +191,7 @@ def run_main(monkeypatch, pg, provider_values, second_look=False):
         {**row, "spotify_track_id": f"sp-{row['isrc']}"} for row in rows])
     monkeypatch.setattr(rapid, "fetch_beat_analytics_streams", lambda sid, _k: provider_values["beat"][sid[3:]])
     monkeypatch.setattr(rapid, "fetch_music_metrics_streams", lambda isrc, _k: provider_values["mm"].get(isrc))
-    monkeypatch.setattr(rapid, "record_provider_call", lambda *_: None)
+    monkeypatch.setattr(rapid, "record_provider_call", lambda *_: True)
     monkeypatch.setattr(rapid, "enrich_fixed_tracks", lambda _, rows: rows)
     monkeypatch.setattr(rapid, "refresh_own_home_snapshots", lambda *_: None)
     monkeypatch.setattr(rapid.time, "sleep", lambda _: None)
@@ -261,7 +261,9 @@ def test_retry_recomputes_when_automatic_overrides_were_saved_before_prior_casca
         overrides=[{"isrc": isrc, "note": "stale-fix: Beat Analytics auto"} for isrc in ("A", "B", "C")],
         history=GROWING,
     )
-    run_main(monkeypatch, pg, {"beat": {}, "mm": {}})
+    with pytest.raises(SystemExit) as raised:
+        run_main(monkeypatch, pg, {"beat": {}, "mm": {}})
+    assert raised.value.code == 0
     assert [name for name, _ in pg.rpcs if name == "spotibase_recompute_playlist_daily_stats_cascade"] == [
         "spotibase_recompute_playlist_daily_stats_cascade"
     ]

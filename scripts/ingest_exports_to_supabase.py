@@ -850,7 +850,7 @@ def main():
             if isrc_excluded_by_current_membership(isrc, excl_rows, playlist_to_isrcs)
         }
         if stale_excluded_isrcs:
-            print(f"  ? Stale track detection: {len(stale_excluded_isrcs)} excluded ISRC(s)")
+            print(f"  ℹ Stale track detection: {len(stale_excluded_isrcs)} excluded ISRC(s)")
 
         # Compare against yesterday's corrected value: when yesterday was stale and repaired by an
         # override, SOT often reports that repaired value today (still a day behind). Raw-to-raw

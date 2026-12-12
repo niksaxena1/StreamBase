@@ -2,6 +2,11 @@ export function isTodayUtc(date: string, now = new Date()): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && date === now.toISOString().slice(0, 10);
 }
 
+export function healthRepairEntryMode(runDate: string | null, now = new Date()): "read_only" | "provider" | "manual" {
+  if (!runDate) return "read_only";
+  return isTodayUtc(runDate, now) ? "provider" : "manual";
+}
+
 export function filterActionableIsrcs<T extends { isrc: string }>(
   tracks: T[],
   submitted: string[],
@@ -31,6 +36,10 @@ export function unresolvedWarningTracks<T extends { isrc: string }>(tracks: T[],
 
 export function healthWarningsCacheTag(runDate: string): string {
   return `health-warnings-${runDate}`;
+}
+
+export function healthRepairCacheTags(runDate: string): string[] {
+  return ["health", healthWarningsCacheTag(runDate)];
 }
 
 export function repairSavedMessage(recomputeError: string | null, keptCount: number): string {

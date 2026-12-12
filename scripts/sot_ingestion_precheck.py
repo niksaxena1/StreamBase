@@ -2,6 +2,8 @@
 
 import argparse
 import os
+import sys
+from contextlib import redirect_stdout
 from datetime import date
 
 if __package__:
@@ -45,7 +47,10 @@ def main() -> None:
         raise SystemExit("Missing Supabase credentials for ingestion precheck")
     db = Postgrest(url, key, timeout_s=15, max_retries=2)
     try:
-        found = has_run(db, args.run_date, replay=args.historical)
+        # PostgREST retry diagnostics must not contaminate the one-line result
+        # consumed by GitHub Actions; reserve stdout for true/false only.
+        with redirect_stdout(sys.stderr):
+            found = has_run(db, args.run_date, replay=args.historical)
     except Exception as exc:
         raise SystemExit(f"Could not verify ingestion status ({type(exc).__name__})") from exc
     if args.historical and found:

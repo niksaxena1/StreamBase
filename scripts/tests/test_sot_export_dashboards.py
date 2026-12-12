@@ -58,7 +58,7 @@ class ReuseExportTests(unittest.TestCase):
                 self.run_exports(td)
             browser.assert_not_called()
 
-    def test_requested_historical_date_controls_export_directory(self):
+    def test_validate_existing_checks_requested_historical_export_directory_without_browser(self):
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "2026/11/25"
             folder.mkdir(parents=True)
@@ -71,9 +71,26 @@ class ReuseExportTests(unittest.TestCase):
                 "bad,Bad,https://example.com/bad,false,1\n", encoding="utf-8",
             )
             argv = ["export", "--config", str(config), "--out-dir", td, "--fail-on-empty",
-                    "--skip-existing", "--run-date", "2026-11-25"]
+                    "--validate-existing", "--run-date", "2026-11-25"]
             with patch("sys.argv", argv), patch("scripts.sot_export_dashboards.sync_playwright") as browser:
                 main()
+            browser.assert_not_called()
+
+    def test_live_export_refuses_a_historical_date(self):
+        with tempfile.TemporaryDirectory() as td:
+            config = Path(td) / "playlists.csv"
+            config.write_text(
+                "playlist_key,display_name,dashboard_url,is_catalog,min_rows\n"
+                "good,Good,https://example.com/good,false,1\n",
+                encoding="utf-8",
+            )
+            argv = ["export", "--config", str(config), "--out-dir", td,
+                    "--run-date", "2026-11-25"]
+            with patch("sys.argv", argv), patch(
+                "scripts.sot_export_dashboards.utc_date_parts", return_value=("2026", "11", "26")
+            ), patch("scripts.sot_export_dashboards.sync_playwright") as browser:
+                with self.assertRaisesRegex(SystemExit, "UTC date changed before live export"):
+                    main()
             browser.assert_not_called()
 
     def test_bad_missing_and_unreadable_files_download_and_second_pass_still_runs(self):

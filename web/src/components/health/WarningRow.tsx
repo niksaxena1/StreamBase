@@ -8,7 +8,7 @@ import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
 import { TrackListItem } from "@/components/health/TrackListItem";
 import { StaleTrackResolver } from "@/components/health/StaleTrackResolver";
 import { fetchApiJson } from "@/lib/api";
-import { isTodayUtc } from "@/lib/health/repairRules";
+import { healthRepairEntryMode } from "@/lib/health/repairRules";
 import type {
   PlaylistMeta,
   WarningExpandedData,
@@ -461,7 +461,6 @@ export function WarningRow({
       cancelled = true;
     };
     // thumbByIsrc intentionally omitted to avoid refetch loops
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missingThumbIsrcs]);
 
   return (
@@ -644,7 +643,7 @@ export function WarningRow({
               data={expandedData}
               thumbByIsrc={thumbByIsrc}
               allPlaylistMeta={allPlaylistMeta}
-              runDate={runDate}
+              runDate={runDate ?? ""}
               playlistKey={warning.playlist_key}
               isResolved={warning.resolutionStatus === "resolved"}
             />
@@ -762,20 +761,19 @@ function ExpandedContent({
               />
             ))}
           </TrackSection>
-        ) : runDate && isTodayUtc(runDate) ? (
+        ) : healthRepairEntryMode(runDate ?? null) === "provider" ? (
           <StaleTrackResolver
             tracks={data.tracks as PrevNonzeroTrack[]}
             thumbOverrides={thumbByIsrc}
-            runDate={runDate}
+            runDate={runDate ?? ""}
             mode="missing_snapshot"
           />
         ) : runDate ? (
-          <>
-            <div className="mb-2 text-[11px] opacity-70">Stream lookups are unavailable for historical dates. You can enter a manual correction if you have a verified historical count.</div>
-            <TrackSection label="Tracks with stale streams" count={data.tracks.length}>
-              {(data.tracks as StaleTrack[]).map((t) => <TrackListItem key={t.isrc} track={t} thumbOverrides={thumbByIsrc} dense className="rounded-md px-2 py-1.5" actions={<QuickOverrideButton isrc={t.isrc.trim().toUpperCase()} date={runDate} />} />)}
-            </TrackSection>
-          </>
+          <TrackSection label="Missing catalog stream snapshots" count={data.tracks.length}>
+            {(data.tracks as PrevNonzeroTrack[]).map((t) => (
+              <TrackListItem key={t.isrc} track={t} thumbOverrides={thumbByIsrc} dense className="rounded-md px-2 py-1.5" />
+            ))}
+          </TrackSection>
         ) : (
           <TrackSection
             label="Missing catalog stream snapshots"
@@ -832,7 +830,7 @@ function ExpandedContent({
           <StaleTrackResolver
             tracks={data.tracks as PrevNonzeroTrack[]}
             thumbOverrides={thumbByIsrc}
-            runDate={runDate}
+            runDate={runDate ?? ""}
             mode="prev_nonzero"
           />
         );
@@ -917,12 +915,21 @@ function ExpandedContent({
               );
             })}
           </TrackSection>
-        ) : runDate ? (
+        ) : healthRepairEntryMode(runDate ?? null) === "provider" ? (
           <StaleTrackResolver
             tracks={data.tracks as StaleTrack[]}
             thumbOverrides={thumbByIsrc}
-            runDate={runDate}
+            runDate={runDate ?? ""}
           />
+        ) : runDate ? (
+          <>
+            <div className="mb-2 text-[11px] opacity-70">Provider lookups are available for today&apos;s UTC snapshot only. Enter a manual correction only with a verified historical count.</div>
+            <TrackSection label="Tracks with stale streams" count={data.tracks.length}>
+              {(data.tracks as StaleTrack[]).map((t) => (
+                <TrackListItem key={t.isrc} track={t} thumbOverrides={thumbByIsrc} dense className="rounded-md px-2 py-1.5" actions={<QuickOverrideButton isrc={t.isrc.trim().toUpperCase()} date={runDate} />} />
+              ))}
+            </TrackSection>
+          </>
         ) : (
           <TrackSection
             label="Tracks with stale streams"

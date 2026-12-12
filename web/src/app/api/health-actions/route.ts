@@ -5,7 +5,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, readJsonBodyOptional, requireAdmin } from "@/lib/api/server";
 import { recomputeTotalsFrom, saveStreamOverrides } from "@/lib/overrides/saveStreamOverrides";
-import { healthWarningsCacheTag, isTodayUtc, filterActionableIsrcs } from "@/lib/health/repairRules";
+import { healthRepairCacheTags, isTodayUtc, filterActionableIsrcs } from "@/lib/health/repairRules";
 import { recomputeActiveWarningSnapshot } from "@/lib/health/activeWarnings";
 
 export const runtime = "nodejs";
@@ -26,8 +26,7 @@ export async function POST(request: NextRequest) {
     const recomputeError = await recomputeTotalsFrom(supabaseService(), date);
     if (!recomputeError) {
       await recomputeActiveWarningSnapshot(date);
-      revalidateTag("health");
-      revalidateTag(healthWarningsCacheTag(date), "max");
+      for (const tag of healthRepairCacheTags(date)) revalidateTag(tag, "max");
     }
     return apiJsonOk({ ok: true as const, action, date, recomputeError });
   }
@@ -103,8 +102,7 @@ export async function POST(request: NextRequest) {
       },
     ], { recompute: true, keepExisting: true });
     await recomputeActiveWarningSnapshot(date);
-    revalidateTag("health");
-    revalidateTag(healthWarningsCacheTag(date), "max");
+    for (const tag of healthRepairCacheTags(date)) revalidateTag(tag, "max");
 
     return apiJsonOk({
       ok: true as const,
@@ -196,8 +194,7 @@ export async function POST(request: NextRequest) {
 
     const saved = await saveStreamOverrides(svc, date, rows, { recompute: true, keepExisting: true });
     await recomputeActiveWarningSnapshot(date);
-    revalidateTag("health");
-    revalidateTag(healthWarningsCacheTag(date), "max");
+    for (const tag of healthRepairCacheTags(date)) revalidateTag(tag, "max");
 
     return apiJsonOk({
       ok: true as const,

@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { filterActionableIsrcs, hasUnverifiedWarningMembers, healthWarningsCacheTag, isTodayUtc, parseProviderCount, repairSavedMessage, unresolvedWarningTracks } from "./repairRules";
+import { filterActionableIsrcs, hasUnverifiedWarningMembers, healthRepairCacheTags, healthRepairEntryMode, isTodayUtc, parseProviderCount, repairSavedMessage, unresolvedWarningTracks } from "./repairRules";
 
 describe("Health repair safeguards", () => {
   it("only allows provider repairs for today's UTC snapshot", () => {
     expect(isTodayUtc("2026-12-12", new Date("2026-12-12T23:59:00Z"))).toBe(true);
     expect(isTodayUtc("2026-12-11", new Date("2026-12-12T00:01:00Z"))).toBe(false);
+  });
+
+  it("routes historical warning repairs to manual entry and limits provider lookup to today", () => {
+    const now = new Date("2026-12-12T12:00:00Z");
+    expect(healthRepairEntryMode("2026-12-11", now)).toBe("manual");
+    expect(healthRepairEntryMode("2026-12-12", now)).toBe("provider");
+    expect(healthRepairEntryMode(null, now)).toBe("read_only");
   });
 
   it("intersects saved selections with the current warning tracks", () => {
@@ -38,7 +45,7 @@ describe("Health repair safeguards", () => {
     expect(repairSavedMessage("timeout", 0)).toBe("Saved, but totals were not updated");
   });
 
-  it("uses the same date-scoped tag for warning refreshes", () => {
-    expect(healthWarningsCacheTag("2026-12-12")).toBe("health-warnings-2026-12-12");
+  it("invalidates the active snapshot and the displayed warning page for a repaired date", () => {
+    expect(healthRepairCacheTags("2026-12-12")).toEqual(["health", "health-warnings-2026-12-12"]);
   });
 });
