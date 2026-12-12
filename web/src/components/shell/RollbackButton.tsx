@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { useRollback } from "@/components/rollback/RollbackContext";
 
 import { formatDisplayDate } from "@/lib/format";
+import { monthCursor, shiftMonthCursor } from "@/lib/date";
 function parseYmd(ymd: string): Date {
   const [y, m, d] = ymd.split("-").map(Number);
   return new Date(y, (m ?? 1) - 1, d ?? 1);
@@ -121,15 +122,13 @@ export function RollbackButton({
 
   function goToPrevMonth() {
     if (!displayMonth) return;
-    const prev = new Date(displayMonth);
-    prev.setMonth(prev.getMonth() - 1);
+    const prev = shiftMonthCursor(displayMonth, -1);
     setDisplayMonth(prev);
   }
 
   function goToNextMonth() {
     if (!displayMonth || !canGoNext) return;
-    const next = new Date(displayMonth);
-    next.setMonth(next.getMonth() + 1);
+    const next = shiftMonthCursor(displayMonth, 1);
     setDisplayMonth(next);
   }
 
@@ -140,7 +139,7 @@ export function RollbackButton({
         type="button"
         onClick={() => {
           if (!isOpen) {
-            setDisplayMonth(selected ?? maxDate);
+            setDisplayMonth(monthCursor(selected ?? maxDate));
           }
           setIsOpen((v) => !v);
         }}

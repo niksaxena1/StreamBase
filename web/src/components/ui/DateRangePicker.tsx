@@ -7,7 +7,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { createPortal } from "react-dom";
 import { DayPicker, type DateRange } from "react-day-picker";
 import { DateInput } from "@/components/ui/DateInput";
-import { parseYmd, formatYmd, formatDisplay } from "@/lib/date";
+import { parseYmd, formatYmd, formatDisplay, monthCursor, previousMonthRange, shiftMonthCursor } from "@/lib/date";
 
 function utcMsFromYmd(ymd: string): number {
   const [y, m, d] = ymd.split("-").map((n) => Number(n));
@@ -264,10 +264,9 @@ const DateRangePickerInner = forwardRef<DateRangePickerHandle, {
         from.setDate(1);
         break;
       case "lastMonth": {
-        const d = new Date(to);
-        d.setDate(1);
-        d.setMonth(d.getMonth() - 1);
-        from.setFullYear(d.getFullYear(), d.getMonth(), 1);
+        const previous = previousMonthRange(to);
+        from.setTime(previous.from.getTime());
+        to.setTime(previous.to.getTime());
         break;
       }
       default:
@@ -285,7 +284,7 @@ const DateRangePickerInner = forwardRef<DateRangePickerHandle, {
     const r = getPresetRange(name);
     setRange(r);
     // Navigate to show the range
-    setDisplayMonth(new Date(r.from.getFullYear(), r.from.getMonth(), 1));
+    setDisplayMonth(monthCursor(r.from));
   }
 
   function checkPreset() {
@@ -321,8 +320,7 @@ const DateRangePickerInner = forwardRef<DateRangePickerHandle, {
   // Navigation handlers
   function goToPrevMonth() {
     if (!displayMonth) return;
-    const prev = new Date(displayMonth);
-    prev.setMonth(prev.getMonth() - 1);
+    const prev = shiftMonthCursor(displayMonth, -1);
     if (prev >= new Date(minDate.getFullYear(), minDate.getMonth(), 1)) {
       setDisplayMonth(prev);
     }
@@ -330,8 +328,7 @@ const DateRangePickerInner = forwardRef<DateRangePickerHandle, {
 
   function goToNextMonth() {
     if (!displayMonth) return;
-    const next = new Date(displayMonth);
-    next.setMonth(next.getMonth() + 1);
+    const next = shiftMonthCursor(displayMonth, 1);
     // For 2-month view, the right month is displayMonth + 1
     const rightMonth = isSmallScreen ? next : new Date(next.getFullYear(), next.getMonth() + 1, 1);
     if (rightMonth <= new Date(maxDate.getFullYear(), maxDate.getMonth() + 1, 1)) {

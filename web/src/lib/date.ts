@@ -16,3 +16,17 @@ export function formatDisplay(date: Date): string {
   const y = date.getFullYear();
   return `${d} ${m} ${y}`;
 }
+
+export function monthCursor(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+
+export function shiftMonthCursor(date: Date, months: number): Date {
+  return new Date(date.getFullYear(), date.getMonth() + months, 1);
+}
+
+export function previousMonthRange(anchor: Date): { from: Date; to: Date } {
+  const currentMonth = monthCursor(anchor);
+  const from = shiftMonthCursor(currentMonth, -1);
+  return { from, to: new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 0) };
+}

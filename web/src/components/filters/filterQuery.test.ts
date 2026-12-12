@@ -1,10 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   filterTracksClientSide,
   filterArtistsClientSide,
   filterPlaylistsClientSide,
   aggregateTracksToArtistData,
   filterDatesClientSide,
+  filterNetworkArtistsClientSide,
   hasActiveConditions,
   countActiveConditions,
 } from "./filterQuery";
@@ -232,6 +233,76 @@ describe("filterTracksClientSide", () => {
     expect(results).toHaveLength(2);
     const names = [...results.map((r) => r.name)].sort();
     expect(names).toEqual(["Big Hit", "Collab Track"]);
+  });
+
+  it("does not let an unfinished OR condition match every track", () => {
+    const filter = makeFilter({ groups: [makeGroup([
+      makeCond({ id: "isrc", field: "isrc", operator: "eq", value: sampleTracks[0].isrc }),
+      makeCond({ id: "draft", field: "track_name", operator: "contains", value: null }),
+    ], "OR")] });
+    expect(filterTracksClientSide(sampleTracks, filter).map((track) => track.isrc)).toEqual([sampleTracks[0].isrc]);
+  });
+
+  it("ignores empty groups joined with OR when a real condition exists", () => {
+    const filter = makeFilter({ groupJoinLogic: "OR", groups: [
+      makeGroup([makeCond({ field: "isrc", operator: "eq", value: sampleTracks[0].isrc })]),
+      makeGroup([makeCond({ field: "track_name", operator: "contains", value: "" })]),
+    ] });
+    expect(filterTracksClientSide(sampleTracks, filter).map((track) => track.isrc)).toEqual([sampleTracks[0].isrc]);
+  });
+
+  it("matches current playlist membership including Catalog releases", () => {
+    const filter = makeFilter({ groups: [makeGroup([makeCond({ field: "in_any_playlist", operator: "eq", value: "true" })])] });
+    const tracks = [{ ...sampleTracks[0], playlist_keys: ["releases"] }, { ...sampleTracks[1], playlist_keys: [] }];
+    expect(filterTracksClientSide(tracks, filter).map((track) => track.isrc)).toEqual([sampleTracks[0].isrc]);
+  });
+
+  it("matches competitor tracks by their preserved label key", () => {
+    const filter = makeFilter({ groups: [makeGroup([makeCond({ field: "competitor", operator: "in", value: ["soave"] })])] });
+    const tracks = [
+      { ...sampleTracks[0], _competitor_label_key: "soave", _competitor_label_name: "Soave" },
+      { ...sampleTracks[1], _competitor_label_key: "other", _competitor_label_name: "Other" },
+    ];
+    expect(filterTracksClientSide(tracks, filter).map((track) => track.isrc)).toEqual([sampleTracks[0].isrc]);
+  });
+
+  it("evaluates each playlist containment condition against its own membership answer", () => {
+    const filter = makeFilter({
+      entityType: "playlists",
+      groups: [makeGroup([
+        makeCond({ id: "has-x", field: "contains_track", operator: "in", value: ["X"] }),
+        makeCond({ id: "not-y", field: "contains_track", operator: "not_in", value: ["Y"] }),
+      ])],
+    });
+    const rows = samplePlaylists.map((playlist) => ({
+      ...playlist,
+      _contains_matches: { "has-x": playlist.playlist_key === "releases", "not-y": playlist.playlist_key !== "releases" },
+    }));
+    expect(filterPlaylistsClientSide(rows, filter).map((playlist) => playlist.playlist_key)).toEqual(["releases"]);
+  });
+
+  it("supports collector and collaborator membership multiselects", () => {
+    const collectorFilter = makeFilter({ groups: [makeGroup([makeCond({ field: "collector", operator: "in", value: ["TG"] })])] });
+    expect(filterTracksClientSide([{ ...sampleTracks[0], _collectors: ["TG"] }], collectorFilter)).toHaveLength(1);
+    const graphFilter = makeFilter({ entityType: "network_artists", groups: [makeGroup([makeCond({ field: "collab_partner", operator: "not_in", value: ["B"] })])] });
+    const ids = filterNetworkArtistsClientSide(graphFilter, [{ id: "A", name: "A", track_count: 1 }], [{ source: "A", target: "B" }]);
+    expect(ids).toEqual(new Set());
+    const withoutPartner = filterNetworkArtistsClientSide(graphFilter, [{ id: "A", name: "A", track_count: 1 }], []);
+    expect(withoutPartner).toEqual(new Set(["A"]));
+  });
+
+  it("uses calendar days for release age and bounds last-N-days to today", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 2, 9, 12));
+    try {
+      const ageFilter = makeFilter({ groups: [makeGroup([makeCond({ field: "days_since_release", operator: "eq", value: 1 })])] });
+      expect(filterTracksClientSide([{ ...sampleTracks[0], release_date: "2026-03-08" }], ageFilter)).toHaveLength(1);
+      const recentFilter = makeFilter({ groups: [makeGroup([makeCond({ field: "release_date", operator: "last_n_days", value: 1 })])] });
+      const recent = ["2026-03-08", "2026-03-09", "2026-03-10"].map((release_date, i) => ({ ...sampleTracks[i], release_date }));
+      expect(filterTracksClientSide(recent, recentFilter).map((track) => track.release_date)).toEqual(["2026-03-09"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("ignores disabled conditions", () => {
