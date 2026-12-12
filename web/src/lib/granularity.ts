@@ -39,6 +39,41 @@ function dateToBucketKey(dateStr: string, granularity: Granularity): string {
   }
 }
 
+function bucketDateBounds(key: string, granularity: Granularity): { start: string; end: string } {
+  if (granularity === "weekly") {
+    const match = /^(\d{4})-W(\d{2})$/.exec(key);
+    if (match) {
+      const year = Number(match[1]);
+      const week = Number(match[2]);
+      const jan4 = new Date(Date.UTC(year, 0, 4));
+      const monday = new Date(Date.UTC(year, 0, 4 - ((jan4.getUTCDay() + 6) % 7) + (week - 1) * 7));
+      return {
+        start: monday.toISOString().slice(0, 10),
+        end: new Date(monday.getTime() + 6 * 86400000).toISOString().slice(0, 10),
+      };
+    }
+  }
+  if (granularity === "monthly") {
+    const [year, month] = key.split("-").map(Number);
+    return { start: `${key}-01`, end: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10) };
+  }
+  if (granularity === "quarterly") {
+    const match = /^Q([1-4]) (\d{4})$/.exec(key);
+    if (match) {
+      const month = (Number(match[1]) - 1) * 3;
+      const year = Number(match[2]);
+      return {
+        start: new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10),
+        end: new Date(Date.UTC(year, month + 3, 0)).toISOString().slice(0, 10),
+      };
+    }
+  }
+  if (granularity === "yearly" && /^\d{4}$/.test(key)) {
+    return { start: `${key}-01-01`, end: `${key}-12-31` };
+  }
+  return { start: key, end: key };
+}
+
 // ---------------------------------------------------------------------------
 // Generic sum-per-bucket aggregator (used by both daily-series and chart-point
 // shapes so we don't duplicate the bucket logic).
@@ -48,11 +83,11 @@ function aggregateSumByBucket<T extends { date: string }>(
   data: T[],
   granularity: Granularity,
   getValue: (item: T) => number | null,
-  buildResult: (key: string, sum: number | null, isPartial: boolean, bucketDays: number) => T,
+  buildResult: (key: string, sum: number | null, isPartial: boolean, bucketDays: number, measuredDays: number) => T,
 ): T[] {
   if (!data.length) return [];
 
-  const bucketMap = new Map<string, { sum: number; count: number }>();
+  const bucketMap = new Map<string, { sum: number; count: number; firstDate: string; lastDate: string }>();
   const bucketOrder: string[] = [];
   const bucketDateCounts = new Map<string, number>();
 
@@ -61,46 +96,33 @@ function aggregateSumByBucket<T extends { date: string }>(
     const v = getValue(point);
     const existing = bucketMap.get(key);
     if (existing) {
+      existing.firstDate = point.date < existing.firstDate ? point.date : existing.firstDate;
+      existing.lastDate = point.date > existing.lastDate ? point.date : existing.lastDate;
       if (v != null) {
         existing.sum += v;
         existing.count++;
       }
     } else {
-      bucketMap.set(key, { sum: v ?? 0, count: v != null ? 1 : 0 });
+      bucketMap.set(key, { sum: v ?? 0, count: v != null ? 1 : 0, firstDate: point.date, lastDate: point.date });
       bucketOrder.push(key);
     }
     bucketDateCounts.set(key, (bucketDateCounts.get(key) ?? 0) + 1);
   }
 
-  const expectedDays = expectedDaysInBucket(granularity);
-
-  return bucketOrder.map((key, idx) => {
+  return bucketOrder.map((key) => {
     const bucket = bucketMap.get(key)!;
     const daysPresent = bucketDateCounts.get(key) ?? 0;
-    const partial = idx === 0 && daysPresent < expectedDays;
+    const bounds = bucketDateBounds(key, granularity);
+    const partial = bucket.firstDate > bounds.start || bucket.lastDate < bounds.end;
 
     return buildResult(
       key,
       bucket.count > 0 ? bucket.sum : null,
       partial,
       daysPresent,
+      bucket.count,
     );
   });
-}
-
-function expectedDaysInBucket(granularity: Granularity): number {
-  switch (granularity) {
-    case "weekly":
-      return 7;
-    case "monthly":
-      return 28;
-    case "quarterly":
-      return 89;
-    case "yearly":
-      return 365;
-    default:
-      return 1;
-  }
 }
 
 /**
@@ -111,8 +133,10 @@ function addGrowthPct<T>(items: T[], getValue: (item: T) => number | null): (T &
   return items.map((item, idx) => {
     const cur = getValue(item);
     const prev = idx < items.length - 1 ? getValue(items[idx + 1]) : null;
+    const currentPartial = Boolean((item as T & { _isPartial?: boolean })._isPartial);
+    const previousPartial = idx < items.length - 1 && Boolean((items[idx + 1] as T & { _isPartial?: boolean })._isPartial);
     let pct: number | null = null;
-    if (cur != null && prev != null && prev !== 0) {
+    if (!currentPartial && !previousPartial && cur != null && prev != null && prev !== 0) {
       pct = ((cur - prev) / Math.abs(prev)) * 100;
     }
     return { ...item, _growthPct: pct };
@@ -131,27 +155,31 @@ export function aggregateCumulativeSeries(
   if (granularity === "daily") return data;
   if (!data.length) return [];
 
-  const bucketMap = new Map<string, { date: string; value: number }>();
+  const bucketMap = new Map<string, { date: string; value: number; firstDate: string; lastDate: string }>();
   const bucketOrder: string[] = [];
   const bucketDateCounts = new Map<string, number>();
 
   for (const point of data) {
     const key = dateToBucketKey(point.date, granularity);
     if (!bucketMap.has(key)) {
-      bucketMap.set(key, { date: key, value: point.value });
+      bucketMap.set(key, { date: key, value: point.value, firstDate: point.date, lastDate: point.date });
       bucketOrder.push(key);
+    } else {
+      const entry = bucketMap.get(key)!;
+      entry.firstDate = point.date < entry.firstDate ? point.date : entry.firstDate;
+      entry.lastDate = point.date > entry.lastDate ? point.date : entry.lastDate;
     }
     bucketDateCounts.set(key, (bucketDateCounts.get(key) ?? 0) + 1);
   }
 
-  const expected = expectedDaysInBucket(granularity);
-
-  return bucketOrder.map((key, idx) => {
+  return bucketOrder.map((key) => {
     const entry = bucketMap.get(key)!;
     const daysPresent = bucketDateCounts.get(key) ?? 0;
+    const bounds = bucketDateBounds(key, granularity);
     return {
-      ...entry,
-      _isPartial: idx === 0 && daysPresent < expected,
+      date: entry.date,
+      value: entry.value,
+      _isPartial: entry.firstDate > bounds.start || entry.lastDate < bounds.end,
       _bucketDays: daysPresent,
     };
   });
@@ -165,19 +193,20 @@ export function aggregateCumulativeSeries(
 export function aggregateDailySeries(
   data: Array<{ date: string; daily: number | null; ma7?: number | null }>,
   granularity: Granularity,
-): Array<{ date: string; daily: number | null; ma7?: number | null; daily_avg?: number | null; _isPartial?: boolean; _bucketDays?: number; _growthPct?: number | null }> {
+): Array<{ date: string; daily: number | null; ma7?: number | null; daily_avg?: number | null; _isPartial?: boolean; _bucketDays?: number; _measuredDays?: number; _growthPct?: number | null }> {
   if (granularity === "daily") return data;
 
   const results = aggregateSumByBucket(
     data,
     granularity,
     (item) => item.daily,
-    (key, sum, partial, bucketDays) => ({
+    (key, sum, partial, bucketDays, measuredDays) => ({
       date: key,
       daily: sum,
-      daily_avg: sum != null && bucketDays > 0 ? Math.round(sum / bucketDays) : null,
+      daily_avg: sum != null && measuredDays > 0 ? Math.round(sum / measuredDays) : null,
       ...(partial ? { _isPartial: true } : {}),
       _bucketDays: bucketDays,
+      _measuredDays: measuredDays,
     }),
   );
 
@@ -192,19 +221,20 @@ export function aggregateDailySeries(
 export function aggregateChartPoints(
   data: Array<{ date: string; value: number | null; ma7?: number | null }>,
   granularity: Granularity,
-): Array<{ date: string; value: number | null; ma7?: number | null; daily_avg?: number | null; _isPartial?: boolean; _bucketDays?: number; _growthPct?: number | null }> {
+): Array<{ date: string; value: number | null; ma7?: number | null; daily_avg?: number | null; _isPartial?: boolean; _bucketDays?: number; _measuredDays?: number; _growthPct?: number | null }> {
   if (granularity === "daily") return data;
 
   const results = aggregateSumByBucket(
     data,
     granularity,
     (item) => item.value,
-    (key, sum, partial, bucketDays) => ({
+    (key, sum, partial, bucketDays, measuredDays) => ({
       date: key,
       value: sum,
-      daily_avg: sum != null && bucketDays > 0 ? Math.round(sum / bucketDays) : null,
+      daily_avg: sum != null && measuredDays > 0 ? Math.round(sum / measuredDays) : null,
       ...(partial ? { _isPartial: true } : {}),
       _bucketDays: bucketDays,
+      _measuredDays: measuredDays,
     }),
   );
 

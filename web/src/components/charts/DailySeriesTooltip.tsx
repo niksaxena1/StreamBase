@@ -14,7 +14,13 @@ import { formatYoyPercent } from "@/components/charts/yoyCompare";
 export function formatBucketValue(value: number, isAverage: boolean, fmt: (n: number) => string): string {
   if (!isAverage) return fmt(value);
   const precise = fmt(value);
-  return /[$€£]/.test(precise) ? precise : fmt(Math.round(value));
+  return /[$€£]|AED\s/i.test(precise) ? precise : fmt(Math.round(value));
+}
+
+export function tooltipGrowthPercent(value: unknown): number | null {
+  if (value == null) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 function formatFollowerDeltaDisplay(value: number, isBaseline?: boolean) {
@@ -115,7 +121,7 @@ export function DailySeriesTooltip({
   const mainValueFormatted = mainValueNum == null ? null : formatBucketValue(mainValueNum, Boolean((mainValue?.payload as Record<string, unknown> | undefined)?._isAverage), fmtValue);
   const maEntry = sorted.find((e) => String(e?.dataKey ?? "") === "ma7");
   const ma7Num = maEntry ? toNum(maEntry.value) : null;
-  const ma7ValueFormatted = ma7Num == null ? null : fmtValue(Math.round(ma7Num));
+  const ma7ValueFormatted = ma7Num == null ? null : formatBucketValue(ma7Num, true, fmtValue);
   const overrideItems = extractOverrideItemsFromRechartsPayload(safePayload);
   const weekendDipPct = extractWeekendDipFromRechartsPayload(safePayload);
   const followerMetrics = followerMetricsFromPayload(sorted[0]?.payload as Record<string, unknown> | undefined);
@@ -244,7 +250,7 @@ export function DailySeriesTooltip({
             const value = isMA
               ? raw == null
                 ? "—"
-                : fmtValue(Math.round(raw))
+                : formatBucketValue(raw, true, fmtValue)
               : raw == null
                 ? "—"
                 : formatBucketValue(raw, Boolean(entry?.payload?._isAverage), fmtValue);
@@ -252,9 +258,10 @@ export function DailySeriesTooltip({
             const valueColor = isDark ? chartColor : "var(--sb-text)";
 
             const bucketDays = Number(entry?.payload?._bucketDays);
-            const showAvg = !isMA && !isCumulative && raw != null && bucketDays > 1;
-            const growthPct = !isMA && !isCumulative ? Number(entry?.payload?._growthPct) : NaN;
-            const hasGrowth = Number.isFinite(growthPct);
+            const measuredDays = Number(entry?.payload?._measuredDays ?? bucketDays);
+            const showAvg = !isMA && !isCumulative && raw != null && !entry?.payload?._isAverage && measuredDays > 1;
+            const growthPct = !isMA && !isCumulative ? tooltipGrowthPercent(entry?.payload?._growthPct) : null;
+            const hasGrowth = growthPct != null;
 
             return (
               <div key={index} className="text-xs">
@@ -274,7 +281,7 @@ export function DailySeriesTooltip({
                 </span>
                 {showAvg && (
                   <div className="text-[10px]" style={{ color: "var(--sb-muted)" }}>
-                    avg: {fmtValue(Math.round(raw / bucketDays))}/day
+                    avg: {formatBucketValue(raw / measuredDays, true, fmtValue)}/day
                   </div>
                 )}
               </div>
@@ -317,7 +324,7 @@ export function DailySeriesTooltip({
           return (
             <div className="mt-1 space-y-0.5 text-[10px]" style={{ color: "var(--sb-muted)" }}>
               {p?._isAverage ? (
-                <div>avg per day{Number.isFinite(total) ? ` · total ${fmtValue(Math.round(total))}` : ""}</div>
+                <div>avg per day{Number.isFinite(total) ? ` · total ${fmtValue(total)}` : ""}</div>
               ) : (
                 <div>{kind === "weekly" ? "week" : "month"}-end value</div>
               )}

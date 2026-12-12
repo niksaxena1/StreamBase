@@ -5,7 +5,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 
 import { useThemeColors } from "@/components/charts/useThemeColors";
 import { isApiSuccess, type ApiResponse } from "@/lib/api";
-import { buildHistorySeries, type HistoryChartPoint, type HistoryPoint } from "@/lib/charts/chartsModel";
+import { buildHistorySeries, chartHistoryApiUrl, type HistoryChartPoint, type HistoryPoint } from "@/lib/charts/chartsModel";
 
 const historyCache = new Map<string, HistoryPoint[]>();
 
@@ -20,14 +20,14 @@ export function ChartPositionHistory({
   endDate: string;
 }) {
   const colors = useThemeColors();
-  const key = `${source}:${sourceTrackId}`;
+  const key = `${source}:${sourceTrackId}:${endDate}`;
   const [points, setPoints] = useState<HistoryPoint[] | null>(historyCache.get(key) ?? null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (historyCache.has(key)) return;
     let cancelled = false;
-    fetch(`/api/charts/history?source=${encodeURIComponent(source)}&id=${sourceTrackId}&days=90`)
+    fetch(chartHistoryApiUrl(source, sourceTrackId, endDate))
       .then((r) => r.json() as Promise<ApiResponse<HistoryPoint[]>>)
       .then((res) => {
         if (cancelled) return;
@@ -44,7 +44,7 @@ export function ChartPositionHistory({
     return () => {
       cancelled = true;
     };
-  }, [key, source, sourceTrackId]);
+  }, [key, source, sourceTrackId, endDate]);
 
   if (failed) {
     return (

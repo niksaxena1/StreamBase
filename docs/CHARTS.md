@@ -48,6 +48,10 @@ own-catalog or competitor access).
 | `charts.chart_movement(chart_key, date, compare_days)` | Entries with previous position, change, new/re-entry flags, days on chart, peak |
 | `charts.chart_dropouts(chart_key, date, compare_days)` | Tracks on the comparison snapshot that left the chart |
 | `charts.track_chart_history(chart_key, source, id, days)` | Daily positions for one track (gaps = off chart) |
+| `charts.track_chart_history_until(chart_key, source, id, days, end_date)` | Daily positions anchored to a selected historical snapshot (gaps = off chart) |
+
+Expanded history uses the selected snapshot date as its end boundary, so historical rows remain
+inspectable regardless of today's date.
 
 `is_new` / `is_reentry` stay false and `compare_date` is null until a snapshot at least
 `compare_days` older exists; the page then shows a banner instead of movement.

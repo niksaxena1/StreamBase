@@ -6,6 +6,7 @@ import {
   parseDailyBucketsText,
   formatMilestoneForInput,
   formatMilestoneHeaderLabel,
+  homeChartSeriesForDisplay,
   dailyStreamValuesForDataset,
   rollSum,
 } from "./homeUtils";
@@ -151,6 +152,24 @@ describe("formatMilestoneHeaderLabel", () => {
     // 1,000,000 streams * $0.003 = $3,000
     const result = formatMilestoneHeaderLabel(1_000_000, "revenue", 0.003);
     expect(result).toMatch(/\$3/);
+  });
+  it("prefills revenue milestone editing with the stored stream threshold", () => {
+    expect(formatMilestoneForInput(100_000)).toBe("100k");
+    expect(parseMilestonesText(formatMilestoneForInput(100_000), { mode: "revenue", payoutPerStreamUsd: 0.002 })).toMatchObject({ milestones: [100_000], error: null });
+  });
+});
+
+describe("home archived chart data", () => {
+  it("keeps daily rows for archived adaptive charts while regular charts aggregate", () => {
+    const daily = [
+      { date: "2026-10-04", value: 10 },
+      { date: "2026-10-03", value: 10 },
+    ];
+    const total = daily.map((row) => ({ ...row, value: row.value + 100 }));
+    const archived = homeChartSeriesForDisplay(daily, total, "weekly", true);
+    expect(archived.daily.map((row) => row.date)).toEqual(["2026-10-04", "2026-10-03"]);
+    expect(archived.total.map((row) => row.date)).toEqual(["2026-10-04", "2026-10-03"]);
+    expect(homeChartSeriesForDisplay(daily, total, "weekly", false).daily).toHaveLength(1);
   });
 });
 

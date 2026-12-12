@@ -179,6 +179,10 @@ export function movementBannerText(compareDays: number): string {
 export type HistoryPoint = { snapshot_date: string; position: number };
 export type HistoryChartPoint = { date: string; position: number | null };
 
+export function chartHistoryApiUrl(source: string, sourceTrackId: number, endDate: string, days = 90): string {
+  return `/api/charts/history?source=${encodeURIComponent(source)}&id=${sourceTrackId}&days=${days}&end_date=${encodeURIComponent(endDate)}`;
+}
+
 /** Daily series covering [today-days+1, today] with null (gap) for days the track was off the chart. */
 export function buildHistorySeries(
   points: HistoryPoint[],
