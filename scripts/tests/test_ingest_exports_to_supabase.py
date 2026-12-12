@@ -1,4 +1,6 @@
 import csv
+import os
+import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -163,12 +165,48 @@ def test_atomic_export_reconciler_retracts_day_changes_and_preserves_later_membe
     body = sql.split("AS $fn$", 1)[1].split("$fn$;", 1)[0]
 
     assert "PERFORM pg_advisory_xact_lock(hashtext('streambase:own-export'))" in body
-    assert "SELECT min(r.run_date) INTO v_next" in body
+    assert "INTO v_historical" in body
     assert "FOR UPDATE" in body
     assert "IF v_member.valid_from = p_date THEN" in body
     assert "DELETE FROM public.playlist_memberships WHERE id = v_member.id" in body
     assert "UPDATE public.playlist_memberships SET valid_to = p_date - 1" in body
     assert "VALUES (v_playlist.key, v_member.isrc, v_resume, v_member.valid_to)" in body
+
+
+@pytest.mark.skipif(not os.environ.get("STREAMBASE_TEST_PG_PORT"), reason="Requires a migrated disposable PostgreSQL")
+def test_atomic_replay_preserves_days_between_legacy_exports():
+    sql = """
+    BEGIN;
+    INSERT INTO public.playlists (playlist_key, display_name, is_catalog)
+      VALUES ('test_replay_gap', 'Replay test', false), ('test_replay_omitted', 'Omitted test', false);
+    INSERT INTO public.tracks (isrc) VALUES ('ZZZZA2600001'), ('ZZZZA2600002');
+    INSERT INTO public.ingestion_runs (run_date, status) VALUES (current_date + 10, 'success'),
+      (current_date + 12, 'success');
+    INSERT INTO public.raw_exports (run_id, playlist_key)
+      SELECT id, 'test_replay_gap' FROM public.ingestion_runs WHERE run_date IN (current_date + 10, current_date + 12);
+    INSERT INTO public.raw_exports (run_id, playlist_key)
+      SELECT id, 'test_replay_omitted' FROM public.ingestion_runs WHERE run_date = current_date + 10;
+    INSERT INTO public.playlist_daily_stats (date, playlist_key, track_count, source_run_id)
+      SELECT run_date, 'test_replay_gap', 1, id FROM public.ingestion_runs WHERE run_date = current_date + 12;
+    INSERT INTO public.playlist_memberships (playlist_key, isrc, valid_from)
+      VALUES ('test_replay_gap', 'ZZZZA2600001', current_date + 9),
+             ('test_replay_omitted', 'ZZZZA2600001', current_date + 9);
+    SELECT public.spotibase_apply_own_export(current_date + 10,
+      (SELECT id FROM public.ingestion_runs WHERE run_date = current_date + 10),
+      '[]', '{"test_replay_gap": [], "test_replay_omitted": ["ZZZZA2600002"]}', '{}', '{}');
+    SELECT string_agg(playlist_key || ':' || isrc, ',' ORDER BY playlist_key, isrc)
+      FROM public.playlist_memberships
+     WHERE playlist_key IN ('test_replay_gap', 'test_replay_omitted')
+       AND current_date + 11 BETWEEN valid_from AND coalesce(valid_to, 'infinity');
+    ROLLBACK;
+    """
+    result = subprocess.run(
+        ["psql", "-X", "-qAt", "-h", "127.0.0.1", "-p", os.environ["STREAMBASE_TEST_PG_PORT"],
+         "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"],
+        input=sql, text=True, capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "test_replay_gap:ZZZZA2600001,test_replay_omitted:ZZZZA2600001"
 
 
 def test_own_ingest_uses_atomic_smoothing_and_stats_recompute_rpc(pipeline):
@@ -181,6 +219,29 @@ def test_own_ingest_uses_atomic_smoothing_and_stats_recompute_rpc(pipeline):
     assert OWN_SMOOTH_AND_RECOMPUTE in names
     assert "spotibase_smooth_catchups" not in names
     assert "spotibase_recompute_playlist_daily_stats_cascade" not in names
+
+
+def test_catchup_warning_write_failure_keeps_applied_own_ingest_successful(pipeline, monkeypatch):
+    pg, _, _, write = pipeline
+    write("releases", [(ISRC, 3100)])
+    rpc = pg.rpc
+    insert = pg.insert
+
+    def rpc_with_review(name, params=None):
+        if name == OWN_SMOOTH_AND_RECOMPUTE:
+            return [{"catchup_date": str(RUN_DATE), "status": "mass_guard", "applied": False}]
+        return rpc(name, params)
+
+    def insert_without_review(table, rows):
+        if any(row.get("code") == "catchup_needs_review" for row in rows):
+            raise RuntimeError("warning write unavailable")
+        return insert(table, rows)
+
+    monkeypatch.setattr(pg, "rpc", rpc_with_review)
+    monkeypatch.setattr(pg, "insert", insert_without_review)
+    ingest.main()
+    assert pg.run["status"] == "success"
+    assert pg.applications
 
 
 def test_atomic_smoothing_rpc_commits_recompute_with_the_override_transaction():

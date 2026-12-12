@@ -90,7 +90,7 @@ def run_catchup_smoothing(
             result["review_rows"].append(row)
 
     if result["review_rows"]:
-        _warn_needs_review(pg, run_date, run_id, universe, result["review_rows"], result)
+        _warn_needs_review(pg, run_date, run_id, universe, result["review_rows"])
     return result
 
 
@@ -100,7 +100,6 @@ def _warn_needs_review(
     run_id: Any,
     universe: str,
     review_rows: List[Dict[str, Any]],
-    result: Dict[str, Any],
 ) -> None:
     dates = ", ".join(str(r.get("catchup_date")) for r in review_rows)
     detail = "; ".join(
@@ -130,7 +129,6 @@ def _warn_needs_review(
             ],
         )
     except Exception as err:
-        result["error"] = str(err)
         print(f"WARN Could not record {NEEDS_REVIEW_CODE} ingestion warning: {err}")
 
 

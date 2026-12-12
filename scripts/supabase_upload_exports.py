@@ -1,8 +1,9 @@
 import argparse
 import os
 import time
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterable, Tuple
+from typing import Iterable, List, Tuple
 
 import requests
 
@@ -66,6 +67,39 @@ def upload_file(
     return False, f"transient_failure_after_retries:{last_err}"
 
 
+PRUNE_LOOKBACK_DAYS = 14
+
+
+def expired_day_folders(prefix: str, today: date, keep_days: int) -> List[str]:
+    """The `<prefix>/YYYY/MM/DD` folders that recently left the retention window (a daily run needs only these)."""
+    prefix = prefix.strip("/")
+    if not prefix or keep_days < 1:
+        raise ValueError("A prefix and a positive retention window are required")
+    return [
+        f"{prefix}/{today - timedelta(days=keep_days + offset):%Y/%m/%d}"
+        for offset in range(1, PRUNE_LOOKBACK_DAYS + 1)
+    ]
+
+
+def prune_old_exports(supabase_url: str, service_key: str, bucket: str, prefix: str, keep_days: int, today: date) -> int:
+    """Delete CSV copies older than keep_days under one prefix, so daily copies do not fill the storage quota."""
+    base = f"{supabase_url.rstrip('/')}/storage/v1/object"
+    headers = {"Authorization": f"Bearer {service_key}", "apikey": service_key}
+    deleted = 0
+    for folder in expired_day_folders(prefix, today, keep_days):
+        listing = requests.post(
+            f"{base}/list/{bucket}", headers=headers, json={"prefix": folder, "limit": 1000}, timeout=60
+        )
+        listing.raise_for_status()
+        keys = [f"{folder}/{row['name']}" for row in listing.json() if row["name"].lower().endswith(".csv")]
+        if not keys:
+            continue
+        resp = requests.delete(f"{base}/{bucket}", headers=headers, json={"prefixes": keys}, timeout=60)
+        resp.raise_for_status()
+        deleted += len(keys)
+    return deleted
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exports-dir", default="exports", help="Local exports directory (default: exports)")
@@ -78,6 +112,12 @@ def main():
         "--prefix",
         default=os.environ.get("SUPABASE_STORAGE_PREFIX") or "exports",
         help="Object key prefix inside the bucket (default: exports)",
+    )
+    ap.add_argument(
+        "--keep-days",
+        type=int,
+        default=0,
+        help="Delete copies under this prefix older than N days (default: 0, keep everything)",
     )
     args = ap.parse_args()
 
@@ -124,6 +164,15 @@ def main():
         raise SystemExit(f"Upload finished with failures: ok={ok_count}, failed={fail_count}")
 
     print(f"✅ Upload complete: ok={ok_count}, failed={fail_count}")
+
+    if args.keep_days > 0:
+        try:
+            removed = prune_old_exports(
+                supabase_url, service_key, bucket, prefix, args.keep_days, datetime.now(timezone.utc).date()
+            )
+            print(f"Removed {removed} copies older than {args.keep_days} days under {prefix}/")
+        except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
+            print(f"WARN Could not remove old export copies ({type(exc).__name__})")
 
 
 if __name__ == "__main__":

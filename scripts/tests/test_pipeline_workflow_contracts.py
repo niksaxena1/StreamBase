@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import sys
 
 import yaml
 
@@ -36,4 +38,30 @@ def test_competitor_watchdog_queries_unique_run_date_and_fails_closed_on_query_e
     assert 'STATUS=$(postgrest_field "$RUN_JSON" status missing)' in script
     assert 'if [ "$STATUS" = "query_error" ]; then' in script
     assert 'SUBJECT="[StreamBase] Competitor watchdog diagnostic failed for ${RUN_DATE}"' in script
+
+
+def test_competitor_replay_has_dependencies_and_a_live_storage_producer():
+    steps = _workflow("sot_competitor_daily_pipeline.yml")["jobs"]["sync_export"]["steps"]
+    by_name = {step.get("name"): step for step in steps}
+    dependencies = by_name["Install historical replay dependency"]
+    restore = by_name["Restore historical competitor exports"]
+    upload = by_name["Save live competitor exports for replay"]
+    assert steps.index(dependencies) < steps.index(restore)
+    assert set(dependencies["if"].split(" && ")) == set(restore["if"].split(" && "))
+    assert "requests==" in dependencies["run"]
+    assert upload["env"]["SUPABASE_STORAGE_PREFIX"] == restore["env"]["SUPABASE_STORAGE_PREFIX"]
+    assert "steps.export_dashboards.outcome == 'success'" in upload["if"]
+    assert steps.index(upload) > steps.index(by_name["Ingest competitor exports into Supabase"])
+    for label in ("Record sync/export started", "Record sync/export result"):
+        assert "historical != 'true'" in by_name[label]["if"]
+
+
+def test_watchdog_malformed_status_response_is_a_query_error():
+    workflow = _workflow("sot_competitor_ingestion_watchdog.yml")
+    script = next(step["run"] for step in workflow["jobs"]["check"]["steps"] if step.get("id") == "check")
+    parser = script.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    for body, expected in (("<html>bad gateway</html>", "query_error"), ("[]", "missing")):
+        result = subprocess.run([sys.executable, "-c", parser, body, "status", "missing"],
+                                check=True, capture_output=True, text=True)
+        assert result.stdout == expected + "\n"
 

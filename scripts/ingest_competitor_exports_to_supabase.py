@@ -132,6 +132,24 @@ def preserve_track_first_seen(track_rows: Dict[str, dict], existing_rows: List[d
             track["first_seen"] = previous
 
 
+def load_track_first_seen(pg: Postgrest, track_rows: Dict[str, dict], isrcs: List[str]):
+    # Large competitor playlists would produce request targets tens of KB long.
+    for offset in range(0, len(isrcs), 200):
+        batch = isrcs[offset:offset + 200]
+        isrc_filter = f"isrc=in.({','.join(batch)})"
+        existing = pg.select_all("tracks", "isrc,first_seen", isrc_filter, order="isrc.asc")
+        memberships = pg.select_all("playlist_memberships", "isrc,valid_from", isrc_filter, order="id.asc")
+        preserve_track_first_seen({isrc: track_rows[isrc] for isrc in batch}, existing, memberships)
+
+
+def reject_out_of_order_export(pg: Postgrest, run_date: date) -> None:
+    today = utc_today()
+    if run_date > today:
+        raise SystemExit("Competitor export date is in the future")
+    if run_date < today and pg.select("ingestion_runs", "run_date", f"run_date=gt.{run_date}&limit=1"):
+        raise SystemExit("Competitor export cannot change memberships after a newer ingestion attempt")
+
+
 def plan_membership_changes(active_rows: List[dict], today_isrcs: Set[str], run_date: date):
     """Split additions, ordinary closures, and additions retracted on the same day."""
     active_isrcs = {str(row["isrc"]) for row in active_rows}
@@ -371,6 +389,7 @@ def main():
     if only_playlist_keys:
         playlists = filter_playlists_by_keys(playlists, only_playlist_keys)
     pg = Postgrest(supabase_url, service_key, schema="competitor")
+    reject_out_of_order_export(pg, run_date)
 
     # health_config lives in the public schema, so the rate needs a public client.
     global STREAM_PAYOUT_USD
@@ -435,16 +454,9 @@ def main():
                 continue
             streams_by_isrc[isrc] = streams
 
-        if all_isrcs:
-            isrc_filter = f"isrc=in.({','.join(sorted(all_isrcs))})"
-            existing_track_rows = pg.select_all("tracks", "isrc,first_seen", isrc_filter)
-            membership_evidence = pg.select_all("playlist_memberships", "isrc,valid_from", isrc_filter)
-            preserve_track_first_seen(
-                {isrc: all_track_rows[isrc] for isrc in all_isrcs},
-                existing_track_rows,
-                membership_evidence,
-            )
-        pg.upsert("tracks", [all_track_rows[isrc] for isrc in sorted(all_isrcs)], on_conflict="isrc")
+        ordered_isrcs = sorted(all_isrcs)
+        load_track_first_seen(pg, all_track_rows, ordered_isrcs)
+        pg.upsert("tracks", [all_track_rows[isrc] for isrc in ordered_isrcs], on_conflict="isrc")
         upsert_daily_streams(
             pg,
             [
@@ -552,8 +564,10 @@ def main():
         for row in current_stats
         if str(row.get("source_run_id")) == str(run_id)
     }
-    if not has_complete_run_coverage(expected_playlist_keys, current_stats, run_id):
-        missing_keys = sorted(expected_playlist_keys - current_run_keys)
+    written_keys = {row["playlist_key"] for row in stats_rows}
+    missing_exports = (only_playlist_keys or expected_playlist_keys) - written_keys
+    if missing_exports or not has_complete_run_coverage(expected_playlist_keys, current_stats, run_id):
+        missing_keys = sorted(missing_exports | (expected_playlist_keys - current_run_keys))
         print(
             "WARN Skipping global competitor normalization for an incomplete run; "
             f"missing stats for: {', '.join(missing_keys)}"
@@ -563,6 +577,8 @@ def main():
             {"status": "failed", "finished_at": datetime.now(timezone.utc).isoformat()},
             f"id=eq.{run_id}",
         )
+        if only_playlist_keys and not missing_exports:
+            return
         raise SystemExit("Competitor day is incomplete; it remains retryable")
 
     normalize_competitor_analytics(pg, run_date, run_id=run_id)

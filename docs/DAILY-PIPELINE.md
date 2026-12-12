@@ -67,9 +67,13 @@ files and does a full run. Use `force_reingest` to export everything again for U
 today. Dry runs never restore or upload files.
 
 Historical own-catalog runs restore and validate the requested date's complete
-export set without using SpotOnTrack or uploading to Storage. Historical ingestion
-requires that no ingestion attempt exists on or after the requested date, since a
-replay can otherwise change newer playlist memberships.
+export set without using SpotOnTrack or uploading to Storage. The workflow allows
+retries of the requested date and blocks ingestion if a newer attempt exists.
+The own-catalog apply RPC preserves membership on every date after a historical
+replay, including gaps between snapshots. The workflow gate also protects later
+analytics that depend on the earlier snapshot. Competitor runs store live exports
+under `competitor-exports` for 45 days for replay, and the competitor importer rejects dates
+with newer ingestion attempts.
 
 ## Setup (owner, once)
 
@@ -127,7 +131,8 @@ The 16:17 UTC database dispatch and the optional PC task remain as fallbacks.
    today's `individual_tracks_stale` warning from the free providers in priority order: the Spotify web player first
    (`scripts/spotify_web_playcount.py`, the in-app play count, no key or quota; matched 120/120 stored cumulatives on
    2026-11-04; `STALE_FIX_WEB_PLAYER=false` turns it off, repo variable `PLAYCOUNT_QUERY_HASH` fixes a rotated query
-   hash), then Beat Analytics, Music Metrics, MusicAnalytics, CheckLeakedCC inside their daily/monthly caps. Every
+   hash), then Beat Analytics, Music Metrics, MusicAnalytics, CheckLeakedCC inside their daily/monthly caps.
+   Monthly reservations count the entire UTC calendar month, including calls already recorded for a later day. Every
    source goes through the same plausibility checks; a web-player error or reject falls through to the next provider.
 2. **Second look** (`SECOND_LOOK=true`, dispatched at 17:30 UTC) re-checks only tracks that are still stale (today's
    effective value not above yesterday's) and have no override. Notes carry `; second-look`. It sends no

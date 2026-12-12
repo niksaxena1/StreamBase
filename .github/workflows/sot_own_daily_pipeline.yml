@@ -127,7 +127,10 @@ jobs:
           else
             ARGS=()
             if [ "$FORCE" = "true" ]; then ARGS+=(--force); fi
-            HIT=$(python scripts/sot_ingestion_precheck.py --run-date "$RUN_DATE" "${ARGS[@]}")
+            if ! HIT=$(python scripts/sot_ingestion_precheck.py --run-date "$RUN_DATE" "${ARGS[@]}"); then
+              echo "::warning::Ingestion precheck unavailable. Continuing to export; ingestion checks again."
+              HIT="false"
+            fi
             if [ "$HIT" = "true" ]; then
               echo "Already ingested for $RUN_DATE. Skipping."
               SKIP="true"
@@ -462,6 +465,10 @@ jobs:
           STREAMBASE_REVALIDATE_URL: ${{ secrets.STREAMBASE_REVALIDATE_URL }}
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
         run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "Supabase credentials are unavailable. Skipping optional ingestion."
+            exit 0
+          fi
           if [ "$HISTORICAL" != "true" ] && [ "$RUN_DATE" != "$(date -u +%F)" ]; then
             echo "::error::UTC date changed before live ingestion for $RUN_DATE."
             exit 1

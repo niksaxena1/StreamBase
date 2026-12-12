@@ -483,12 +483,9 @@ def main():
                 print(f"❌ Row-count sanity check failed: rows={rows} < min_rows={pl.min_rows}")
             return bad
 
-        reauth_attempted = set()
-
         def download_with_login(pl: Playlist, out_path: Path) -> Tuple[bool, str]:
             ok, note = download_with_retries(page, pl, out_path)
-            if note == "logged_out" and pl.key not in reauth_attempted:
-                reauth_attempted.add(pl.key)
+            if note == "logged_out":
                 if ensure_logged_in(page, email=args.email, password=args.password):
                     if args.auth_debug:
                         print("🔐 Auth mode: login fallback (mid-run)")

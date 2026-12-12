@@ -70,18 +70,25 @@ def test_precheck_uses_explicit_force_but_rejects_failed_reads(monkeypatch, caps
     assert capsys.readouterr().out == "false\n"
 
 
-@pytest.mark.parametrize("rows", [[], [{"run_date": "2026-12-11"}], [{"run_date": "2026-12-12"}]])
-def test_historical_ingestion_requires_no_same_day_or_newer_attempt(monkeypatch, capsys, rows):
+@pytest.mark.parametrize("newer_run", [False, True])
+def test_historical_ingestion_can_retry_same_day_but_rejects_newer_attempt(monkeypatch, capsys, newer_run):
     monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "key")
     db = Mock()
-    db.select.return_value = rows
+    existing = ["2026-12-11"] + (["2026-12-12"] if newer_run else [])
+
+    def select(table, fields, filters):
+        assert (table, fields) == ("ingestion_runs", "run_date")
+        op, value = filters.split("&")[0].split("=", 1)[1].split(".", 1)
+        return [{"run_date": d} for d in existing if d > value or (op == "gte" and d == value)][:1]
+
+    db.select.side_effect = select
     monkeypatch.setattr(precheck, "Postgrest", Mock(return_value=db))
     monkeypatch.setattr("sys.argv", ["precheck", "--run-date", "2026-12-11", "--force", "--historical"])
-    if rows:
+    if newer_run:
         with pytest.raises(SystemExit, match="Historical ingestion is unsafe"):
             precheck.main()
     else:
         precheck.main()
         assert capsys.readouterr().out == "false\n"
-    db.select.assert_called_once_with("ingestion_runs", "run_date", "run_date=gte.2026-12-11&limit=1")
+    db.select.assert_called_once_with("ingestion_runs", "run_date", "run_date=gt.2026-12-11&limit=1")

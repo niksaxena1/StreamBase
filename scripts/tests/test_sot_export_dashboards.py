@@ -154,6 +154,26 @@ class ReuseExportTests(unittest.TestCase):
                 self.run_exports(td, skip_existing=False)
             self.assertEqual([call.args[1].key for call in download.call_args_list], ["good", "bad"])
 
+    def test_second_pass_can_reauthenticate_after_transient_login_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            attempts = []
+
+            def download(page, playlist, path):
+                attempts.append(playlist.key)
+                if playlist.key == "good" and attempts.count("good") < 3:
+                    return False, "logged_out"
+                path.write_text("isrc,name\nA,Track\n", encoding="utf-8")
+                return True, "downloaded"
+
+            with patch("scripts.sot_export_dashboards.sync_playwright"), patch(
+                "scripts.sot_export_dashboards.is_logged_out", return_value=False
+            ), patch("scripts.sot_export_dashboards.download_one", side_effect=download), patch(
+                "scripts.sot_export_dashboards.ensure_logged_in", side_effect=[False, True]
+            ) as login, patch("scripts.sot_export_dashboards.time.sleep"):
+                self.run_exports(td, skip_existing=False)
+            self.assertEqual(attempts, ["good", "bad", "good", "good"])
+            self.assertEqual(login.call_count, 2)
+
 
 class DatedExportTests(unittest.TestCase):
     def test_historical_validation_reads_only_requested_date_without_browser(self):

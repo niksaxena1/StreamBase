@@ -89,6 +89,29 @@ class RetryWorkflowTests(unittest.TestCase):
                     self.assertIn("sot_ingestion_precheck.py", calls)
                     self.assertNotIn("ingest_exports_to_supabase.py", calls)
 
+    def test_early_precheck_outage_keeps_export_eligible(self):
+        legacy_steps = yaml.safe_load(WORKFLOW.with_name("sot_daily_export.yml").read_text(
+            encoding="utf-8"))["jobs"]["export"]["steps"]
+        own_steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["precheck"]["steps"]
+        for steps, expected in ((own_steps, "skip=false"), (legacy_steps, "should_run=true")):
+            output, calls = self.run_step(
+                "Pre-check: skip if already ingested", steps=steps, python_stub="return 1",
+                variables={"FORCE": "false", "EVENT_NAME": "workflow_dispatch", "DRY_RUN": "false"},
+                expressions={"steps.run_date.outputs.run_date": "2026-12-12", "inputs.force_reingest": "false"},
+            )
+            self.assertEqual(output.strip(), expected)
+            self.assertIn("sot_ingestion_precheck.py", calls)
+
+    def test_export_only_run_without_credentials_skips_optional_ingest(self):
+        legacy_steps = yaml.safe_load(WORKFLOW.with_name("sot_daily_export.yml").read_text(
+            encoding="utf-8"))["jobs"]["export"]["steps"]
+        for steps in (STEPS, legacy_steps):
+            output, calls = self.run_step(
+                "Ingest exports into Supabase Postgres (optional)",
+                variables={"SUPABASE_URL": "", "SUPABASE_SERVICE_ROLE_KEY": ""}, steps=steps,
+            )
+            self.assertEqual((output, calls), ("", ""))
+
     def _restore_with_files(self, restored_keys):
         """Run the restore step with three configured playlists and some already-restored CSVs."""
         def prepare(td):

@@ -14,7 +14,7 @@ else:
 
 def has_run(db: Postgrest, run_date: date, *, replay: bool = False) -> bool:
     if replay:
-        rows = db.select("ingestion_runs", "run_date", f"run_date=gte.{run_date}&limit=1")
+        rows = db.select("ingestion_runs", "run_date", f"run_date=gt.{run_date}&limit=1")
         field = "run_date"
     else:
         rows = db.select("ingestion_runs", "status", f"run_date=eq.{run_date}&status=eq.success&limit=1")
@@ -26,7 +26,7 @@ def has_run(db: Postgrest, run_date: date, *, replay: bool = False) -> bool:
         value = rows[0].get(field)
         if not replay and value == "success":
             return True
-        if replay and isinstance(value, str) and date.fromisoformat(value) >= run_date:
+        if replay and isinstance(value, str) and date.fromisoformat(value) > run_date:
             return True
     raise ValueError("Unexpected ingestion status response")
 
@@ -54,7 +54,7 @@ def main() -> None:
     except Exception as exc:
         raise SystemExit(f"Could not verify ingestion status ({type(exc).__name__})") from exc
     if args.historical and found:
-        raise SystemExit("Historical ingestion is unsafe after an ingestion attempt on or after the requested date")
+        raise SystemExit("Historical ingestion is unsafe after a newer ingestion attempt")
     print("true" if found else "false")
 
 

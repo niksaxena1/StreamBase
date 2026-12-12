@@ -539,6 +539,23 @@ def test_small_gap_to_spotify_still_syncs_the_dashboard(state_run):
     assert state_run.summary()["total_skipped"] == 0
 
 
+@pytest.mark.parametrize("key,found,total", [
+    ("releases", 2212, 2213), ("ext", 1058, 1059),
+    ("tg_imusician", 145, 146), ("gb_routenote", 44, 42),
+])
+def test_production_count_gaps_allow_dashboard_changes(state_run, key, found, total):
+    config = Path(__file__).resolve().parents[2] / "config/playlists.csv"
+    task = next(task for task in load_sync_tasks(str(config)) if task.playlist_key == key)
+    state_run.tasks[:] = [task]
+    tracks = [f"track-{i}" for i in range(found)]
+    state_run.source.get.return_value = PlaylistSnapshot("new", total)
+    state_run.dashboard.return_value = set(tracks[1:])
+    state_run.playlist.return_value = tracks
+    assert state_run.run() == 0
+    assert state_run.summary()["total_added"] == 1
+    assert state_run.summary()["total_skipped"] == 0
+
+
 @pytest.mark.parametrize("current,same", [
     ("https://www.spotontrack.com/dashboard/38", True),
     ("https://www.spotontrack.com/dashboard/38/?page=1", True),

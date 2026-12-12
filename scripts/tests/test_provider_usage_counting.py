@@ -1,3 +1,8 @@
+import os
+import subprocess
+
+import pytest
+
 from scripts import rapidapi_stale_fix as rapid
 
 
@@ -32,6 +37,25 @@ def test_monthly_provider_row_holds_only_that_days_calls(monkeypatch):
         assert rapid.record_provider_call(pg, "2026-10-15", "checkleakedcc", usage)
     assert pg.rows[("2026-10-15", "checkleakedcc")] == 5
     assert pg.rows[("2026-10-14", "checkleakedcc")] == 43
+
+
+@pytest.mark.skipif(not os.environ.get("STREAMBASE_TEST_PG_PORT"), reason="Requires a migrated disposable PostgreSQL")
+def test_monthly_reservation_counts_later_days_in_same_billing_period():
+    sql = """
+    BEGIN;
+    SET LOCAL ROLE service_role;
+    SELECT coalesce(public.reserve_stream_lookup_call('2090-01-02', 'music_analytics', 1, true), -1);
+    SELECT coalesce(public.reserve_stream_lookup_call('2090-01-01', 'music_analytics', 1, true), -1);
+    SELECT coalesce(public.reserve_stream_lookup_call('2090-02-01', 'music_analytics', 1, true), -1);
+    ROLLBACK;
+    """
+    result = subprocess.run(
+        ["psql", "-X", "-qAt", "-h", "127.0.0.1", "-p", os.environ["STREAMBASE_TEST_PG_PORT"],
+         "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"],
+        input=sql, text=True, capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["1", "-1", "1"]
 
 
 def test_second_run_same_day_continues_from_stored_count(monkeypatch):

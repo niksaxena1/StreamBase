@@ -29,7 +29,8 @@ begin
   from public.stream_lookup_usage
   where provider = p_provider
     and usage_date >= v_period_start
-    and usage_date <= p_usage_date;
+    and usage_date < case when p_monthly then (v_period_start + interval '1 month')::date
+                          else v_period_start + 1 end;
 
   if v_used >= p_cap then
     return null;

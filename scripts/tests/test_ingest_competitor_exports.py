@@ -2,6 +2,12 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+import requests
+
+from scripts import ingest_competitor_exports_to_supabase as ingest
 
 from scripts.ingest_competitor_exports_to_supabase import (
     COMPETITOR_TABLES,
@@ -16,6 +22,78 @@ from scripts.ingest_competitor_exports_to_supabase import (
     has_complete_playlist_coverage,
     has_complete_run_coverage,
 )
+
+def test_large_competitor_playlist_keeps_lookup_urls_bounded():
+    isrcs = [f"USABC{i:07d}" for i in range(4891)]
+    tracks = {isrc: {"first_seen": "2026-12-12"} for isrc in isrcs}
+    pg = Mock()
+
+    def select(table, columns, filters, *, order):
+        target = requests.Request("GET", f"https://example.invalid/rest/v1/{table}",
+                                  params={"select": columns, "order": order}).prepare().path_url
+        assert len(target) + len(filters) < 8192
+        if isrcs[-1] in filters and table == "playlist_memberships":
+            return [{"isrc": isrcs[-1], "valid_from": "2026-12-01"}]
+        return []
+
+    pg.select_all.side_effect = select
+    ingest.load_track_first_seen(pg, tracks, isrcs)
+    assert tracks[isrcs[-1]]["first_seen"] == "2026-12-01"
+    assert pg.select_all.call_count == 50
+
+
+def test_competitor_historical_import_stops_before_writes_if_a_later_run_exists(monkeypatch, tmp_path):
+    (tmp_path / "2026/12/11").mkdir(parents=True)
+    monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "fixture")
+    monkeypatch.setattr("sys.argv", ["ingest", "--run-date", "2026-12-11", "--exports-dir", str(tmp_path)])
+    monkeypatch.setattr(ingest, "utc_today", lambda: date(2026, 12, 13))
+    monkeypatch.setattr(ingest, "load_playlists_csv", Mock(return_value=[]))
+    pg = Mock()
+    pg.select.return_value = [{"run_date": "2026-12-12"}]
+    monkeypatch.setattr(ingest, "Postgrest", Mock(return_value=pg))
+    with pytest.raises(SystemExit, match="newer ingestion attempt"):
+        ingest.main()
+    pg.select.assert_called_once_with("ingestion_runs", "run_date", "run_date=gt.2026-12-11&limit=1")
+    assert len(pg.mock_calls) == 1
+
+
+@pytest.mark.parametrize("targeted", [False, True])
+def test_competitor_retry_checks_export_coverage_even_when_stats_use_same_run_id(monkeypatch, tmp_path, targeted):
+    run_date = date(2026, 12, 12)
+    day = tmp_path / "2026/12/12"
+    day.mkdir(parents=True)
+    (day / "a.csv").write_text("isrc,name,spotify_streams_total\nUSABC2600001,Track,100\n", encoding="utf-8")
+    config = tmp_path / "config.csv"
+    config.write_text(
+        "playlist_key,display_name,label_key,is_catalog,playlist_type,dashboard_url\n"
+        "a,Alpha,alpha,true,Competitor,https://example.invalid/a\n"
+        "b,Beta,beta,true,Competitor,https://example.invalid/b\n", encoding="utf-8",
+    )
+    args = ["ingest", "--run-date", str(run_date), "--exports-dir", str(tmp_path), "--config", str(config)]
+    monkeypatch.setattr("sys.argv", args + (["--only-playlist-keys", "a"] if targeted else []))
+    monkeypatch.setattr(ingest, "utc_today", lambda: run_date)
+    monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "fixture")
+    pg = Mock()
+    pg.select.side_effect = lambda table, *_: [{"id": 7, "status": "success"}] if table == "ingestion_runs" else []
+    pg.select_all.side_effect = lambda table, *_args, **_kwargs: (
+        [{"playlist_key": "a", "source_run_id": 7}] + (
+            [] if targeted else [{"playlist_key": "b", "source_run_id": 7}]
+        ) if table == "playlist_daily_stats" else []
+    )
+    monkeypatch.setattr(ingest, "Postgrest", Mock(return_value=pg))
+    monkeypatch.setattr(ingest, "load_stream_payout_usd", Mock(return_value=0.002))
+    monkeypatch.setattr(ingest, "upsert_daily_streams", Mock())
+    normalize = Mock()
+    monkeypatch.setattr(ingest, "normalize_competitor_analytics", normalize)
+    if targeted:
+        ingest.main()
+    else:
+        with pytest.raises(SystemExit, match="incomplete"):
+            ingest.main()
+    normalize.assert_not_called()
+    assert pg.patch.call_args.args[1]["status"] == "failed"
 
 
 class CompetitorIngestTests(unittest.TestCase):

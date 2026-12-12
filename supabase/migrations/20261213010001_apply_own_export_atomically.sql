@@ -16,7 +16,7 @@ AS $fn$
 DECLARE
   v_playlist record;
   v_member record;
-  v_next date;
+  v_historical boolean;
   v_resume date;
   v_removed jsonb;
   v_result jsonb := '{}'::jsonb;
@@ -34,6 +34,22 @@ BEGIN
   IF p_date < public.stream_compact_from() THEN
     RAISE EXCEPTION 'Raw CSV replay for % is outside live stream storage', p_date;
   END IF;
+  -- A replay must preserve subsequent membership days, including dates between
+  -- snapshots and playlists omitted from a later successful run.
+  SELECT EXISTS (
+    SELECT 1 FROM public.ingestion_runs r
+    WHERE r.run_date > p_date AND (
+      r.status = 'success'
+      OR EXISTS (
+        SELECT 1 FROM public.raw_exports e
+        WHERE e.run_id = r.id AND e.applied_at IS NOT NULL
+      )
+      OR EXISTS (
+        SELECT 1 FROM public.playlist_daily_stats s
+        WHERE s.date = r.run_date AND s.source_run_id = r.id
+      )
+    )
+  ) INTO v_historical;
   v_packed := p_date < public.stream_history_hot_from();
   IF v_packed AND NOT EXISTS (
     SELECT 1 FROM pg_inherits
@@ -78,17 +94,6 @@ BEGIN
   END IF;
 
   FOR v_playlist IN SELECT key, value FROM jsonb_each(p_playlists) ORDER BY key LOOP
-    -- Later applied exports are independent snapshots. Stats identify successful
-    -- applications from before raw_exports recorded the apply timestamp.
-    SELECT min(r.run_date) INTO v_next
-    FROM public.ingestion_runs r
-    JOIN public.raw_exports e ON e.run_id = r.id AND e.playlist_key = v_playlist.key
-    WHERE r.run_date > p_date
-      AND (e.applied_at IS NOT NULL OR EXISTS (
-        SELECT 1 FROM public.playlist_daily_stats s
-        WHERE s.date = r.run_date AND s.playlist_key = e.playlist_key AND s.source_run_id = r.id
-      ));
-
     SELECT COALESCE(jsonb_agg(m.isrc ORDER BY m.isrc), '[]'::jsonb) INTO v_removed
     FROM public.playlist_memberships m
     WHERE m.playlist_key = v_playlist.key
@@ -112,7 +117,7 @@ BEGIN
 
       -- A closed interval also carries a known future boundary if old export
       -- metadata is unavailable. Preserve its days after the corrected date.
-      v_resume := COALESCE(v_next, CASE WHEN v_member.valid_to > p_date THEN p_date + 1 END);
+      v_resume := CASE WHEN v_historical OR v_member.valid_to > p_date THEN p_date + 1 END;
       IF v_resume IS NOT NULL AND (v_member.valid_to IS NULL OR v_member.valid_to >= v_resume) THEN
         INSERT INTO public.playlist_memberships (playlist_key, isrc, valid_from, valid_to)
         VALUES (v_playlist.key, v_member.isrc, v_resume, v_member.valid_to);
@@ -121,10 +126,10 @@ BEGIN
 
     INSERT INTO public.playlist_memberships (playlist_key, isrc, valid_from, valid_to)
     SELECT v_playlist.key, wanted.isrc, p_date,
-           LEAST(v_next, (
+           LEAST(CASE WHEN v_historical THEN p_date END, (
              SELECT min(m.valid_from) FROM public.playlist_memberships m
              WHERE m.playlist_key = v_playlist.key AND m.isrc = wanted.isrc AND m.valid_from > p_date
-           )) - 1
+           ) - 1)
     FROM jsonb_array_elements_text(v_playlist.value) AS wanted(isrc)
     WHERE NOT EXISTS (
       SELECT 1 FROM public.playlist_memberships m
