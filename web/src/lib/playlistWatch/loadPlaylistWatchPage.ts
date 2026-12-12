@@ -15,6 +15,7 @@ import {
 import { deltaSince } from "@/lib/playlistWatch/deltas";
 import { favoriteIdsFromMarks, withFavorites, type FavoriteMarkRow } from "@/lib/playlistWatch/favorites";
 import { buildFollowerHistory } from "@/lib/playlistWatch/history";
+import { fetchAllPages } from "@/lib/library/paging";
 import { cachedQuery } from "@/lib/supabase/cache";
 import { loadCollectionMembers } from "@/lib/playlistWatch/collectionMembers";
 import { playlistWatchCacheKey } from "@/lib/playlistWatch/cache";
@@ -67,8 +68,7 @@ async function loadCollections(demoMode: boolean): Promise<PlaylistWatchCollecti
       .select("collection_id,spotify_playlist_id,ad_status,ad_status_changed_at")
       .order("collection_id", { ascending: true })
       .order("spotify_playlist_id", { ascending: true })
-      .range(from, to))
-      .then((data) => ({ data, error: null })),
+      .range(from, to)),
   ]);
   if (collectionsErr) throw new Error(collectionsErr.message);
   if (membersErr) throw new Error(membersErr.message);

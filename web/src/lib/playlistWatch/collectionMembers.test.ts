@@ -8,8 +8,13 @@ describe("loadCollectionMembers", () => {
       collection_id: `collection-${String(Math.floor(index / 101)).padStart(2, "0")}`,
       spotify_playlist_id: `playlist-${String(index).padStart(4, "0")}`,
     }));
-    const rows = await loadCollectionMembers(async (from, to) => ({ data: memberships.slice(from, to + 1), error: null }));
-    expect(rows).toHaveLength(1010);
-    expect(rows.at(-1)).toEqual(memberships.at(-1));
+    const { data } = await loadCollectionMembers(async (from, to) => ({ data: memberships.slice(from, to + 1), error: null }));
+    expect(data).toHaveLength(1010);
+    expect(data?.at(-1)).toEqual(memberships.at(-1));
+  });
+
+  it("returns a failed read as an error instead of an empty list", async () => {
+    expect(await loadCollectionMembers(async () => ({ data: null, error: { message: "down" } })))
+      .toEqual({ data: null, error: { message: "down" } });
   });
 });

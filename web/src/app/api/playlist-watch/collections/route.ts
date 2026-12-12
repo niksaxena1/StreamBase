@@ -34,8 +34,7 @@ export async function GET() {
       .select("collection_id,spotify_playlist_id,ad_status,ad_status_changed_at")
       .order("collection_id", { ascending: true })
       .order("spotify_playlist_id", { ascending: true })
-      .range(from, to))
-      .then((data) => ({ data, error: null })),
+      .range(from, to)),
   ]);
   if (collectionsErr) return apiJsonErr(collectionsErr.message, 500);
   if (membersErr) return apiJsonErr(membersErr.message, 500);

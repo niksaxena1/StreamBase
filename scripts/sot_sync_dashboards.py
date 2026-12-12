@@ -139,8 +139,25 @@ def goto_best_effort(page, url: str) -> None:
         response = page.goto(url, wait_until="networkidle", timeout=NAV_TIMEOUT_MS)
     except PWTimeout:
         response = page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
-    if (response is not None and not response.ok) or page.url.rstrip("/") != url.rstrip("/"):
+    if (response is not None and not response.ok) or not is_same_page(page.url, url):
         raise RuntimeError("Dashboard or playlist navigation failed")
+
+
+def is_same_page(current: str, expected: str) -> bool:
+    """True when the browser is on the expected page. A name or query added to the address is fine."""
+    here, want = urlparse(current or ""), urlparse(expected)
+    path, base = here.path.rstrip("/"), want.path.rstrip("/")
+    same_host = here.netloc.removeprefix("www.") == want.netloc.removeprefix("www.")
+    return same_host and (path == base or path.startswith((f"{base}/", f"{base}-")))
+
+
+def scan_looks_cut_off(found: int, spotify_total: int) -> bool:
+    """True when a playlist scan misses too many tracks to be trusted.
+
+    SpotOnTrack normally lacks a track or two that Spotify counts (repeated or unavailable
+    songs), so a small gap must not stop the daily sync.
+    """
+    return spotify_total - found > max(3, spotify_total * 0.02)
 
 
 # Both dashboard and playlist track rows live in tables; sidebar quick links do not.
@@ -795,7 +812,7 @@ def run_sync(
                 if expected_empty:
                     break
 
-                short_source = snapshot is not None and len(playlist_set) < snapshot.tracks_total
+                short_source = snapshot is not None and scan_looks_cut_off(len(playlist_set), snapshot.tracks_total)
                 if (dashboard_tracks is not None and playlist_set
                         and len(playlist_set) >= task.min_rows and not short_source):
                     break
@@ -855,10 +872,7 @@ def run_sync(
                     "skip",
                     f"{note} (task_retries={TASK_RETRIES}) debug_html={html_p or 'n/a'} debug_png={png_p or 'n/a'}",
                 )
-                # If an existing checkpoint already points to this tracked
-                # mismatch, clear it silently; a first-time short scan is actionable.
-                if playlist_tracks is None or not short_source or prior_checkpoint is None:
-                    total_skipped += 1
+                total_skipped += 1
                 checkpoint()
                 continue
 

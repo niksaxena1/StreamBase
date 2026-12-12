@@ -93,7 +93,6 @@ export async function loadUploadTracksPage(): Promise<{
     chartsList(),
   ]);
   if (metaResult.error) throw new Error(metaResult.error.message);
-  if (rowsResult.error) throw new Error(rowsResult.error.message);
 
   const m = metaResult.data as {
     spotify_playlist_id: string;

@@ -18,8 +18,10 @@ from scripts.sot_sync_dashboards import (
     should_skip_empty_dashboard,
     wait_for_tracks_or_empty_state,
     confirmed_empty_page,
+    is_same_page,
     load_sync_tasks,
     run_sync,
+    scan_looks_cut_off,
     scan_with_retry,
     SyncTask,
 )
@@ -509,12 +511,43 @@ def test_incomplete_scans_never_toggle_dashboard_tracks(state_run, monkeypatch, 
         state_run.dashboard.return_value = set()
         monkeypatch.setattr("scripts.sot_sync_dashboards.confirmed_empty_page", lambda *args, **kwargs: False)
     else:
-        state_run.playlist.return_value = ["one"]
+        tracks = [f"track-{index}" for index in range(20)]
+        state_run.source.get.return_value = PlaylistSnapshot("new", 20)
+        state_run.dashboard.return_value = set(tracks)
+        state_run.playlist.return_value = tracks[:12]
 
     assert state_run.run() == 0
     assert state_run.summary()["total_skipped"] == 1
     assert json.loads(state_run.path.read_text()) == {}
     state_run.toggle.assert_not_called()
+
+
+@pytest.mark.parametrize("found,total,cut_off", [
+    (2212, 2213, False), (1058, 1059, False), (44, 42, False), (145, 146, False),
+    (20, 2213, True), (2100, 2213, True), (12, 20, True), (0, 4, True),
+])
+def test_only_large_gaps_to_spotify_count_as_a_cut_off_scan(found, total, cut_off):
+    assert scan_looks_cut_off(found, total) is cut_off
+
+
+def test_small_gap_to_spotify_still_syncs_the_dashboard(state_run):
+    state_run.source.get.return_value = PlaylistSnapshot("new", 3)
+    state_run.dashboard.return_value = {"one"}
+    state_run.playlist.return_value = ["one", "two"]
+    assert state_run.run() == 0
+    assert state_run.summary()["total_added"] == 1
+    assert state_run.summary()["total_skipped"] == 0
+
+
+@pytest.mark.parametrize("current,same", [
+    ("https://www.spotontrack.com/dashboard/38", True),
+    ("https://www.spotontrack.com/dashboard/38/?page=1", True),
+    ("https://spotontrack.com/dashboard/38-releases", True),
+    ("https://www.spotontrack.com/dashboard/380", False),
+    ("https://www.spotontrack.com/login", False),
+])
+def test_page_check_accepts_address_suffixes_but_not_other_pages(current, same):
+    assert is_same_page(current, "https://www.spotontrack.com/dashboard/38") is same
 
 
 def test_confirmed_empty_dashboard_can_bootstrap(state_run):

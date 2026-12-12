@@ -3470,6 +3470,7 @@ export type Database = {
         Returns: number
       }
       refresh_health_warning_history_mv: { Args: never; Returns: undefined }
+      reorder_playlists: { Args: { p_updates: Json }; Returns: undefined }
       sai_docs_search: {
         Args: { match_count?: number; query_embedding: number[] }
         Returns: {
