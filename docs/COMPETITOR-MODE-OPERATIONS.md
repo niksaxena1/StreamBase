@@ -128,7 +128,7 @@ For ingestion correctness, use **/health** in Competitor Mode. The page supports
 - **Unenriched tracks:** paginated drill-down (`?enrich_page=`).
 - **Config drift:** compares `config/competitor_playlists.csv` to `competitor.playlists`.
 
-SQL: `supabase/migrations/20260527155647_add_competitor_health_enhancements.sql` (distinct track RPC, unenriched paging, warning history MV); `supabase/migrations/20261213200001_health_scan_freshness_and_competitor_enrichment.sql` excludes confirmed Spotify misses before the unenriched page is offset and limited.
+SQL: `supabase/migrations/20260527155647_add_competitor_health_enhancements.sql` (distinct track RPC, unenriched paging, warning history MV); `supabase/migrations/20261212213924_health_scan_freshness_and_competitor_enrichment.sql` excludes confirmed Spotify misses before the unenriched page is offset and limited.
 
 ## Missing-day overrides (2026-10-03)
 

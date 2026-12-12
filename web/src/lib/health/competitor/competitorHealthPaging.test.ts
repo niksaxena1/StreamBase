@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const migration = readFileSync(fileURLToPath(new URL("../../../../../supabase/migrations/20261213200001_health_scan_freshness_and_competitor_enrichment.sql", import.meta.url)), "utf8");
+const migration = readFileSync(fileURLToPath(new URL("../../../../../supabase/migrations/20261212213924_health_scan_freshness_and_competitor_enrichment.sql", import.meta.url)), "utf8");
 
 describe("competitor Health enrichment paging", () => {
   it("excludes confirmed Spotify misses before the page offset and limit", () => {
