@@ -21,6 +21,7 @@ import { slugifyForFilename, todayIsoDate } from "@/lib/csv";
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
 import { HOME_DETAILS_STORAGE, HOME_DAILY_BUCKETS_STORAGE, parseDailyBucketsText } from "./homeUtils";
+import { distributionDrillRange } from "@/lib/home/distributionDrill";
 
 export function HomeDailyDistributionSection(props: {
   trackScatterPoints: TrackStreamsXYPoint[];
@@ -203,7 +204,8 @@ export function HomeDailyDistributionSection(props: {
   const drillTrackPageItems = dailyDistDrillTracks.slice(drillPageStart, drillPageStart + pageSize);
   const drillArtistPageItems = dailyDistDrillArtists.slice(drillPageStart, drillPageStart + pageSize);
 
-  const hasTrackScatterPoints = Boolean(props.trackScatterPoints?.length);
+  const hasTrackScatterPoints = props.trackScatterPoints.some((point) => Number.isFinite(point.daily_streams_delta));
+  const hasScatterRows = props.trackScatterPoints.length > 0;
 
   return (
     <>
@@ -263,7 +265,7 @@ export function HomeDailyDistributionSection(props: {
               customBuckets={customDailyBuckets ?? undefined}
               highlightBucketLabel={dailyDistDrillOpen ? dailyDistDrillBucket?.label : null}
               onBucketClick={(bucketMin, bucketMax, bucketLabel) => {
-                setDailyDistDrillBucket({ min: bucketMin, max: bucketMax, label: bucketLabel });
+                setDailyDistDrillBucket(distributionDrillRange(dailyDistributionBucketMode, bucketMin, bucketMax, bucketLabel));
                 setDailyDistDrillView(dailyDistributionCountMode === "artists" ? "artists" : "tracks");
                 setDailyDistDrillQuery("");
                 setDailyDistDrillPage(1);
@@ -272,7 +274,11 @@ export function HomeDailyDistributionSection(props: {
             />
           ) : (
             <div className="py-10 text-center text-xs" style={{ color: "var(--sb-muted)" }}>
-              {props.trackScatterLoading ? "Loading daily distribution data..." : "Open this section to load daily distribution data."}
+              {props.trackScatterLoading
+                ? "Loading daily distribution data..."
+                : hasScatterRows
+                  ? "Daily stream counts are not available for these tracks yet."
+                  : "No track data available."}
             </div>
           )}
         </div>}

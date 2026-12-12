@@ -43,6 +43,9 @@ export function aggregateTracksToArtists(
   tracks: TrackStreamsXYPoint[],
   artistImagesById?: Map<string, string | null> | null,
 ): ArtistStreamsXYPoint[] {
+  // Tracks without a known daily count still belong to the artist's totals; an artist with no known daily
+  // count at all has no place on the daily axis.
+  const knownDaily = new Set<string>();
   const artistMap = new Map<string, {
     artist_id: string;
     artist_name: string;
@@ -63,11 +66,12 @@ export function aggregateTracksToArtists(
       if (!id) continue;
       const maybeImg = artistImagesById?.get(id) ?? null;
 
+      if (t.daily_streams_delta != null) knownDaily.add(id);
       const existing = artistMap.get(id);
       if (existing) {
         existing.track_count += 1;
         existing.total_streams_cumulative += t.total_streams_cumulative;
-        existing.daily_streams_delta += t.daily_streams_delta;
+        existing.daily_streams_delta += t.daily_streams_delta ?? 0;
         existing.has_prev_day = existing.has_prev_day || Boolean(t.has_prev_day);
         if (!existing.artist_image_url && maybeImg) existing.artist_image_url = maybeImg;
       } else {
@@ -76,7 +80,7 @@ export function aggregateTracksToArtists(
           artist_name: name,
           track_count: 1,
           total_streams_cumulative: t.total_streams_cumulative,
-          daily_streams_delta: t.daily_streams_delta,
+          daily_streams_delta: t.daily_streams_delta ?? 0,
           has_prev_day: Boolean(t.has_prev_day),
           artist_image_url: maybeImg,
         });
@@ -84,7 +88,7 @@ export function aggregateTracksToArtists(
     }
   }
 
-  return Array.from(artistMap.values());
+  return Array.from(artistMap.values()).filter((artist) => knownDaily.has(artist.artist_id));
 }
 
 const CustomTooltip = ({

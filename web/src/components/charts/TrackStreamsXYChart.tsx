@@ -32,14 +32,18 @@ export type TrackStreamsXYPoint = {
   distroPlaylistImageUrl?: string | null;
   memberPlaylists?: TrackMemberPlaylist[];
   total_streams_cumulative: number;
-  daily_streams_delta: number;
+  /** Null when the previous day is missing, so the daily count is unknown. */
+  daily_streams_delta: number | null;
   has_prev_day: boolean;
   spotify_track_id?: string | null;
+  competitor_label_key?: string | null;
+  competitor_label_name?: string | null;
 };
 
 type Mode = "streams" | "revenue";
 
 type ChartDatum = TrackStreamsXYPoint & {
+  daily_streams_delta: number;
   x_value: number;
   y_value: number;
 };
@@ -298,8 +302,8 @@ export function TrackStreamsXYChart({
   const { allData, topData, sampledData, hiddenCount } = useMemo(() => {
     // Filter out obviously bad points (keeps chart stable)
     const base = (points ?? []).filter(
-      (p) =>
-        p &&
+      (p): p is TrackStreamsXYPoint & { daily_streams_delta: number } =>
+        Boolean(p) &&
         typeof p.total_streams_cumulative === "number" &&
         isFinite(p.total_streams_cumulative) &&
         typeof p.daily_streams_delta === "number" &&
