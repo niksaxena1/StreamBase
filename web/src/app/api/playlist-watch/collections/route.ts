@@ -2,6 +2,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, readJsonBodyOptional } from "@/lib/api/server";
 import { requirePlaylistWatchAccess } from "@/lib/playlistWatch/access";
+import { loadCollectionMembers } from "@/lib/playlistWatch/collectionMembers";
 import {
   COLLECTION_COLOR_RE,
   validateCollectionName,
@@ -28,7 +29,13 @@ export async function GET() {
       .select("id,name,color,sort_order")
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true }),
-    svc.from("collection_playlists").select("collection_id,spotify_playlist_id,ad_status,ad_status_changed_at").limit(20000),
+    loadCollectionMembers((from, to) => svc
+      .from("collection_playlists")
+      .select("collection_id,spotify_playlist_id,ad_status,ad_status_changed_at")
+      .order("collection_id", { ascending: true })
+      .order("spotify_playlist_id", { ascending: true })
+      .range(from, to))
+      .then((data) => ({ data, error: null })),
   ]);
   if (collectionsErr) return apiJsonErr(collectionsErr.message, 500);
   if (membersErr) return apiJsonErr(membersErr.message, 500);

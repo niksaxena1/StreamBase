@@ -2,13 +2,14 @@ import argparse
 import os
 import smtplib
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from statistics import mean
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 import requests
+from streambase_postgrest import fetch_all_keyset
 
 
 DEFAULT_SMTP_FROM = "StreamBase Playlist Watch <nikhil.auh@gmail.com>"
@@ -62,9 +63,14 @@ def evaluate_rule_for_playlist(
     if today is None:
         return None
 
-    baseline_rows = [row for row in ordered if row.date < run_date][-rule.comparison_window_days :]
-    if len(baseline_rows) < rule.comparison_window_days:
+    expected_dates = [
+        (date.fromisoformat(run_date) - timedelta(days=offset)).isoformat()
+        for offset in range(rule.comparison_window_days, 0, -1)
+    ]
+    baseline_by_date = {row.date: row for row in ordered if row.date < run_date}
+    if any(day not in baseline_by_date for day in expected_dates):
         return None
+    baseline_rows = [baseline_by_date[day] for day in expected_dates]
 
     baseline = int(round(mean(row.follower_count for row in baseline_rows)))
     absolute_jump = today.follower_count - baseline
@@ -114,22 +120,38 @@ class Postgrest:
             "&is_active=eq.true"
             "&order=id.asc"
         )
-        return [_to_rule(row) for row in self._request("GET", path).json()]
+        return [_to_rule(row) for row in self._select_all("alert_rules", path, "id")]
+
+    def _select_all(self, table: str, first_path: str, key_column: str, page_size: int = 1000) -> List[dict]:
+        base_path = first_path.split("&order=")[0]
+        def fetch_page(cursor, limit):
+            path = f"{base_path}&order={key_column}.asc&limit={limit}"
+            if cursor is not None:
+                path += f"&{key_column}=gt.{quote(str(cursor), safe='')}"
+            batch = self._request("GET", path).json()
+            if not isinstance(batch, list):
+                raise RuntimeError(f"Select {table} returned invalid rows")
+            return batch
+        return fetch_all_keyset(fetch_page, lambda row: row[key_column], page_size=page_size)
 
     def select_rule_playlist_ids(self, rule_id: int) -> List[str]:
         path = f"alert_rule_playlists?select=spotify_playlist_id&rule_id=eq.{int(rule_id)}"
-        return [str(row["spotify_playlist_id"]) for row in self._request("GET", path).json()]
+        return [str(row["spotify_playlist_id"]) for row in self._select_all("alert_rule_playlists", path, "spotify_playlist_id")]
 
     def select_active_playlists(self, playlist_ids: Optional[List[str]] = None) -> List[dict]:
         filters = [
             "select=spotify_playlist_id,display_name,spotify_url,latest_follower_count,latest_snapshot_date",
             "watch_status=eq.active",
-            "order=display_name.asc",
         ]
-        if playlist_ids:
-            quoted = ",".join(quote(value, safe="") for value in playlist_ids)
-            filters.append(f"spotify_playlist_id=in.({quoted})")
-        return self._request("GET", "playlists?" + "&".join(filters)).json()
+        if not playlist_ids:
+            path = "playlists?" + "&".join(filters)
+            return self._select_all("playlists", path, "spotify_playlist_id")
+        rows: List[dict] = []
+        for start in range(0, len(playlist_ids), 200):
+            quoted = ",".join(quote(value, safe="") for value in playlist_ids[start:start + 200])
+            path = "playlists?" + "&".join(filters + [f"spotify_playlist_id=in.({quoted})"])
+            rows.extend(self._select_all("playlists", path, "spotify_playlist_id"))
+        return rows
 
     def select_snapshots(self, playlist_id: str, limit: int) -> List[Snapshot]:
         path = (
@@ -149,37 +171,58 @@ class Postgrest:
             f"&rule_id=eq.{int(rule_id)}"
             f"&spotify_playlist_id=eq.{quote(playlist_id, safe='')}"
             f"&run_date=eq.{quote(run_date, safe='')}"
-            "&status=eq.sent"
             "&limit=1"
         )
         return bool(self._request("GET", path).json())
 
-    def insert_event(self, event: Dict[str, Any], status: str, error_message: Optional[str] = None) -> None:
+    def event_status(self, rule_id: int, playlist_id: str, run_date: str) -> Optional[str]:
+        path = (
+            "alert_events?select=status"
+            f"&rule_id=eq.{int(rule_id)}"
+            f"&spotify_playlist_id=eq.{quote(playlist_id, safe='')}"
+            f"&run_date=eq.{quote(run_date, safe='')}"
+            "&limit=1"
+        )
+        rows = self._request("GET", path).json()
+        return str(rows[0]["status"]) if rows else None
+
+    def reserve_event(self, event: Dict[str, Any]) -> bool:
         headers = dict(self.h)
-        headers["Prefer"] = "return=minimal"
-        payload = {
-            "rule_id": event["rule_id"],
-            "user_id": event["user_id"],
-            "recipient_email": event["recipient_email"],
-            "spotify_playlist_id": event["spotify_playlist_id"],
-            "run_date": event["run_date"],
-            "baseline_count": event["baseline_count"],
-            "current_count": event["current_count"],
-            "absolute_jump": event["absolute_jump"],
-            "percent_jump": event["percent_jump"],
-            "comparison_window_days": event["comparison_window_days"],
-            "status": status,
-            "error_message": error_message,
-        }
-        headers["Prefer"] = "resolution=merge-duplicates,return=minimal"
+        headers["Prefer"] = "resolution=ignore-duplicates,return=representation"
         response = requests.post(
             f"{self.base}/alert_events?on_conflict=rule_id,spotify_playlist_id,run_date",
             headers=headers,
-            json=payload,
+            json=self._event_payload(event, "sending"),
             timeout=180,
         )
         if response.status_code not in (200, 201, 204):
-            raise RuntimeError(f"Insert alert event failed: {response.status_code} {response.text[:500]}")
+            raise RuntimeError(f"Reserve alert event failed: {response.status_code} {response.text[:500]}")
+        return bool(response.content and response.json())
+
+    @staticmethod
+    def _event_payload(event: Dict[str, Any], status: str, error_message: Optional[str] = None) -> dict:
+        return {
+            "rule_id": event["rule_id"], "user_id": event["user_id"],
+            "recipient_email": event["recipient_email"], "spotify_playlist_id": event["spotify_playlist_id"],
+            "run_date": event["run_date"], "baseline_count": event["baseline_count"],
+            "current_count": event["current_count"], "absolute_jump": event["absolute_jump"],
+            "percent_jump": event["percent_jump"], "comparison_window_days": event["comparison_window_days"],
+            "status": status, "error_message": error_message,
+        }
+
+    def insert_event(self, event: Dict[str, Any], status: str, error_message: Optional[str] = None) -> None:
+        headers = dict(self.h)
+        headers["Prefer"] = "return=minimal"
+        response = requests.patch(
+            f"{self.base}/alert_events?rule_id=eq.{int(event['rule_id'])}"
+            f"&spotify_playlist_id=eq.{quote(event['spotify_playlist_id'], safe='')}"
+            f"&run_date=eq.{quote(event['run_date'], safe='')}&status=eq.sending",
+            headers={**headers, "Prefer": "return=minimal"},
+            json={"status": status, "error_message": error_message},
+            timeout=180,
+        )
+        if response.status_code not in (200, 204):
+            raise RuntimeError(f"Update alert event failed: {response.status_code} {response.text[:500]}")
 
 
 def build_email(event: Dict[str, Any]) -> tuple[str, str]:
@@ -232,17 +275,35 @@ def evaluate_alerts(pg: Postgrest, run_date: str, dry_run: bool = False) -> dict
             if event is None:
                 continue
             matched += 1
+            reserved = False
             try:
                 subject, body = build_email(event)
                 if not dry_run:
+                    reserved = pg.reserve_event(event)
+                    if not reserved:
+                        skipped_duplicates += 1
+                        continue
                     send_email(rule.recipient_email, subject, body)
                     pg.insert_event(event, "sent")
                 sent += 1
                 print(f"ALERT {playlist_id} -> {rule.recipient_email}: +{event['absolute_jump']}")
             except Exception as exc:
+                if reserved:
+                    try:
+                        status = pg.event_status(rule.id, playlist_id, run_date)
+                    except Exception:
+                        status = None
+                    if status == "sent":
+                        sent += 1
+                        skipped_duplicates += 1
+                        print(f"WARN sent alert acknowledgement uncertain {playlist_id}: {exc}")
+                        continue
+                    if status == "sending":
+                        try:
+                            pg.insert_event(event, "failed", str(exc)[:500])
+                        except Exception:
+                            pass
                 failed += 1
-                if not dry_run:
-                    pg.insert_event(event, "failed", str(exc)[:500])
                 print(f"WARN alert failed {playlist_id} -> {rule.recipient_email}: {exc}")
 
     return {

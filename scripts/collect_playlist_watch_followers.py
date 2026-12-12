@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 import requests
+from streambase_postgrest import fetch_all_keyset
 
 
 SPOTIFY_PLAYLIST_ID_RE = re.compile(r"^[A-Za-z0-9]{16,32}$")
@@ -98,6 +99,13 @@ class Postgrest:
             filters.append(f"spotify_playlist_id=gt.{quote(cursor, safe='')}")
         response = self._request("GET", "playlists?" + "&".join(filters))
         return response.json()
+
+    def select_active_playlists_all(self, limit: int) -> List[dict]:
+        return fetch_all_keyset(
+            lambda cursor, page_size: self.select_active_playlists(page_size, cursor),
+            lambda row: str(row["spotify_playlist_id"]),
+            limit=limit,
+        )
 
     def create_run(self, run_date: str, source: str, commit_sha: Optional[str], logs_url: Optional[str]) -> int:
         headers = dict(self.h)
@@ -271,7 +279,7 @@ class Spotify:
 
 
 def collect_followers(pg: Postgrest, sp: Spotify, run_date: str, limit: int, dry_run: bool = False) -> dict:
-    rows = pg.select_active_playlists(limit=limit)
+    rows = pg.select_active_playlists_all(limit=limit)
     commit_sha = os.environ.get("GITHUB_SHA")
     run_url = None
     if os.environ.get("GITHUB_SERVER_URL") and os.environ.get("GITHUB_REPOSITORY") and os.environ.get("GITHUB_RUN_ID"):

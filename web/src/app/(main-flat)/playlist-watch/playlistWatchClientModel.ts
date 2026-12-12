@@ -71,6 +71,7 @@ export type PlaylistWatchAlertEvent = {
 export type AlertEditorState = {
   open: boolean;
   playlistId: string | null;
+  playlistIds: string[];
   editingRuleId: number | null;
   recipientEmail: string;
   ruleName: string;
@@ -84,6 +85,7 @@ export type AlertEditorState = {
 export const emptyAlertEditor: AlertEditorState = {
   open: false,
   playlistId: null,
+  playlistIds: [],
   editingRuleId: null,
   recipientEmail: "",
   ruleName: "Playlist follower spike",

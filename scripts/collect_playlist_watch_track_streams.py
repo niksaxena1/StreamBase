@@ -163,6 +163,15 @@ def plan_memberships(
     return upserts, removed
 
 
+def load_existing_memberships(pg: Postgrest, playlist_id: str) -> List[dict]:
+    return pg.select_all(
+        "track_watch_memberships",
+        "spotify_track_id,first_seen_date,removed_date",
+        f"spotify_playlist_id=eq.{playlist_id}",
+        order="spotify_track_id.asc",
+    )
+
+
 def tracks_to_collect(current: List[dict], existing: List[dict], removed_today: List[str],
                       run_date: str, retention_days: int) -> List[str]:
     ids = [t["spotify_track_id"] for t in current]
@@ -374,11 +383,7 @@ def run(args) -> int:
             continue
 
         current = normalize_items(items)
-        existing = pg.select(
-            "track_watch_memberships",
-            "spotify_track_id,first_seen_date,removed_date",
-            f"spotify_playlist_id=eq.{pid}&limit=10000",
-        )
+        existing = load_existing_memberships(pg, pid)
         upserts, removed_today = plan_memberships(pid, current, existing, run_date)
         existing_ids = {r["spotify_track_id"] for r in existing}
         added_today = [t["spotify_track_id"] for t in current if t["spotify_track_id"] not in existing_ids]

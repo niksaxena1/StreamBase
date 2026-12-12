@@ -16,4 +16,14 @@ describe("buildFollowerHistory", () => {
       { date: "2026-05-22", followers: 110, dailyDelta: 6 },
     ]);
   });
+
+  it("leaves daily growth unavailable across a missed snapshot day", () => {
+    expect(buildFollowerHistory([
+      { date: "2026-11-01", follower_count: 100 },
+      { date: "2026-11-03", follower_count: 300 },
+    ])).toEqual([
+      { date: "2026-11-01", followers: 100, dailyDelta: null },
+      { date: "2026-11-03", followers: 300, dailyDelta: null },
+    ]);
+  });
 });

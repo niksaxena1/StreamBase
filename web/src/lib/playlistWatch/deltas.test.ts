@@ -26,4 +26,15 @@ describe("deltaSince", () => {
     expect(deltaSince(rows, null, 1, "2026-11-05")).toBeNull();
     expect(deltaSince([], 61, 1, "2026-11-05")).toBeNull();
   });
+
+  it("does not treat a missed snapshot as a one-day baseline", () => {
+    expect(deltaSince([
+      { date: "2026-11-01", follower_count: 100 },
+      { date: "2026-11-03", follower_count: 300 },
+    ], 300, 1, "2026-11-04")).toBeNull();
+    expect(deltaSince([
+      { date: "2026-11-01", follower_count: 100 },
+      { date: "2026-11-03", follower_count: 300 },
+    ], 300, 2, "2026-11-04")).toBe(200);
+  });
 });

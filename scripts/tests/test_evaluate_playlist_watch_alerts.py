@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import Mock, patch
 
-from scripts.evaluate_playlist_watch_alerts import AlertRule, Snapshot, evaluate_rule_for_playlist
+from scripts.evaluate_playlist_watch_alerts import AlertRule, Postgrest, Snapshot, evaluate_alerts, evaluate_rule_for_playlist
 
 
 class PlaylistWatchAlertEvaluatorTests(unittest.TestCase):
@@ -77,6 +78,115 @@ class PlaylistWatchAlertEvaluatorTests(unittest.TestCase):
         event = evaluate_rule_for_playlist(rule, {"spotify_playlist_id": "playlist-1"}, snapshots, "2026-05-26")
 
         self.assertIsNone(event)
+
+    def test_does_not_alert_across_a_missed_calendar_snapshot(self):
+        rule = AlertRule(10, "user-1", "listener@example.com", "Yesterday", 100, None, 1)
+        event = evaluate_rule_for_playlist(
+            rule,
+            {"spotify_playlist_id": "playlist-1"},
+            [Snapshot("2026-11-01", 100), Snapshot("2026-11-03", 300)],
+            "2026-11-03",
+        )
+        self.assertIsNone(event)
+
+    def test_ties_to_even_matches_preview_baseline(self):
+        rule = AlertRule(11, "user-1", "listener@example.com", "Average", 100, None, 14)
+        dates = [f"2026-11-{day:02d}" for day in range(1, 15)]
+        snapshots = [Snapshot(day, 100 if index < 7 else 101) for index, day in enumerate(dates)]
+        snapshots.append(Snapshot("2026-11-15", 200))
+        event = evaluate_rule_for_playlist(rule, {"spotify_playlist_id": "playlist-1"}, snapshots, "2026-11-15")
+        self.assertIsNotNone(event)
+        self.assertEqual(event["baseline_count"], 100)
+
+    def test_committed_sent_alert_is_not_marked_failed_or_delivered_again(self):
+        rule = AlertRule(12, "user-1", "listener@example.com", "Spike", 100, None, 1)
+
+        class FakePostgrest:
+            status = None
+
+            def select_active_rules(self):
+                return [rule]
+
+            def select_rule_playlist_ids(self, _rule_id):
+                return []
+
+            def select_active_playlists(self, _playlist_ids):
+                return [{"spotify_playlist_id": "playlist-1", "display_name": "List"}]
+
+            def event_exists(self, _rule_id, _playlist_id, _run_date):
+                return self.status is not None
+
+            def select_snapshots(self, _playlist_id, _limit):
+                return [Snapshot("2026-11-01", 100), Snapshot("2026-11-02", 300)]
+
+            def reserve_event(self, _event):
+                if self.status is not None:
+                    return False
+                self.status = "sending"
+                return True
+
+            def insert_event(self, _event, status, _error_message=None):
+                self.status = status
+                if status == "sent":
+                    raise TimeoutError("reply lost after commit")
+
+            def event_status(self, _rule_id, _playlist_id, _run_date):
+                return self.status
+
+        pg = FakePostgrest()
+        with patch("scripts.evaluate_playlist_watch_alerts.send_email") as send:
+            first = evaluate_alerts(pg, "2026-11-02")
+            second = evaluate_alerts(pg, "2026-11-02")
+
+        self.assertEqual(first["sent"], 1)
+        self.assertEqual(pg.status, "sent")
+        self.assertEqual(second["skipped_duplicates"], 1)
+        send.assert_called_once()
+
+    def test_rule_and_scope_reads_continue_after_the_rest_row_cap(self):
+        pg = Postgrest("https://example.supabase.co", "secret")
+        rule_rows = [
+            {"id": index + 1, "user_id": "u", "recipient_email": "a@example.com", "rule_name": "r",
+             "min_absolute_jump": 1, "min_percent_jump": None, "comparison_window_days": 1}
+            for index in range(1001)
+        ]
+        calls = []
+
+        def request(_method, path):
+            calls.append(path)
+            response = Mock()
+            response.json.return_value = rule_rows[:1000] if "id=gt." not in path else rule_rows[1000:] if "id=gt.1000" in path else []
+            return response
+
+        with patch.object(pg, "_request", side_effect=request):
+            self.assertEqual(len(pg.select_active_rules()), 1001)
+        self.assertTrue(any("id=gt.1000" in path for path in calls))
+
+        scope_rows = [{"spotify_playlist_id": f"{index:04d}"} for index in range(1001)]
+        calls.clear()
+
+        def scope_request(_method, path):
+            calls.append(path)
+            response = Mock()
+            response.json.return_value = scope_rows[:1000] if "spotify_playlist_id=gt." not in path else scope_rows[1000:] if "spotify_playlist_id=gt.0999" in path else []
+            return response
+
+        with patch.object(pg, "_request", side_effect=scope_request):
+            self.assertEqual(len(pg.select_rule_playlist_ids(1)), 1001)
+        self.assertTrue(any("spotify_playlist_id=gt.0999" in path for path in calls))
+
+        calls.clear()
+        playlist_rows = [{"spotify_playlist_id": f"{index:04d}"} for index in range(1001)]
+
+        def playlist_request(_method, path):
+            calls.append(path)
+            response = Mock()
+            response.json.return_value = playlist_rows[:1000] if "spotify_playlist_id=gt." not in path else playlist_rows[1000:] if "spotify_playlist_id=gt.0999" in path else []
+            return response
+
+        with patch.object(pg, "_request", side_effect=playlist_request):
+            self.assertEqual(len(pg.select_active_playlists()), 1001)
+        self.assertTrue(any("spotify_playlist_id=gt.0999" in path for path in calls))
 
 
 if __name__ == "__main__":
