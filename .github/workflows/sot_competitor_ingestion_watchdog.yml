@@ -59,13 +59,20 @@ jobs:
           try:
               row = json.loads(raw)
               if isinstance(row, list):
-                  row = row[0] if row else None
-              if not isinstance(row, dict) or any(k in row for k in ("code", "message", "error")):
-                  value = fallback
+                  if not row:
+                      row = None
+                      value = "missing" if field == "status" else fallback
+                  else:
+                      row = row[0]
+                      value = None
               else:
+                  value = None
+              if value is None and (not isinstance(row, dict) or any(k in row for k in ("code", "message", "error"))):
+                  value = "query_error" if field == "status" else fallback
+              elif value is None:
                   value = row.get(field)
                   if value is None or isinstance(value, (dict, list, bool)) or value == "":
-                      value = fallback
+                      value = "query_error" if field == "status" else fallback
                   if field == "stale_effective":
                       value = str(value)
                       value = int(value) if value.isascii() and value.isdigit() else fallback
@@ -83,8 +90,8 @@ jobs:
             BASE="${SUPABASE_URL%/}/rest/v1"
             AUTH_HEADERS=(-H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" -H "Accept-Profile: competitor")
 
-            RUN_JSON=$(curl -sS "${AUTH_HEADERS[@]}" \
-              "$BASE/ingestion_runs?select=id,status,logs_url,created_at&run_date=eq.${RUN_DATE}&order=created_at.desc&limit=1" || echo "[]")
+            RUN_JSON=$(curl -fsS "${AUTH_HEADERS[@]}" \
+              "$BASE/ingestion_runs?select=id,status,logs_url&run_date=eq.${RUN_DATE}&limit=1" || echo '{"_query_error":true}')
 
             STATUS=$(postgrest_field "$RUN_JSON" status missing)
             RUN_ID=$(postgrest_field "$RUN_JSON" id "")
@@ -103,7 +110,10 @@ jobs:
               "$BASE/rpc/spotibase_stale_summary" || echo "[]")
             STALE_EFFECTIVE=$(postgrest_field "$STALE_JSON" stale_effective "?")
 
-            if [ "$STATUS" != "success" ] || [ "$SNAPSHOT_COUNT" = "0" ] || [ "$STATS_COUNT" = "0" ]; then
+            if [ "$STATUS" = "query_error" ]; then
+              SHOULD_NOTIFY="true"
+              SUBJECT="[StreamBase] Competitor watchdog diagnostic failed for ${RUN_DATE}"
+            elif [ "$STATUS" != "success" ] || [ "$SNAPSHOT_COUNT" = "0" ] || [ "$STATS_COUNT" = "0" ]; then
               SHOULD_NOTIFY="true"
               SUBJECT="[StreamBase] Competitor ingestion incomplete for ${RUN_DATE}"
             elif [ "$STALE_EFFECTIVE" != "?" ] && [ "$STALE_EFFECTIVE" -gt 2000 ] 2>/dev/null; then

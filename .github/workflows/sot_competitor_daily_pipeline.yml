@@ -54,6 +54,7 @@ jobs:
       stage: ${{ steps.resolve.outputs.stage }}
       run_date: ${{ steps.resolve.outputs.run_date }}
       skip: ${{ steps.precheck.outputs.skip }}
+      historical: ${{ steps.resolve.outputs.historical }}
     steps:
       - uses: actions/checkout@v7
 
@@ -78,6 +79,8 @@ jobs:
           fi
           echo "stage=$STAGE" >> "$GITHUB_OUTPUT"
           echo "run_date=$RUN_DATE" >> "$GITHUB_OUTPUT"
+          if [ "$RUN_DATE" = "$(date -u +'%Y-%m-%d')" ]; then HISTORICAL="false"; else HISTORICAL="true"; fi
+          echo "historical=$HISTORICAL" >> "$GITHUB_OUTPUT"
 
       - name: "Pre-check: skip if already ingested"
         id: precheck
@@ -132,7 +135,7 @@ jobs:
 
   refresh:
     needs: precheck
-    if: needs.precheck.outputs.skip != 'true' && (needs.precheck.outputs.stage == 'full' || needs.precheck.outputs.stage == 'refresh')
+    if: needs.precheck.outputs.skip != 'true' && needs.precheck.outputs.historical != 'true' && (needs.precheck.outputs.stage == 'full' || needs.precheck.outputs.stage == 'refresh')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -145,6 +148,7 @@ jobs:
         run: bash scripts/pipeline_record_stage.sh competitor "$RUN_DATE" refresh started
 
       - uses: ./.github/actions/sot-setup
+        if: needs.precheck.outputs.historical != 'true'
         timeout-minutes: 12
         with:
           storage_state_b64: ${{ secrets.SOT_STORAGE_STATE_B64 }}
@@ -200,14 +204,14 @@ jobs:
       always() && !cancelled() && needs.precheck.result == 'success' &&
       needs.precheck.outputs.skip != 'true' &&
       (needs.precheck.outputs.stage == 'full' || needs.precheck.outputs.stage == 'sync_export') &&
-      (needs.refresh.result == 'success' || (needs.precheck.outputs.stage == 'sync_export' && needs.refresh.result == 'skipped'))
+      (needs.refresh.result == 'success' || ((needs.precheck.outputs.stage == 'sync_export' || needs.precheck.outputs.historical == 'true') && needs.refresh.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 130
     env:
       RUN_DATE: ${{ needs.precheck.outputs.run_date }}
     steps:
       - name: Wait for SpotOnTrack to process playlist refresh
-        if: needs.precheck.outputs.stage == 'full'
+        if: needs.precheck.outputs.stage == 'full' && needs.precheck.outputs.historical != 'true'
         run: sleep 600
 
       - uses: actions/checkout@v7
@@ -237,6 +241,7 @@ jobs:
 
       - name: Sync competitor dashboards to playlists
         id: sync_dashboards
+        if: needs.precheck.outputs.historical != 'true'
         env:
           FULL_SYNC: ${{ inputs.full_sync }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -338,12 +343,23 @@ jobs:
 
       - name: Export competitor dashboards
         id: export_dashboards
-        if: inputs.dry_run != true
+        if: inputs.dry_run != true && needs.precheck.outputs.historical != 'true'
         env:
           SOT_EMAIL: ${{ secrets.SOT_EMAIL }}
           SOT_PASSWORD: ${{ secrets.SOT_PASSWORD }}
         run: |
-          python scripts/sot_export_dashboards.py --config config/competitor_playlists.csv --storage-state sot_state.json --headless --fail-on-empty --auth-debug
+          python scripts/sot_export_dashboards.py --config config/competitor_playlists.csv --storage-state sot_state.json --headless --fail-on-empty --auth-debug --run-date "$RUN_DATE"
+
+      - name: Restore historical competitor exports
+        if: inputs.dry_run != true && needs.precheck.outputs.historical == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET }}
+          SUPABASE_STORAGE_PREFIX: competitor-exports
+        run: >-
+          python scripts/download_exports_from_storage.py --date "$RUN_DATE"
+          --exports-dir exports --authenticated --require-all
 
       - name: Upload competitor exports artifact
         if: inputs.dry_run != true

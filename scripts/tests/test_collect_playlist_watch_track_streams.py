@@ -4,7 +4,9 @@ import scripts.collect_playlist_watch_track_streams as c
 
 from scripts.collect_playlist_watch_track_streams import (
     normalize_items,
+    overall_check_failed,
     parse_playcount,
+    playlist_check_status,
     plan_memberships,
     tracks_to_collect,
 )
@@ -22,6 +24,15 @@ def item(tid, added="2026-11-01T10:00:00Z", **extra):
 
 
 class TrackStreamsCollectorTests(unittest.TestCase):
+    def test_aborted_play_count_batch_fails_even_when_unattempted_tracks_would_hide_ratio(self):
+        self.assertEqual(playlist_check_status(3, 3, True), "failed")
+        self.assertTrue(overall_check_failed(1, 3, 100))
+
+    def test_small_failure_rate_and_empty_playlist_remain_valid(self):
+        self.assertEqual(playlist_check_status(1, 100, False), "partial")
+        self.assertEqual(playlist_check_status(0, 0, False), "ok")
+        self.assertFalse(overall_check_failed(0, 1, 100))
+
     def test_normalize_skips_local_episodes_null_and_duplicates(self):
         items = [
             item(A),

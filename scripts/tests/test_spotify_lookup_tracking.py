@@ -225,3 +225,21 @@ def test_two_valid_empty_searches_still_count_a_batch_miss(pipeline):
     else:
         pipeline.enrich_batch(pg, sp, 10)
     assert pg.patch.call_args.args[1]["spotify_lookup_misses"] == 2
+
+
+@pytest.mark.parametrize("item", [
+    {"name": "Track", "artists": [{"id": "artist", "name": "Artist"}]},
+    {"id": "track", "name": "Track", "artists": []},
+    {"id": "track", "name": "Track", "artists": [{"id": "artist"}]},
+])
+def test_incomplete_spotify_hit_is_an_error_and_never_clears_good_metadata(pipeline, item):
+    pg = Mock()
+    pg.select.return_value = [{"isrc": "GBABC2600001", "spotify_artist_ids": ["old-artist"]}]
+    spotify = pipeline.Spotify("offline", "offline")
+    spotify.get = Mock(return_value={"tracks": {"items": [item]}})
+    spotify.get_artists = Mock(return_value=[])
+    if pipeline is competitor:
+        pipeline.enrich_batch(pg, Mock(), spotify, 10)
+    else:
+        pipeline.enrich_batch(pg, spotify, 10)
+    pg.patch.assert_not_called()

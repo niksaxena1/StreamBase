@@ -11,10 +11,40 @@ from scripts.ingest_competitor_exports_to_supabase import (
     load_playlists_csv,
     normalize_competitor_analytics,
     parse_release_date,
+    preserve_track_first_seen,
+    plan_membership_changes,
+    has_complete_playlist_coverage,
 )
 
 
 class CompetitorIngestTests(unittest.TestCase):
+    def test_import_preserves_earliest_observation_and_keeps_new_tracks_on_run_date(self):
+        rows = {
+            "AA1": {"isrc": "AA1", "first_seen": "2026-12-12", "last_seen": "2026-12-12"},
+            "BB2": {"isrc": "BB2", "first_seen": "2026-12-12", "last_seen": "2026-12-12"},
+        }
+        preserve_track_first_seen(
+            rows,
+            [{"isrc": "AA1", "first_seen": "2026-12-10"}],
+            [{"isrc": "AA1", "valid_from": "2026-12-09"}],
+        )
+        self.assertEqual(rows["AA1"]["first_seen"], "2026-12-09")
+        self.assertEqual(rows["BB2"]["first_seen"], "2026-12-12")
+
+    def test_same_day_membership_addition_is_retracted_and_older_membership_closes(self):
+        same_day = {"id": 1, "isrc": "NEW", "valid_from": "2026-12-12"}
+        old = {"id": 2, "isrc": "OLD", "valid_from": "2026-12-11"}
+        added, close_rows, retract_rows = plan_membership_changes(
+            [same_day, old], set(), date(2026, 12, 12)
+        )
+        self.assertEqual(added, set())
+        self.assertEqual(close_rows, [old])
+        self.assertEqual(retract_rows, [same_day])
+
+    def test_complete_empty_playlist_coverage_is_a_real_complete_day(self):
+        self.assertTrue(has_complete_playlist_coverage({"empty", "active"}, {"empty", "active"}))
+        self.assertFalse(has_complete_playlist_coverage({"empty", "active"}, {"active"}))
+
     def test_load_competitor_playlists_csv_includes_label_key(self):
         with tempfile.TemporaryDirectory() as td:
             csv_path = Path(td) / "competitor_playlists.csv"

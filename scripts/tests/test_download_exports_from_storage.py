@@ -49,3 +49,15 @@ class DownloadExportsTests(unittest.TestCase):
             }), patch("scripts.download_exports_from_storage.requests.get", return_value=Mock(status_code=404)):
                 main()
             self.assertEqual(output.read_text(), "restored=0\n")
+
+    def test_required_historical_exports_fail_when_any_playlist_is_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            argv = ["download", "--date", "2026-11-26", "--exports-dir", td,
+                    "--playlist-keys", "present,missing", "--authenticated", "--require-all"]
+            with patch("sys.argv", argv), patch.dict(os.environ, {
+                "SUPABASE_URL": "https://example.invalid", "SUPABASE_SERVICE_ROLE_KEY": "test-key",
+            }), patch("scripts.download_exports_from_storage.requests.get", side_effect=[
+                Mock(status_code=200, content=b"isrc,name\n"), Mock(status_code=404),
+            ]):
+                with self.assertRaises(SystemExit):
+                    main()

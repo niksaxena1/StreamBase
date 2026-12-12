@@ -43,6 +43,7 @@ def main():
     )
     ap.add_argument("--github-output", help="Append restored=<count> to this GitHub Actions output file")
     ap.add_argument("--authenticated", action="store_true", help="Use service-role downloads (also works for private buckets)")
+    ap.add_argument("--require-all", action="store_true", help="Fail unless every requested playlist export is restored")
     args = ap.parse_args()
 
     supabase_url = os.environ.get("SUPABASE_URL", "").strip()
@@ -128,6 +129,8 @@ def main():
             print(f"  [-] Error downloading {file_name}: {e}")
     
     print(f"[OK] Downloaded {downloaded_count} files to {local_dir}")
+    if args.require_all and downloaded_count != len(playlist_keys):
+        raise SystemExit(f"Only restored {downloaded_count} of {len(playlist_keys)} requested exports")
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as f:
             f.write(f"restored={downloaded_count}\n")

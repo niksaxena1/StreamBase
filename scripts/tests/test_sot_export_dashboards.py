@@ -58,6 +58,24 @@ class ReuseExportTests(unittest.TestCase):
                 self.run_exports(td)
             browser.assert_not_called()
 
+    def test_requested_historical_date_controls_export_directory(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "2026/11/25"
+            folder.mkdir(parents=True)
+            for key in ("good", "bad"):
+                (folder / f"{key}.csv").write_text("isrc,name\nA,Track\n", encoding="utf-8")
+            config = Path(td) / "playlists.csv"
+            config.write_text(
+                "playlist_key,display_name,dashboard_url,is_catalog,min_rows\n"
+                "good,Good,https://example.com/good,false,1\n"
+                "bad,Bad,https://example.com/bad,false,1\n", encoding="utf-8",
+            )
+            argv = ["export", "--config", str(config), "--out-dir", td, "--fail-on-empty",
+                    "--skip-existing", "--run-date", "2026-11-25"]
+            with patch("sys.argv", argv), patch("scripts.sot_export_dashboards.sync_playwright") as browser:
+                main()
+            browser.assert_not_called()
+
     def test_bad_missing_and_unreadable_files_download_and_second_pass_still_runs(self):
         for content in ("isrc,name\n", None, b"\xff"):
             with self.subTest(content=content), tempfile.TemporaryDirectory() as td:

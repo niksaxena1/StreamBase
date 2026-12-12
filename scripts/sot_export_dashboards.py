@@ -363,6 +363,7 @@ def main():
     ap.add_argument("--email", default=os.environ.get("SOT_EMAIL", ""), help="SpotOnTrack login email (optional)")
     ap.add_argument("--password", default=os.environ.get("SOT_PASSWORD", ""), help="SpotOnTrack login password (optional)")
     ap.add_argument("--out-dir", default="exports")
+    ap.add_argument("--run-date", help="Export date (YYYY-MM-DD, default: current UTC date)")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--fail-on-empty", action="store_true", help="Treat 0-row exports as failures")
     ap.add_argument("--skip-existing", action="store_true", help="Reuse today's CSVs that pass row-count checks")
@@ -394,7 +395,11 @@ def main():
     if not playlists:
         raise SystemExit("No playlists loaded.")
 
-    y, m, d = utc_date_parts()
+    if args.run_date:
+        export_date = datetime.strptime(args.run_date, "%Y-%m-%d").date()
+        y, m, d = f"{export_date.year:04d}", f"{export_date.month:02d}", f"{export_date.day:02d}"
+    else:
+        y, m, d = utc_date_parts()
     base_dir = Path(args.out_dir) / y / m / d
     base_dir.mkdir(parents=True, exist_ok=True)
 

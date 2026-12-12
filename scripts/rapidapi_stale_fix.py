@@ -191,12 +191,13 @@ def usage_for_period(pg: Postgrest, run_date: str, existing: list) -> dict:
             elif provider in ("beat_analytics", "music_metrics") and str(row.get("usage_date")) == run_date:
                 usage[provider] = int(row.get("calls") or 0)
         return usage
-    except Exception:
+    except Exception as exc:
+        print(f"Warning: provider usage could not be verified; metered sources disabled ({exc}).")
         return {
-            "music_analytics": sum(1 for r in existing if "MusicAnalytics" in str(r.get("note", ""))),
-            "checkleakedcc": sum(1 for r in existing if "CheckLeakedCC" in str(r.get("note", ""))),
-            "beat_analytics": sum(1 for r in existing if "Beat Analytics" in str(r.get("note", ""))),
-            "music_metrics": sum(1 for r in existing if "Music Metrics" in str(r.get("note", ""))),
+            "music_analytics": MUSIC_ANALYTICS_MONTHLY_CAP,
+            "checkleakedcc": CHECKLEAKEDCC_MONTHLY_CAP,
+            "beat_analytics": BEAT_ANALYTICS_DAILY_CAP,
+            "music_metrics": MUSIC_METRICS_DAILY_CAP,
         }
 
 
@@ -204,32 +205,28 @@ _TODAY_CALLS: dict = {}
 
 
 def record_provider_call(pg: Postgrest, run_date: str, provider: str, current_usage: dict):
-    # current_usage holds the quota view (month-to-date for monthly providers); the stored row
-    # for run_date must hold only that day's calls, or summing the month double-counts.
+    caps = {
+        "beat_analytics": (BEAT_ANALYTICS_DAILY_CAP, False),
+        "music_metrics": (MUSIC_METRICS_DAILY_CAP, False),
+        "music_analytics": (MUSIC_ANALYTICS_MONTHLY_CAP, True),
+        "checkleakedcc": (CHECKLEAKEDCC_MONTHLY_CAP, True),
+    }
+    if provider not in caps:
+        raise ValueError(f"Unknown metered stream provider: {provider}")
+    cap, monthly = caps[provider]
+    result = pg.rpc(
+        "reserve_stream_lookup_call",
+        {"p_usage_date": run_date, "p_provider": provider, "p_cap": cap, "p_monthly": monthly},
+        idempotent=False,
+    )
+    if isinstance(result, list):
+        result = result[0] if result else None
+    if isinstance(result, dict):
+        result = next(iter(result.values()), None)
+    if result is None:
+        return False
     current_usage[provider] = int(current_usage.get(provider, 0)) + 1
-    key = (run_date, provider)
-    if key not in _TODAY_CALLS:
-        try:
-            rows = pg.select("stream_lookup_usage", "calls",
-                             f"usage_date=eq.{run_date}&provider=eq.{provider}&limit=1")
-            _TODAY_CALLS[key] = int(rows[0].get("calls") or 0) if rows else 0
-        except Exception:
-            _TODAY_CALLS[key] = 0
-    _TODAY_CALLS[key] += 1
-    try:
-        pg.upsert(
-            "stream_lookup_usage",
-            [
-                {
-                    "usage_date": run_date,
-                    "provider": provider,
-                    "calls": _TODAY_CALLS[key],
-                }
-            ],
-            "usage_date,provider",
-        )
-    except Exception:
-        pass
+    return True
 
 
 def enrich_fixed_tracks(pg: Postgrest, fixed: list) -> list:
@@ -596,7 +593,14 @@ def main():
             provider_attempted[name] += 1
             source_stats[name]["attempts"] += 1
             if usage_key:
-                record_provider_call(pg, usage_date, usage_key, usage)
+                try:
+                    reserved = record_provider_call(pg, usage_date, usage_key, usage)
+                except Exception as e:
+                    print(f"    {isrc}: {name} quota reservation failed; skipping source - {e}")
+                    continue
+                if not reserved:
+                    print(f"    {isrc}: {name} quota is exhausted; skipping source")
+                    continue
             try:
                 value = fetch(c)
             except Exception as e:
