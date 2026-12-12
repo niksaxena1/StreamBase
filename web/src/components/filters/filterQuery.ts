@@ -88,7 +88,7 @@ export type PlaylistDataPoint = {
 
 export type DateDataPoint = {
   date: string;
-  daily_streams: number;
+  daily_streams: number | null;
   cumulative_streams: number;
   track_count: number;
   growth_pct: number | null;

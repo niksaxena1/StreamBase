@@ -6,6 +6,7 @@ import { type TrackStreamsXYPoint } from "@/components/charts/TrackStreamsXYChar
 import { FilterBuilder, type TrackDataPoint, type PlaylistDataPoint, type DateDataPoint } from "@/components/filters";
 import { fetchApiJson } from "@/lib/api";
 import { addDaysISO, dataDateFromRunDate, SOT_DATA_LAG_DAYS } from "@/lib/sotDates";
+import { addHomeDateStats, rowsForDateScope } from "./homeDateStats";
 
 const TRACK_ARTIST_STATUS_OPTIONS = [
   { value: "__artist_status:in_house", label: "In-House" },
@@ -31,6 +32,9 @@ export function HomeFilterBuilderSection({
   >([]);
   const [playlistData, setPlaylistData] = useState<PlaylistDataPoint[]>([]);
   const [dateData, setDateData] = useState<DateDataPoint[]>([]);
+  const [loadedDateScope, setLoadedDateScope] = useState<string | null>(null);
+  const [dateDataLoading, setDateDataLoading] = useState(false);
+  const [dateDataError, setDateDataError] = useState<string | null>(null);
   const [dateScopePlaylistKey, setDateScopePlaylistKey] = useState("all_catalog");
   const [artistImagesById, setArtistImagesById] = useState<Map<string, string | null>>(new Map());
   const [inHouseArtistIds, setInHouseArtistIds] = useState<Set<string>>(new Set());
@@ -153,10 +157,17 @@ export function HomeFilterBuilderSection({
     if (!filterDataRequested) return;
     let cancelled = false;
     async function load() {
+      setDateData([]);
+      setLoadedDateScope(null);
+      setDateDataError(null);
       if (datasetMode === "competitor") {
-        if (!cancelled) setDateData([]);
+        if (!cancelled) {
+          setLoadedDateScope(dateScopePlaylistKey);
+          setDateDataLoading(false);
+        }
         return;
       }
+      setDateDataLoading(true);
       try {
         const url = dateScopePlaylistKey && dateScopePlaylistKey !== "all_catalog"
           ? `/api/dates/catalog-stats?playlist_key=${encodeURIComponent(dateScopePlaylistKey)}`
@@ -172,7 +183,7 @@ export function HomeFilterBuilderSection({
             const dayOfWeek = new Date(`${dataDate}T12:00:00Z`).getUTCDay();
             return {
               date: dataDate,
-              daily_streams: Number(row?.daily_streams ?? 0),
+              daily_streams: row?.daily_streams != null ? Number(row.daily_streams) : null,
               cumulative_streams: Number(row?.cumulative_streams ?? 0),
               track_count: Number(row?.track_count ?? 0),
               growth_pct: row?.growth_pct != null ? Number(row.growth_pct) : null,
@@ -184,41 +195,27 @@ export function HomeFilterBuilderSection({
           });
 
           // Second pass: derived statistical fields
-          setDateData(
-            base.map((row, idx) => {
-              const tc = row.track_count;
-              const streamsPerTrack = tc > 0 ? row.daily_streams / tc : null;
-              const isWeekend = row.day_of_week === 0 || row.day_of_week === 6;
-
-              // 7-day moving average (centered on current day, using up to 7 trailing days)
-              let movingAvg: number | null = null;
-              if (idx >= 6) {
-                let sum = 0;
-                for (let j = idx - 6; j <= idx; j++) sum += base[j].daily_streams;
-                movingAvg = Math.round((sum / 7) * 100) / 100;
-              }
-
-              // Week-over-week growth % (compare to same day 7 days ago)
-              let wowGrowth: number | null = null;
-              if (idx >= 7) {
-                const prev7 = base[idx - 7].daily_streams;
-                if (prev7 > 0) {
-                  wowGrowth = Math.round(((row.daily_streams - prev7) / prev7) * 10000) / 100;
-                }
-              }
-
-              return {
-                ...row,
-                streams_per_track: streamsPerTrack != null ? Math.round(streamsPerTrack * 100) / 100 : null,
-                is_weekend: isWeekend,
-                moving_avg_7d: movingAvg,
-                wow_growth_pct: wowGrowth,
-              };
-            }),
-          );
+          const withDateStats = addHomeDateStats(base);
+          setDateData(withDateStats.map((row) => {
+            const tc = row.track_count;
+            const streamsPerTrack = row.daily_streams != null && tc > 0 ? row.daily_streams / tc : null;
+            const isWeekend = row.day_of_week === 0 || row.day_of_week === 6;
+            return {
+              ...row,
+              streams_per_track: streamsPerTrack != null ? Math.round(streamsPerTrack * 100) / 100 : null,
+              is_weekend: isWeekend,
+            };
+          }));
+          setLoadedDateScope(dateScopePlaylistKey);
         }
       } catch {
-        // ignore
+        if (!cancelled) {
+          setDateData([]);
+          setLoadedDateScope(null);
+          setDateDataError("Could not load dates. Try changing the scope again.");
+        }
+      } finally {
+        if (!cancelled) setDateDataLoading(false);
       }
     }
     void load();
@@ -370,9 +367,17 @@ export function HomeFilterBuilderSection({
     <FilterBuilder
       trackData={trackData}
       playlistData={playlistData}
-      dateData={dateData}
+      dateData={rowsForDateScope(dateData, loadedDateScope, dateScopePlaylistKey)}
       dateScopePlaylistKey={dateScopePlaylistKey}
-      onDateScopeChange={setDateScopePlaylistKey}
+      onDateScopeChange={(key) => {
+        setDateData([]);
+        setLoadedDateScope(null);
+        setDateDataError(null);
+        setDateDataLoading(true);
+        setDateScopePlaylistKey(key);
+      }}
+      dateDataLoading={dateDataLoading}
+      dateDataError={dateDataError}
       artistImages={artistImages}
       artistOptions={artistOptions}
       trackArtistOptions={trackArtistOptions}

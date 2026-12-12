@@ -18,7 +18,7 @@ export function PlaylistPageClient(props: {
   latestDate: string | null;
   rangeDays: number;
   history: PlaylistDailyStatsRow[];
-  removedTracksCount: number;
+  removedTracksCount: number | null;
   playlistKey: string;
   overrideAnnotations: Array<{ date: string; note: string }>;
   datasetMode: "own" | "competitor";

@@ -17,7 +17,7 @@ import { granularityLabel } from "@/components/ui/GranularitySelect";
 import type { Granularity } from "@/components/ui/GranularitySelect";
 import { aggregateCumulativeSeries, aggregateDailySeries } from "@/lib/granularity";
 import { getChartColor, getStreamSeriesColor, useThemeColors } from "@/components/charts/useThemeColors";
-import { finiteNumber, formatPlaylistDirection } from "./playlistPresentation";
+import { finiteNumber, formatPlaylistDirection, playlistPeriodHeadline } from "./playlistPresentation";
 import { playlistDailyDelta } from "./playlistDailyDelta";
 
 type PlaylistDailyStatsRow = {
@@ -34,7 +34,7 @@ export function PlaylistMetricsClient(props: {
   latestDate: string | null;
   rangeDays: number;
   history: PlaylistDailyStatsRow[];
-  removedTracksCount: number;
+  removedTracksCount: number | null;
   playlistKey: string;
   overrideAnnotations: Array<{ date: string; note: string }>;
   metric: Metric;
@@ -107,7 +107,7 @@ export function PlaylistMetricsClient(props: {
   const latestMeasured = finiteNumber(props.metric === "tracks" ? effectiveLatest?.track_count : effectiveLatest?.total_streams_cumulative);
   const latestValue = latestMeasured == null ? null : props.metric === "revenue" ? latestMeasured * streamPayoutPerStreamUsd : latestMeasured;
 
-  const latestDaily = finiteNumber(dailyDescRaw[0]?.daily);
+  const latestDaily = playlistPeriodHeadline(dailyWithMaDesc[0]?.daily);
   const dailyDisplay = formatPlaylistDirection(latestDaily);
 
   const chartColor = props.metric === "streams"

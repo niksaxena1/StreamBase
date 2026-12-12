@@ -4,6 +4,7 @@ import { supabaseService } from "@/lib/supabase/service";
 import { cachedQueries, cachedQuery } from "@/lib/supabase/cache";
 import { PlaylistTracksSectionClient } from "./PlaylistTracksSectionClient";
 import { chunk } from "@/lib/competitorLabelScope";
+import { isPlaylistRemovalByDate } from "./playlistRemovalDate";
 
 function errorMessage(err: unknown): string {
   if (!err) return "unknown error";
@@ -74,9 +75,10 @@ async function rpcAddedTracks(svc: SupabaseClient, args: { playlistKey: string; 
   });
 }
 
-async function rpcRemovedTracks(svc: SupabaseClient, args: { playlistKey: string }) {
-  return svc.rpc("playlist_removed_tracks", {
+async function rpcRemovedTracks(svc: SupabaseClient, args: { playlistKey: string; runDate: string }) {
+  return svc.rpc("playlist_removed_tracks_as_of", {
     playlist_key: args.playlistKey,
+    as_of_date: args.runDate,
     limit_rows: 500,
   });
 }
@@ -113,7 +115,7 @@ export async function PlaylistTracksSection(props: {
 
   // NOTE: This cache stores *both data and errors*. When we change playlist RPCs,
   // we must bump this version to avoid serving stale cached error payloads.
-  const cacheKeyBase = `playlist-tables-v4-${props.playlistKey}-${props.latestRunDate}-${props.prevRunDate ?? "none"}-${props.cacheBuster ?? "none"}`;
+  const cacheKeyBase = `playlist-tables-v5-${props.playlistKey}-${props.latestRunDate}-${props.prevRunDate ?? "none"}-${props.cacheBuster ?? "none"}`;
 
   const results = await cachedQueries<{
     top: PlaylistTopTrackRow[];
@@ -137,7 +139,7 @@ export async function PlaylistTracksSection(props: {
         return { data: (data ?? []) as PlaylistAddedRow[], error };
       },
       removed: async () => {
-        const { data, error } = await rpcRemovedTracks(svc, { playlistKey: props.playlistKey });
+        const { data, error } = await rpcRemovedTracks(svc, { playlistKey: props.playlistKey, runDate: props.latestRunDate! });
         return { data: (data ?? []) as PlaylistRemovedRow[], error };
       },
     },
@@ -147,7 +149,7 @@ export async function PlaylistTracksSection(props: {
 
   const currentRows = results.top.data ?? [];
   const addedLast7Days = results.added.data ?? [];
-  const removed = results.removed.data ?? [];
+  const removed = (results.removed.data ?? []).filter((row) => isPlaylistRemovalByDate(row, props.latestRunDate!));
   const topErr = results.top.error;
   const addedErr = results.added.error;
   const removedErr = results.removed.error;

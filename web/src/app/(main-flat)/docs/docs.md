@@ -370,7 +370,7 @@ Shortcut:
 What you’re seeing:
 
 - `playlist_daily_stats` supplies totals and daily deltas
-- Membership drilldowns come from Postgres RPCs (top/added/removed tracks)
+- Membership drilldowns come from Postgres RPCs (top/added/removed tracks); removals are evaluated at the displayed snapshot date, including during rollback.
 
 ### Download/export data
 

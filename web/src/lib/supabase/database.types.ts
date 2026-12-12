@@ -3417,6 +3417,18 @@ export type Database = {
           valid_to: string
         }[]
       }
+      playlist_removed_tracks_as_of: {
+        Args: { as_of_date: string; limit_rows?: number; playlist_key: string }
+        Returns: {
+          album_image_url: string
+          artist_ids: string[]
+          artist_names: string[]
+          isrc: string
+          name: string
+          valid_from: string
+          valid_to: string
+        }[]
+      }
       playlist_series: {
         Args: { end_date: string; playlist_key: string; start_date: string }
         Returns: {

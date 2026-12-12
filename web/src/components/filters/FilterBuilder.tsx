@@ -108,6 +108,8 @@ type FilterBuilderProps = {
   playlistData: PlaylistDataPoint[];
   // Date data (per-playlist or catalog-wide daily aggregates)
   dateData: DateDataPoint[];
+  dateDataLoading?: boolean;
+  dateDataError?: string | null;
   // Current playlist scope for dates entity
   dateScopePlaylistKey?: string;
   onDateScopeChange?: (key: string) => void;
@@ -128,6 +130,8 @@ export function FilterBuilder({
   trackData,
   playlistData,
   dateData,
+  dateDataLoading = false,
+  dateDataError = null,
   dateScopePlaylistKey = "all_catalog",
   onDateScopeChange,
   artistImages,
@@ -156,6 +160,17 @@ export function FilterBuilder({
   const [hasApplied, setHasApplied] = useState(false);
   const [unmatchedIsrcs, setUnmatchedIsrcs] = useState<string[]>([]);
   const pendingAutoApply = useRef(false);
+  const previousDateScope = useRef(dateScopePlaylistKey);
+
+  useEffect(() => {
+    if (previousDateScope.current === dateScopePlaylistKey) return;
+    previousDateScope.current = dateScopePlaylistKey;
+    if (currentFilter?.entityType === "dates") {
+      setResults([]);
+      setHasApplied(false);
+      setError(null);
+    }
+  }, [currentFilter?.entityType, dateScopePlaylistKey]);
 
   // Movement date range for moved_distro / moved_entity fields
   const [movementStartDate, setMovementStartDate] = useState<string>("");
@@ -675,6 +690,10 @@ export function FilterBuilder({
   const dataCountLabel =
     currentFilter?.entityType === "tracks" && trackDataLoading && trackData.length === 0
       ? "loading"
+      : currentFilter?.entityType === "dates" && dateDataLoading
+      ? "loading"
+      : currentFilter?.entityType === "dates" && dateDataError
+      ? "error"
       : `${dataCount.toLocaleString()} total`;
 
   const entityOptions: ComboboxOption[] = useMemo(
@@ -747,6 +766,9 @@ export function FilterBuilder({
               <span className="text-xs" style={{ color: "var(--sb-muted)" }}>
                 ({dataCountLabel})
               </span>
+              {currentFilter.entityType === "dates" && dateDataError ? (
+                <span role="alert" className="text-xs text-rose-600 dark:text-rose-300">{dateDataError}</span>
+              ) : null}
             </div>
 
             {/* Playlist scope selector (only for Dates entity) */}
