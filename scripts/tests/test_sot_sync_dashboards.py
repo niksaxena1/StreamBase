@@ -496,3 +496,68 @@ def test_run_uses_resolved_dataset(state_run, config, dataset, expected):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("scan_result", ["error", "unconfirmed_empty", "short_source"])
+def test_incomplete_scans_never_toggle_dashboard_tracks(state_run, monkeypatch, scan_result):
+    state_run.source.get.return_value = PlaylistSnapshot("new", 2)
+    state_run.dashboard.return_value = {"one", "two"}
+    state_run.playlist.return_value = ["one", "two"]
+    if scan_result == "error":
+        state_run.dashboard.side_effect = RuntimeError("dashboard scan failed")
+    elif scan_result == "unconfirmed_empty":
+        state_run.dashboard.return_value = set()
+        monkeypatch.setattr("scripts.sot_sync_dashboards.confirmed_empty_page", lambda *args, **kwargs: False)
+    else:
+        state_run.playlist.return_value = ["one"]
+
+    assert state_run.run() == 0
+    assert state_run.summary()["total_skipped"] == 1
+    assert json.loads(state_run.path.read_text()) == {}
+    state_run.toggle.assert_not_called()
+
+
+def test_confirmed_empty_dashboard_can_bootstrap(state_run):
+    state_run.dashboard.return_value = set()
+
+    assert state_run.run() == 0
+    assert state_run.summary()["total_added"] == 1
+    state_run.toggle.assert_called_once()
+    assert state_run.path.exists()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_same_size_snapshot_change_waits_for_source_membership(state_run, legacy):
+    state_run.source.get.return_value = PlaylistSnapshot("old", 2)
+    state_run.source.exported_count.return_value = 2
+    state_run.dashboard.return_value = {"one", "two"}
+    state_run.playlist.return_value = ["one", "two"]
+    if legacy:
+        state = SyncState(str(state_run.path))
+        state.complete(state_run.task, PlaylistSnapshot("old", 2), successful=True, track_count=2)
+    else:
+        assert state_run.run() == 0
+
+    snapshot = PlaylistSnapshot("new", 2)
+    state_run.source.get.return_value = snapshot
+    for _ in range(2):
+        assert state_run.run() == 0
+        state = SyncState(str(state_run.path))
+        assert not state.should_skip(state_run.task, snapshot, exported_count=2)
+        assert state_run.summary()["skipped_unchanged"] == 0
+    state_run.toggle.assert_not_called()
+
+    state_run.playlist.return_value = ["one", "three"]
+    assert state_run.run() == 0
+    assert state_run.summary()["total_added"] == state_run.summary()["total_removed"] == 1
+    assert SyncState(str(state_run.path)).should_skip(state_run.task, snapshot, exported_count=2)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_sync_preview_never_refreshes_while_retrying(state_run, monkeypatch, dry_run):
+    refresh = Mock()
+    monkeypatch.setattr("scripts.sot_sync_dashboards.try_click_refresh_now", refresh)
+    state_run.playlist.side_effect = [[], ["one"]]
+
+    assert state_run.run(dry_run=dry_run) == 0
+    assert refresh.call_count == (0 if dry_run else 1)

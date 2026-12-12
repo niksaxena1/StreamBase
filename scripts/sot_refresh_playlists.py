@@ -217,9 +217,9 @@ def load_refresh_tasks(path: str) -> List[RefreshTask]:
     return out
 
 
-def try_click_refresh_now(page) -> str:
+def try_click_refresh_now(page, *, dry_run: bool = False) -> str:
     """
-    Returns one of: clicked | missing | disabled | error
+    Returns one of: clicked | would_click | missing | disabled | error
     """
     try:
         btn = page.get_by_role("button", name="Refresh now")
@@ -243,6 +243,8 @@ def try_click_refresh_now(page) -> str:
             # If we can't determine enabled state, still attempt click.
             pass
 
+        if dry_run:
+            return "would_click"
         first.click(timeout=2_500)
         fast_pause(0.4, 0.9)
         return "clicked"
@@ -316,10 +318,7 @@ def run_refresh(
                     fast_pause(0.35, 0.85)
 
                 if dry_run:
-                    # Best-effort check without clicking.
-                    status = try_click_refresh_now(page)
-                    if status == "clicked":
-                        status = "would_click"
+                    status = try_click_refresh_now(page, dry_run=True)
                     log_row(log_path, task, status, "dry_run")
                     if status == "would_click":
                         clicked += 1

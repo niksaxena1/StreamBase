@@ -17,8 +17,9 @@ STEPS = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["sync_expor
 
 @unittest.skipUnless(shutil.which("bash"), "Workflow shell checks require bash")
 class RetryWorkflowTests(unittest.TestCase):
-    def run_step(self, name, variables=None, expressions=None, python_stub="return 0", prepare=None):
-        step = next(step for step in STEPS if step.get("name") == name)
+    def run_step(self, name, variables=None, expressions=None, python_stub="return 0", prepare=None,
+                 *, steps=STEPS, returncode=0):
+        step = next(step for step in steps if step.get("name") == name)
         script = step["run"]
         for expression, value in (expressions or {}).items():
             script = script.replace("${{ " + expression + " }}", value)
@@ -36,7 +37,7 @@ class RetryWorkflowTests(unittest.TestCase):
             with patch.dict(os.environ, env):
                 result = subprocess.run([shutil.which("bash"), "-e", "-o", "pipefail", "-c", stub + script],
                                         cwd=td, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, returncode, result.stderr)
             return output.read_text() if output.exists() else "", calls.read_text() if calls.exists() else ""
 
     def test_restore_historical_date_or_missing_secrets_falls_back_without_download(self):
@@ -50,6 +51,43 @@ class RetryWorkflowTests(unittest.TestCase):
         output, calls = self.run_step("Restore today's exports from earlier attempts", python_stub="return 1")
         self.assertEqual(output, "restored=0\n")
         self.assertIn("download_exports_from_storage.py", calls)
+
+    def test_uncertain_restore_discards_downloaded_files_before_export(self):
+        stub = """day="exports/${RUN_DATE//-//}"
+            mkdir -p "$day"
+            touch "$day/rejected.csv"
+            return 1"""
+        output, calls = self.run_step("Restore today's exports from earlier attempts", python_stub=stub)
+        self.assertEqual(output, "restored=0\n")
+        self.assertIn("--strict", calls)
+
+        # A full export would find no stale files if it failed and only the upload ran.
+        step = next(s for s in STEPS if s.get("id") == "restore_exports")
+        with tempfile.TemporaryDirectory() as td:
+            env = dict(os.environ, RUN_DATE=datetime.now(timezone.utc).date().isoformat(),
+                       SUPABASE_URL="https://example.invalid", SUPABASE_SERVICE_ROLE_KEY="key",
+                       GITHUB_OUTPUT=str(Path(td) / "output"))
+            result = subprocess.run([shutil.which("bash"), "-e", "-c", "python() { " + stub + "; }\n" + step["run"]],
+                                    cwd=td, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(list(Path(td).glob("exports/**/*.csv")))
+
+    def test_live_export_with_no_restore_stops_after_utc_rollover(self):
+        output, calls = self.run_step("Export dashboards", {"RESTORED": "0", "RUN_DATE": "2000-01-01"},
+                                      returncode=1)
+        self.assertEqual((output, calls), ("", ""))
+
+    def test_ingest_rechecks_success_and_never_proceeds_on_uncertain_status(self):
+        legacy = WORKFLOW.with_name("sot_daily_export.yml")
+        legacy_steps = yaml.safe_load(legacy.read_text(encoding="utf-8"))["jobs"]["export"]["steps"]
+        for steps in (STEPS, legacy_steps):
+            for result, stub in ((0, "echo true; return 0"), (1, "return 1")):
+                with self.subTest(legacy=steps is legacy_steps, returncode=result):
+                    output, calls = self.run_step("Ingest exports into Supabase Postgres (optional)",
+                                                  python_stub=stub, steps=steps, returncode=result)
+                    self.assertEqual(output, "")
+                    self.assertIn("sot_ingestion_precheck.py", calls)
+                    self.assertNotIn("ingest_exports_to_supabase.py", calls)
 
     def _restore_with_files(self, restored_keys):
         """Run the restore step with three configured playlists and some already-restored CSVs."""

@@ -62,10 +62,14 @@ exports from a failed attempt. For a run dated UTC today, the pipeline restores
 those files from Storage, skips dashboard sync if any were restored, and downloads
 only playlists whose CSV is missing or fails its row-count checks. Approved empty
 playlists are reusable too. A failed export still fails the job and blocks ingestion.
-If restore is unavailable, the pipeline does a normal full run. First attempts and
-`force_reingest` runs still sync and export everything; dry runs never restore or
-upload files. Historical run dates do not restore files because the exporter uses
-UTC today's folder.
+If restore cannot verify every requested object, the pipeline discards the restored
+files and does a full run. Use `force_reingest` to export everything again for UTC
+today. Dry runs never restore or upload files.
+
+Historical own-catalog runs restore and validate the requested date's complete
+export set without using SpotOnTrack or uploading to Storage. Historical ingestion
+requires that no ingestion attempt exists on or after the requested date, since a
+replay can otherwise change newer playlist memberships.
 
 ## Setup (owner, once)
 

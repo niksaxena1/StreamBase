@@ -136,13 +136,11 @@ def goto_best_effort(page, url: str) -> None:
     Prefer networkidle (more reliable for JS-rendered lists), but fall back to domcontentloaded.
     """
     try:
-        page.goto(url, wait_until="networkidle", timeout=NAV_TIMEOUT_MS)
-        return
+        response = page.goto(url, wait_until="networkidle", timeout=NAV_TIMEOUT_MS)
     except PWTimeout:
-        pass
-    except Exception:
-        pass
-    page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+        response = page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+    if (response is not None and not response.ok) or page.url.rstrip("/") != url.rstrip("/"):
+        raise RuntimeError("Dashboard or playlist navigation failed")
 
 
 # Both dashboard and playlist track rows live in tables; sidebar quick links do not.
@@ -362,17 +360,14 @@ def extract_unique_hrefs(page, selectors: Sequence[str]) -> List[str]:
     seen: Set[str] = set()
     unique: List[str] = []
     for sel in selectors:
-        try:
-            hrefs = page.eval_on_selector_all(sel, "els => els.map(e => e.href).filter(Boolean)")
-            for h in hrefs:
-                if not _is_individual_track_url(h):
-                    continue
-                norm = _normalize_track_url(h)
-                if norm not in seen:
-                    seen.add(norm)
-                    unique.append(norm)
-        except Exception:
-            pass
+        hrefs = page.eval_on_selector_all(sel, "els => els.map(e => e.href).filter(Boolean)")
+        for h in hrefs:
+            if not _is_individual_track_url(h):
+                continue
+            norm = _normalize_track_url(h)
+            if norm not in seen:
+                seen.add(norm)
+                unique.append(norm)
     return unique
 
 
@@ -409,7 +404,12 @@ def scan_dashboard_tracks(page, dashboard_url: str) -> Set[str]:
         page.mouse.wheel(0, 4200)
         fast_pause(0.05, 0.12)
 
-    return set(extract_unique_hrefs(page, selectors))
+    else:
+        raise RuntimeError("Dashboard track list did not settle")
+    tracks = set(extract_unique_hrefs(page, selectors))
+    if last_count and not tracks:
+        raise RuntimeError("Could not extract dashboard track links")
+    return tracks
 
 
 def scan_playlist_tracks(page, playlist_url: str) -> List[str]:
@@ -456,8 +456,8 @@ def scan_playlist_tracks(page, playlist_url: str) -> List[str]:
             try:
                 page.mouse.wheel(0, 4200)
                 scrolled = True
-            except Exception:
-                pass
+            except Exception as exc:
+                raise RuntimeError("Could not scroll playlist track list") from exc
 
         fast_pause(0.06, 0.14)
         urls = extract_unique_hrefs(page, selectors)
@@ -468,6 +468,10 @@ def scan_playlist_tracks(page, playlist_url: str) -> List[str]:
             stable += 1
             if stable >= 10:
                 break
+    else:
+        raise RuntimeError("Playlist track list did not settle")
+    if last_len and not urls:
+        raise RuntimeError("Playlist track links disappeared during scan")
     return urls
 
 
@@ -475,25 +479,18 @@ def scan_with_retry(
     scan_fn, page, url: str, max_attempts: int = RETRIES, refresh: bool = False,
     empty_check: Optional[Callable[[], bool]] = None,
 ):
-    last_note = "empty"
     for attempt in range(1, max_attempts + 1):
         try:
             out = scan_fn(page, url)
-            last_note = "ok" if out else "empty"
-        except PWTimeout:
-            out = []
-            last_note = "timeout"
+            if out:
+                return out
+            if out is not None and empty_check is not None and empty_check():
+                return out
         except Exception:
-            out = []
-            last_note = "error"
-        if out and len(out) > 0:
-            return out
-        if last_note == "empty" and empty_check is not None and empty_check():
-            return out
+            pass
 
         # If we hit an anti-bot / outage page, waiting longer is more effective than tight retries.
         if page_looks_blocked(page):
-            last_note = "blocked"
             time.sleep(8.0 + attempt * 3.0)
 
         if refresh:
@@ -506,7 +503,7 @@ def scan_with_retry(
 
         fast_pause(0.6 + attempt * 0.2, 1.0 + attempt * 0.3)
 
-    return out if last_note == "empty" else None
+    return None
 
 
 def enable_turbo_blocking(context) -> None:
@@ -737,14 +734,14 @@ def run_sync(
                     return 3
 
         for n, (task, snapshot) in enumerate(pending_tasks, start=1):
-            if state:
-                state.invalidate(task.playlist_key)
+            prior_checkpoint = state.invalidate(task.playlist_key) if state else None
 
-            def checkpoint(successful: bool = False) -> None:
+            def checkpoint(successful: bool = False, *, already_mirrored: bool = False) -> None:
                 if state:
                     state.complete(task, snapshot, successful=(
                         successful and dashboard_tracks is not None and playlist_tracks is not None
-                    ), track_count=len(playlist_set))
+                    ), track_count=len(playlist_set), source_tracks=playlist_set,
+                        legacy_checkpoint=prior_checkpoint if already_mirrored else None)
 
             # Rotate browser context periodically to avoid accumulated throttling.
             if n > 1 and (n - 1) % CONTEXT_ROTATION_INTERVAL == 0:
@@ -784,23 +781,23 @@ def run_sync(
                 dashboard_empty_check = lambda: confirmed_empty_page(page, task.dashboard_url, dashboard=True)
                 dashboard_tracks = scan_with_retry(
                     scan_dashboard_tracks, page, task.dashboard_url, refresh=False,
-                    empty_check=dashboard_empty_check if task.allow_empty else None,
+                    empty_check=dashboard_empty_check,
                 )
-                dashboard_set = set(dashboard_tracks or [])
-                dashboard_empty = task.allow_empty and dashboard_tracks is not None and not dashboard_set and dashboard_empty_check()
+                dashboard_set = set(dashboard_tracks) if dashboard_tracks is not None else set()
+                dashboard_empty = dashboard_tracks is not None and not dashboard_set
                 playlist_empty_check = lambda: confirmed_empty_page(page, playlist_url, dashboard=False)
                 playlist_tracks = scan_with_retry(
-                    scan_playlist_tracks, page, playlist_url, refresh=True,
-                    empty_check=playlist_empty_check if dashboard_empty else None,
+                    scan_playlist_tracks, page, playlist_url, refresh=not dry_run,
+                    empty_check=playlist_empty_check if task.allow_empty and dashboard_empty else None,
                 )
-                playlist_set = set(playlist_tracks or [])
-                expected_empty = dashboard_empty and playlist_tracks is not None and not playlist_set and playlist_empty_check()
+                playlist_set = set(playlist_tracks) if playlist_tracks is not None else set()
+                expected_empty = dashboard_empty and playlist_tracks is not None and not playlist_set
                 if expected_empty:
                     break
 
-                # If both are non-empty (and meet any configured minimum), proceed.
-                min_ok = (task.min_rows <= 0) or (len(playlist_set) >= task.min_rows)
-                if dashboard_set and playlist_set and min_ok:
+                short_source = snapshot is not None and len(playlist_set) < snapshot.tracks_total
+                if (dashboard_tracks is not None and playlist_set
+                        and len(playlist_set) >= task.min_rows and not short_source):
                     break
 
                 if attempt < TASK_RETRIES:
@@ -830,8 +827,10 @@ def run_sync(
                         pass
                     time.sleep(wait_s)
 
-            print(f"✅ Dashboard tracks found: {len(dashboard_set)}")
-            print(f"✅ Playlist tracks found:  {len(playlist_set)}")
+            if dashboard_tracks is not None:
+                print(f"✅ Dashboard tracks found: {len(dashboard_set)}")
+            if playlist_tracks is not None:
+                print(f"✅ Playlist tracks found:  {len(playlist_set)}")
 
             if expected_empty:
                 print("Already synced: empty (allow_empty=true; both pages confirmed empty).")
@@ -840,9 +839,13 @@ def run_sync(
                 checkpoint(successful=True)
                 continue
 
-            # SAFETY: never mirror to/from empty
-            if len(playlist_set) == 0:
-                print("🛑 Safety: playlist scan returned 0 after retries. Skipping.")
+            if playlist_tracks is None or short_source:
+                note = (
+                    f"SOT count {len(playlist_set)} differs from Spotify count {snapshot.tracks_total}"
+                    if playlist_tracks is not None and short_source
+                    else "playlist scan failed after retries"
+                )
+                print(f"🛑 Safety: {note}. Skipping.")
                 html_p, png_p = debug_dump(page, f"playlist_empty_{task.playlist_key}")
                 log_row(
                     log_path,
@@ -850,7 +853,7 @@ def run_sync(
                     -1,
                     playlist_url,
                     "skip",
-                    f"playlist scan returned 0 after retries (task_retries={TASK_RETRIES}) debug_html={html_p or 'n/a'} debug_png={png_p or 'n/a'}",
+                    f"{note} (task_retries={TASK_RETRIES}) debug_html={html_p or 'n/a'} debug_png={png_p or 'n/a'}",
                 )
                 total_skipped += 1
                 checkpoint()
@@ -871,8 +874,8 @@ def run_sync(
                 checkpoint()
                 continue
 
-            if should_skip_empty_dashboard(len(dashboard_set), len(playlist_set)):
-                print("🛑 Safety: dashboard scan returned 0 after retries. Skipping.")
+            if dashboard_tracks is None:
+                print("🛑 Safety: dashboard scan failed after retries. Skipping.")
                 html_p, png_p = debug_dump(page, f"dashboard_empty_{task.playlist_key}")
                 log_row(
                     log_path,
@@ -880,7 +883,7 @@ def run_sync(
                     -1,
                     task.dashboard_url,
                     "skip",
-                    f"dashboard scan returned 0 after retries (task_retries={TASK_RETRIES}) debug_html={html_p or 'n/a'} debug_png={png_p or 'n/a'}",
+                    f"dashboard scan failed after retries (task_retries={TASK_RETRIES}) debug_html={html_p or 'n/a'} debug_png={png_p or 'n/a'}",
                 )
                 total_skipped += 1
                 checkpoint()
@@ -932,7 +935,7 @@ def run_sync(
 
             if len(to_add) == 0 and len(to_remove) == 0:
                 print("✅ Already mirrored. Nothing to do.")
-                checkpoint(successful=not no_sync or not (dashboard_set - playlist_set))
+                checkpoint(successful=not no_sync or not (dashboard_set - playlist_set), already_mirrored=True)
                 continue
 
             # Add first (safer): if the job fails mid-run, we prefer leaving extra tracks

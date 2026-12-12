@@ -5,7 +5,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import List, Tuple
 
@@ -305,6 +305,8 @@ def download_one(page, pl: Playlist, out_path: Path) -> Tuple[bool, str]:
         return False, "logged_out"
 
     if is_confirmed_empty_dashboard(page) or not wait_for_export_button(page):
+        if is_logged_out(page):
+            return False, "logged_out"
         if not is_confirmed_empty_dashboard(page):
             return False, "export_button_not_visible"
         if pl.allow_empty and not pl.is_catalog and pl.min_rows == 0:
@@ -336,8 +338,8 @@ def download_with_retries(page, pl: Playlist, out_path: Path) -> Tuple[bool, str
         except PWTimeout:
             # Navigation/readiness can fail before download_one's download guard.
             ok, note = False, "page_timeout"
-        if ok:
-            return True, note
+        if ok or note == "logged_out":
+            return ok, note
 
         last = note
         sleep_time = RETRY_SLEEP_SECONDS + (attempt * 1.2)
@@ -363,6 +365,8 @@ def main():
     ap.add_argument("--email", default=os.environ.get("SOT_EMAIL", ""), help="SpotOnTrack login email (optional)")
     ap.add_argument("--password", default=os.environ.get("SOT_PASSWORD", ""), help="SpotOnTrack login password (optional)")
     ap.add_argument("--out-dir", default="exports")
+    ap.add_argument("--run-date", type=date.fromisoformat, help="Expected UTC export date")
+    ap.add_argument("--validate-existing", action="store_true", help="Validate saved CSVs without opening a browser")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--fail-on-empty", action="store_true", help="Treat 0-row exports as failures")
     ap.add_argument("--skip-existing", action="store_true", help="Reuse today's CSVs that pass row-count checks")
@@ -395,8 +399,15 @@ def main():
         raise SystemExit("No playlists loaded.")
 
     y, m, d = utc_date_parts()
+    if args.validate_existing:
+        if args.run_date is None:
+            ap.error("--validate-existing requires --run-date")
+        y, m, d = args.run_date.isoformat().split("-")
+    elif args.run_date is not None and args.run_date.isoformat() != f"{y}-{m}-{d}":
+        raise SystemExit("UTC date changed before live export")
     base_dir = Path(args.out_dir) / y / m / d
-    base_dir.mkdir(parents=True, exist_ok=True)
+    if not args.validate_existing:
+        base_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"✅ Playlists: {len(playlists)}")
     print(f"📦 Output: {base_dir.resolve()}")
@@ -404,21 +415,27 @@ def main():
 
     failures = 0
 
-    if args.skip_existing:
+    if args.skip_existing or args.validate_existing:
         pending = []
         for pl in playlists:
             out_path = base_dir / f"{pl.key}.csv"
             try:
                 rows = count_csv_rows(out_path)
+                if args.validate_existing:
+                    with out_path.open(encoding="utf-8-sig", newline="") as handle:
+                        if "isrc" not in (next(csv.reader(handle), None) or []):
+                            rows = None
             except (OSError, UnicodeError, csv.Error):
                 rows = None
             if can_reuse_export(rows, pl, args.fail_on_empty):
                 print(f"Reused: {out_path} | rows={rows}")
             else:
                 pending.append(pl)
-        playlists = pending
-        if not playlists:
+        if not pending:
             return
+        if args.validate_existing:
+            raise SystemExit("Invalid saved exports: " + ", ".join(pl.key for pl in pending))
+        playlists = pending
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=args.headless)
@@ -466,6 +483,18 @@ def main():
                 print(f"❌ Row-count sanity check failed: rows={rows} < min_rows={pl.min_rows}")
             return bad
 
+        reauth_attempted = set()
+
+        def download_with_login(pl: Playlist, out_path: Path) -> Tuple[bool, str]:
+            ok, note = download_with_retries(page, pl, out_path)
+            if note == "logged_out" and pl.key not in reauth_attempted:
+                reauth_attempted.add(pl.key)
+                if ensure_logged_in(page, email=args.email, password=args.password):
+                    if args.auth_debug:
+                        print("🔐 Auth mode: login fallback (mid-run)")
+                    return download_with_retries(page, pl, out_path)
+            return ok, note
+
         second_pass: List[Playlist] = []
 
         for i, pl in enumerate(playlists, start=1):
@@ -474,18 +503,12 @@ def main():
             print(f"📌 {i}/{len(playlists)} | {pl.key} | {pl.name}")
             print(f"🔗 {pl.url}")
 
-            ok, note = download_with_retries(page, pl, out_path)
+            ok, note = download_with_login(pl, out_path)
             if not ok:
-                if note == "logged_out":
-                    if ensure_logged_in(page, email=args.email, password=args.password):
-                        if args.auth_debug:
-                            print("🔐 Auth mode: login fallback (mid-run)")
-                        ok, note = download_with_retries(page, pl, out_path)
-                if not ok:
-                    # A slow SpotOnTrack minute should not fail the run: try again at the end.
-                    second_pass.append(pl)
-                    print(f"⏳ Failed for now ({note}); will try again after the other playlists.")
-                    continue
+                # A slow SpotOnTrack minute should not fail the run: try again at the end.
+                second_pass.append(pl)
+                print(f"⏳ Failed for now ({note}); will try again after the other playlists.")
+                continue
 
             failures += check_saved(pl, out_path)
             time.sleep(0.4)
@@ -503,10 +526,7 @@ def main():
             for pl in second_pass:
                 out_path = base_dir / f"{pl.key}.csv"
                 print(f"📌 again | {pl.key} | {pl.name}")
-                ok, note = download_with_retries(page, pl, out_path)
-                if not ok and note == "logged_out":
-                    if ensure_logged_in(page, email=args.email, password=args.password):
-                        ok, note = download_with_retries(page, pl, out_path)
+                ok, note = download_with_login(pl, out_path)
                 if not ok:
                     still_failing.append(pl)
                     print(f"   still failing: {note}")
