@@ -54,8 +54,10 @@ import { HomeFilterBuilderSection } from "./home/HomeFilterBuilderSection";
 import {
   dailyStreamValuesForDataset,
   dailyStreamValuesForMixedOwnHistory,
-  trailingDailyAverage,
 } from "./home/homeUtils";
+import { completeTrailingDailyAverage } from "@/lib/dailyStreams";
+import { homePeriodCardTitle, homePeriodCardValue } from "@/lib/home/homePeriodCard";
+import { clipHomeCustomRange } from "@/lib/home/homeRangeModel";
 
 function ScatterUnavailable({ section, message, onRetry }: { section: string; message: string; onRetry: () => void }) {
   return (
@@ -116,8 +118,10 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
   // "Go to date" older than the loaded history: widen the URL range so the server loads it.
   const handleNeedMoreHistory = useCallback(
     (dateIso: string): boolean => {
-      if (!props.latestDataDate) return false;
-      const range = rangeDaysNeededFor(props.latestDataDate, dateIso, 1200);
+      // The patched URL drops any custom range, so count back from the newest day with data.
+      const newestDate = props.newestAvailableDataDate ?? props.latestDataDate;
+      if (!newestDate) return false;
+      const range = rangeDaysNeededFor(newestDate, dateIso, 1200);
       // Already showing the archived history at (or beyond) the range this date needs: nothing more to load.
       if (props.legacyHistoryEnabled && props.rangeDays >= range) return false;
       router.push(
@@ -129,7 +133,7 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
       );
       return true;
     },
-    [props.latestDataDate, props.legacyHistoryEnabled, props.rangeDays, router],
+    [props.latestDataDate, props.newestAvailableDataDate, props.legacyHistoryEnabled, props.rangeDays, router],
   );
   const requestCache = useMemo(() => createHomeRequestCache(), [props.datasetMode, props.competitorLabelKey, props.latestRunDate, props.sp]);
   const fetchSectionJson = useCallback(<T,>(url: string): Promise<T> =>
@@ -395,8 +399,8 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
       }));
       const dailyValue = nullableMetricValue(dailyStreamValues[0], streamPayoutPerStreamUsd);
       return {
-        daily: computeRollingAvg7(dailyDesc).slice(0, props.rangeDays),
-        total: totalDesc.slice(0, props.rangeDays),
+        daily: clipHomeCustomRange(computeRollingAvg7(dailyDesc), props.sp.start, props.sp.end).slice(0, props.rangeDays),
+        total: clipHomeCustomRange(totalDesc, props.sp.start, props.sp.end).slice(0, props.rangeDays),
         dailyValue,
         totalValue: nullableMetricValue(props.latest?.total_streams_cumulative, streamPayoutPerStreamUsd),
         dailyTitle: `Revenue (${granularityLabel(granularity)})`,
@@ -425,8 +429,8 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
       });
       const dailyValue = nullableMetricValue(dailyDeltaDesc[0]?.value);
       return {
-        daily: computeRollingAvg7(dailyDeltaDesc).slice(0, props.rangeDays),
-        total: totalDesc.slice(0, props.rangeDays),
+        daily: clipHomeCustomRange(computeRollingAvg7(dailyDeltaDesc), props.sp.start, props.sp.end).slice(0, props.rangeDays),
+        total: clipHomeCustomRange(totalDesc, props.sp.start, props.sp.end).slice(0, props.rangeDays),
         dailyValue,
         totalValue: nullableMetricValue(props.latest?.track_count),
         dailyTitle: `Track Change (${granularityLabel(granularity)})`,
@@ -450,8 +454,8 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
     }));
     const dailyValue = nullableMetricValue(dailyStreamValues[0]);
     return {
-      daily: computeRollingAvg7(dailyDesc).slice(0, props.rangeDays),
-      total: totalDesc.slice(0, props.rangeDays),
+      daily: clipHomeCustomRange(computeRollingAvg7(dailyDesc), props.sp.start, props.sp.end).slice(0, props.rangeDays),
+      total: clipHomeCustomRange(totalDesc, props.sp.start, props.sp.end).slice(0, props.rangeDays),
       dailyValue,
       totalValue: nullableMetricValue(props.latest?.total_streams_cumulative),
       dailyTitle: `${granularityLabel(granularity)} Streams`,
@@ -471,6 +475,8 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
     props.history,
     props.latest,
     props.rangeDays,
+    props.sp.start,
+    props.sp.end,
     streamPayoutPerStreamUsd,
   ]);
 
@@ -531,7 +537,7 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
     if (hist.length < 2) return null;
     // Dataset-aware: diffing competitor cumulative totals would count backfilled
     // track lifetimes as one day of growth.
-    return trailingDailyAverage(dailyStreamValuesForDataset(hist, props.datasetMode));
+    return completeTrailingDailyAverage(dailyStreamValuesForDataset(hist, props.datasetMode));
   }, [props.history, props.playlistKey, props.datasetMode]);
 
   const allCatalogAsOf = props.latest?.date
@@ -614,10 +620,10 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
         dailyRangeStorageKey="sb:chart-range:home-daily-streams"
         dailyStreamsData={chartDataDaily}
         totalStreamsData={chartDataTotal}
-        dailyStreamsValue={series.dailyValue}
+        dailyStreamsValue={homePeriodCardValue(granularity, series.dailyValue, chartDataDaily[0])}
         totalStreamsValue={series.totalValue}
         rangeDays={props.rangeDays}
-        dailyTitle={series.dailyTitle}
+        dailyTitle={homePeriodCardTitle(series.dailyTitle, granularity, chartDataDaily[0])}
         totalTitle={series.totalTitle}
         dailyValueLabel={series.dailyValueLabel}
         totalValueLabel={series.totalValueLabel}
@@ -726,6 +732,7 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
             artificialSpikeDateStart={props.artificialSpikeDateStart}
             artificialSpikeDateEnd={props.artificialSpikeDateEnd}
             datasetMode={props.datasetMode}
+            competitorLabelKey={props.competitorLabelKey}
             dataLoading={effectiveDiagnosticsState.loading}
             onRequestData={requestDiagnosticsData}
           />
@@ -742,7 +749,7 @@ function HomeDashboardInner(props: HomeDashboardServerProps) {
 
       {props.datasetMode === "own" ? <HomeReleaseWeeksSection /> : null}
 
-      <HomeHistorySection history={props.history.slice(0, props.rangeDays)} />
+      <HomeHistorySection history={clipHomeCustomRange(props.history, props.sp.start, props.sp.end).slice(0, props.rangeDays)} />
 
       {(props.datasetMode === "competitor" || (homeFiltersConfigured && homeFiltersEnabled)) ? (
         effectiveScatterState.errorMessage ? (

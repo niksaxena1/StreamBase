@@ -5,6 +5,7 @@ import {
   dailyStreamValuesForMixedOwnHistory,
   trailingDailyAverage,
 } from "./dailyStreams";
+import { completeTrailingDailyAverage } from "./dailyStreams";
 
 const rowsDesc = [
   { total_streams_cumulative: 1_500_000, daily_streams_net: 20_000 },
@@ -62,5 +63,12 @@ describe("dailyStreamValuesForMixedOwnHistory", () => {
     ];
 
     expect(dailyStreamValuesForMixedOwnHistory(mixed)).toEqual([10, 7, 6, null]);
+  });
+});
+
+describe("Home MA7 windows", () => {
+  it("keeps an older value outside a gapped seven-day window", () => {
+    expect(completeTrailingDailyAverage([100, 100, 100, 100, 100, null, 700, 100])).toBeNull();
+    expect(completeTrailingDailyAverage([100, 100, 100, 100, 100, 100, 100])).toBe(100);
   });
 });

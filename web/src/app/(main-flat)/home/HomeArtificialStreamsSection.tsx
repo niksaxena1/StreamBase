@@ -26,6 +26,7 @@ import { dataDateFromRunDate } from "@/lib/sotDates";
 import { formatDateOrdinalDMonYYYY, formatInt } from "@/lib/format";
 import { readStoredBool, writeStoredBool } from "@/lib/storage";
 import type { ArtificialStreamSpikeRow } from "./homeTypes";
+import { isCurrentSpikeRequest, spikeHistoryKey } from "@/lib/home/spikeScope";
 
 const STORAGE_KEY_OPEN = "sb:home-artificial-streams-open";
 const SPIKE_MIN = 1.1;
@@ -128,6 +129,7 @@ function SpikeHistoryChart({
   flaggedDates: Set<string>;
   mode: ChartMode;
   datasetMode?: "own" | "competitor";
+  competitorLabelKey?: string | null;
 }) {
   const gid = useId();
   const themeColors = useThemeColors();
@@ -476,9 +478,11 @@ export function HomeArtificialStreamsSection(props: {
   artificialSpikeDateStart: string | null;
   artificialSpikeDateEnd: string | null;
   datasetMode?: "own" | "competitor";
+  competitorLabelKey?: string | null;
   dataLoading?: boolean;
   onRequestData?: () => void;
 }) {
+  const datasetMode = props.datasetMode ?? "own";
   const [open, setOpen] = useState(false);
   const { onRequestData } = props;
   useEffect(() => { if (open) onRequestData?.(); }, [open, onRequestData]);
@@ -493,6 +497,7 @@ export function HomeArtificialStreamsSection(props: {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const skipNextDebounce = useRef(true);
+  const spikeRequestId = useRef(0);
 
   useEffect(() => {
     setOpen(readStoredBool(STORAGE_KEY_OPEN, false));
@@ -529,6 +534,7 @@ export function HomeArtificialStreamsSection(props: {
         setFetchErr(null);
         return;
       }
+      const requestId = ++spikeRequestId.current;
       setLoading(true);
       setFetchErr(null);
       try {
@@ -544,14 +550,17 @@ export function HomeArtificialStreamsSection(props: {
         const data = await fetchApiJson<{ rows: ArtificialStreamSpikeRow[] }>(
           `/api/artificial-stream-spikes?${q.toString()}`,
         );
-        setRows(data.rows ?? []);
+        if (isCurrentSpikeRequest(requestId, spikeRequestId.current)) setRows(data.rows ?? []);
       } catch (e) {
-        setFetchErr(e instanceof Error ? e.message : "Failed to load");
+        if (isCurrentSpikeRequest(requestId, spikeRequestId.current)) setFetchErr(e instanceof Error ? e.message : "Failed to load");
       } finally {
-        setLoading(false);
+        if (isCurrentSpikeRequest(requestId, spikeRequestId.current)) setLoading(false);
       }
     }, DEBOUNCE_MS);
-    return () => window.clearTimeout(t);
+    return () => {
+      window.clearTimeout(t);
+      spikeRequestId.current += 1;
+    };
   }, [
     spikeRatio,
     includeWeekends,
@@ -606,7 +615,8 @@ export function HomeArtificialStreamsSection(props: {
       setHistoryLoading(false);
       return;
     }
-    if (historyByIsrc[activeGroup.isrc]) {
+    const historyKey = spikeHistoryKey(datasetMode, props.competitorLabelKey ?? null, activeGroup.isrc);
+    if (historyByIsrc[historyKey]) {
       setHistoryLoading(false);
       return;
     }
@@ -621,7 +631,7 @@ export function HomeArtificialStreamsSection(props: {
     )
       .then((data) => {
         if (cancelled) return;
-        setHistoryByIsrc((prev) => ({ ...prev, [activeGroup.isrc]: data.points ?? [] }));
+        setHistoryByIsrc((prev) => ({ ...prev, [historyKey]: data.points ?? [] }));
       })
       .catch((e) => {
         if (cancelled) return;
@@ -634,7 +644,7 @@ export function HomeArtificialStreamsSection(props: {
     return () => {
       cancelled = true;
     };
-  }, [activeGroup, historyByIsrc]);
+  }, [activeGroup, historyByIsrc, datasetMode, props.competitorLabelKey]);
 
   const flatForCsv = useMemo(
     () =>
@@ -812,7 +822,7 @@ export function HomeArtificialStreamsSection(props: {
           setHistoryError(null);
         }}
         group={activeGroup}
-        history={activeGroup ? historyByIsrc[activeGroup.isrc] ?? null : null}
+        history={activeGroup ? historyByIsrc[spikeHistoryKey(datasetMode, props.competitorLabelKey ?? null, activeGroup.isrc)] ?? null : null}
         historyLoading={historyLoading}
         historyError={historyError}
         chartMode={chartMode}

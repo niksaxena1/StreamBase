@@ -22,7 +22,7 @@ import { useLongPress } from "@/components/charts/useLongPress";
 
 type TrackPoint = {
   isrc: string;
-  daily_streams: number;
+  daily_streams: number | null;
   artist_ids?: string[] | null;
 };
 
@@ -161,7 +161,7 @@ function formatCompact(n: number): string {
 /**
  * Compute bucket data from tracks
  */
-function computeBucketData(
+export function computeBucketData(
   tracks: TrackPoint[],
   buckets: Array<{ min: number; max: number | null; label: string }>,
   countMode: "tracks" | "artists",
@@ -171,7 +171,8 @@ function computeBucketData(
   if (countMode === "artists") {
     const artistDaily = new Map<string, number>();
     for (const t of tracks) {
-      const daily = Number(t?.daily_streams ?? 0);
+      if (t?.daily_streams == null) continue;
+      const daily = Number(t.daily_streams);
       if (!Number.isFinite(daily) || daily < 0) continue;
       const ids = t.artist_ids ?? [];
       for (const id of ids) {
@@ -226,7 +227,8 @@ function computeBucketData(
     for (const bucket of buckets) trackCounts.set(bucket.label, 0);
 
     for (const t of tracks) {
-      const daily = Number(t?.daily_streams ?? 0);
+      if (t?.daily_streams == null) continue;
+      const daily = Number(t.daily_streams);
       if (!Number.isFinite(daily) || daily < 0) continue;
 
       for (const bucket of buckets) {
@@ -253,7 +255,8 @@ function computeBucketData(
   // Cumulative track mode: count all tracks that meet or exceed the bucket minimum
   return buckets.map((bucket) => {
     const qualifying = tracks.filter((t) => {
-      const daily = Number(t?.daily_streams ?? 0);
+      if (t?.daily_streams == null) return false;
+      const daily = Number(t.daily_streams);
       return Number.isFinite(daily) && daily >= bucket.min;
     });
     return {

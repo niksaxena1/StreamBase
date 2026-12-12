@@ -88,7 +88,7 @@ export type PlaylistDataPoint = {
 
 export type DateDataPoint = {
   date: string;
-  daily_streams: number;
+  daily_streams: number | null;
   cumulative_streams: number;
   track_count: number;
   growth_pct: number | null;
@@ -353,6 +353,10 @@ function evaluateCondition(row: DataRow, condition: FilterCondition, entityType:
   // Handle null/undefined values
   if (value === null || value === undefined || value === "") {
     return true; // Incomplete condition matches everything
+  }
+
+  if (rowValue == null && ["daily_streams", "moving_avg_7d", "wow_growth_pct", "est_daily_revenue", "streams_per_track"].includes(field)) {
+    return false;
   }
 
   // Array-valued fields (e.g., has_track_named): match if ANY element satisfies the operator

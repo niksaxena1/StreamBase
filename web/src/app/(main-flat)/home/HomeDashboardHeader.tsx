@@ -14,9 +14,10 @@ import { useSharedGranularity } from "@/lib/useSharedGranularity";
 import { GranularitySelect, RangeSelect, handleGranularityWithRangeRestore, type Granularity } from "@/components/ui/GranularitySelect";
 import { DateRangePicker, type DateRangePickerHandle } from "@/components/ui/DateRangePicker";
 import type { HomeDashboardServerProps } from "./homeTypes";
+import { homePresetRangePatch } from "@/lib/home/homeRangeModel";
 
 export type HomeHeaderProps = Pick<HomeDashboardServerProps,
-  "sp" | "datasetMode" | "playlistKey" | "playlistImageUrl" | "competitorLabelKey" | "title" | "latestDataDate" | "latest" | "rangeDays" | "legacyHistoryEnabled">;
+  "sp" | "datasetMode" | "playlistKey" | "playlistImageUrl" | "competitorLabelKey" | "title" | "latestDataDate" | "newestAvailableDataDate" | "latest" | "rangeDays" | "legacyHistoryEnabled">;
 
 function hrefWith(
   existing: { scope?: string; range?: string; daily?: string; xy_date?: string; start?: string; end?: string; legacy?: string },
@@ -55,7 +56,7 @@ export function HomeDashboardHeader(props: HomeHeaderProps) {
   const datePickerRef = useRef<DateRangePickerHandle>(null);
   const hasCustomRange = Boolean(props.sp.start && props.sp.end);
   const pushRange = useCallback(
-    (range: number) => router.push(hrefWith(props.sp, { range: String(range) })),
+    (range: number) => router.push(hrefWith(props.sp, homePresetRangePatch(range))),
     [router, props.sp],
   );
   const handleGranularityChange = useCallback(
@@ -99,7 +100,7 @@ export function HomeDashboardHeader(props: HomeHeaderProps) {
                 {props.title}
               </h1>
               {props.datasetMode === "own" ? (
-                <PlaylistReportDownload latestDate={props.latestDataDate ?? null} />
+                <PlaylistReportDownload latestDate={props.newestAvailableDataDate ?? props.latestDataDate ?? null} />
               ) : null}
               {props.latest?.track_count !== null && props.latest?.track_count !== undefined && (
                 <span
@@ -161,7 +162,7 @@ export function HomeDashboardHeader(props: HomeHeaderProps) {
                 customEnd={props.sp.end ?? null}
                 archiveRangeDays={props.legacyHistoryEnabled ? 1200 : undefined}
               />
-              <DateRangePicker ref={datePickerRef} latestDate={props.latestDataDate ?? null} currentRangeDays={props.rangeDays} headless />
+              <DateRangePicker ref={datePickerRef} latestDate={props.newestAvailableDataDate ?? props.latestDataDate ?? null} currentRangeDays={props.rangeDays} headless />
             </>
           )}
           <GranularitySelect value={granularity} onChange={handleGranularityChange} />

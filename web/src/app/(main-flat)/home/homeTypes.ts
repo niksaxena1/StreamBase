@@ -35,7 +35,7 @@ export type ManualOverrideAnnotation = {
   imageUrl?: string | null;
 };
 
-export type ChartPoint = { date: string; value: number | null; ma7?: number | null };
+export type ChartPoint = { date: string; value: number | null; ma7?: number | null; _isPartial?: boolean };
 
 export type ArtistWeekendDipRow = {
   artist_id: string;
@@ -118,6 +118,8 @@ export type HomeDashboardServerProps = {
   trackScatterDeferred?: boolean;
   latestRunDate: string | null;
   latestDataDate: string | null;
+  /** Newest day with data, even when a custom range ends earlier. */
+  newestAvailableDataDate?: string | null;
   overrideAnnotations?: ManualOverrideAnnotation[];
   artistWeekendDips: ArtistWeekendDipRow[];
   trackWeekendDips: TrackWeekendDipRow[];

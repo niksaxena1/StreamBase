@@ -25,6 +25,9 @@ import { ALL_COMPETITORS_KEY, resolveCompetitorLabelKey } from "@/lib/competitor
 import { loadHomeDiagnostics } from "@/lib/home/loadHomeDiagnostics";
 import { resolveHomeDataset } from "@/lib/home/homeDataset.server";
 import { readHomeDiagnosticSnapshot, snapshotOrLive } from "@/lib/home/homeDiagnosticSnapshots";
+import { homeHistoryEndRunDate } from "@/lib/home/homeRangeModel";
+import { resolveScatterSelection } from "@/lib/home/scatterSelection";
+import { scatterLabelMetadata } from "@/lib/home/scatterLabels";
 import type { RequestAppContext } from "@/lib/requestAppContext.server";
 
 type Svc = ReturnType<typeof supabaseService>;
@@ -409,28 +412,61 @@ export async function resolveHomeScatterSelection(args: {
   latestDataDate: string | null;
   /** Already started alongside the playlist date lookup by the API loader. */
   latestTrackRunDate?: string | null;
+  rollbackRunDate?: string | null;
 }) {
   const { svc, sp, datasetMode, competitorLabelKey, latestRunDate, latestDataDate } = args;
-  const selectedDataDate = sanitizeIsoDate(sp.xy_date) ?? latestDataDate;
-  let selectedRunDate = selectedDataDate ? addDaysISO(selectedDataDate, SOT_DATA_LAG_DAYS) : latestRunDate;
+  const requestedDataDate = sanitizeIsoDate(sp.xy_date);
+  let latestTrackRunDate: string | null = args.latestTrackRunDate ?? null;
 
-  if (datasetMode === "competitor" && competitorLabelKey && !sp.xy_date) {
+  if (datasetMode === "competitor" && competitorLabelKey && !requestedDataDate && args.latestTrackRunDate === undefined) {
     try {
-      const latestTrackRunDate = args.latestTrackRunDate !== undefined
-        ? args.latestTrackRunDate : await fetchLatestCompetitorTrackRunDate(svc);
-      if (latestTrackRunDate) selectedRunDate = latestTrackRunDate;
+      latestTrackRunDate = await fetchLatestCompetitorTrackRunDate(svc, args.rollbackRunDate);
     } catch {
       // Keep the history-derived date as a safe fallback.
     }
   }
-
-  return { selectedDataDate, selectedRunDate };
+  return resolveScatterSelection({
+    datasetMode,
+    requestedDataDate,
+    latestDataDate,
+    latestRunDate,
+    latestTrackRunDate,
+    rollbackRunDate: args.rollbackRunDate ?? null,
+  });
 }
 
-async function fetchLatestCompetitorTrackRunDate(svc: Svc): Promise<string | null> {
+/** Newest run date with Home stats for this scope, ignoring any custom range but respecting the rollback date. */
+async function fetchNewestHomeStatsRunDate(args: {
+  svc: Svc;
+  datasetMode: "own" | "competitor";
+  playlistKey: string;
+  competitorLabelKey: string | null;
+  rollbackRunDate: string | null;
+}): Promise<string | null> {
+  const { svc, datasetMode, playlistKey, competitorLabelKey, rollbackRunDate } = args;
+  if (datasetMode === "competitor") {
+    const comp = svc.schema("competitor");
+    let playlistsQuery = comp.from("playlists").select("playlist_key").eq("is_active", true);
+    if (competitorLabelKey && competitorLabelKey !== ALL_COMPETITORS_KEY) playlistsQuery = playlistsQuery.eq("label_key", competitorLabelKey);
+    const { data: playlists } = await playlistsQuery;
+    const keys = ((playlists ?? []) as Array<{ playlist_key: string }>).map((p) => p.playlist_key).filter(Boolean);
+    if (!keys.length) return null;
+    let q = comp.from("playlist_daily_stats").select("date").in("playlist_key", keys);
+    if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
+    const { data } = await q.order("date", { ascending: false }).limit(1).maybeSingle();
+    return (data as { date?: string } | null)?.date ?? null;
+  }
+  let q = svc.from("playlist_daily_stats").select("date").eq("playlist_key", playlistKey);
+  if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
+  const { data } = await q.order("date", { ascending: false }).limit(1).maybeSingle();
+  return (data as { date?: string } | null)?.date ?? null;
+}
+
+async function fetchLatestCompetitorTrackRunDate(svc: Svc, throughRunDate?: string | null): Promise<string | null> {
   try {
-    const { data } = await svc.schema("competitor").from("track_daily_streams")
-      .select("date").order("date", { ascending: false }).limit(1).maybeSingle();
+    let q = svc.schema("competitor").from("track_daily_streams").select("date");
+    if (throughRunDate) q = q.lte("date", throughRunDate);
+    const { data } = await q.order("date", { ascending: false }).limit(1).maybeSingle();
     return (data as { date?: string } | null)?.date ?? null;
   } catch {
     return null;
@@ -528,9 +564,10 @@ export async function loadHomeScatterPoints(args: {
             artist_ids,
             album_image_url,
             total_streams_cumulative: total,
-            daily_streams_delta: Number(r.daily_streams_delta ?? 0),
+            daily_streams_delta: r.daily_streams_delta == null ? null : Number(r.daily_streams_delta),
             has_prev_day: Boolean(r.has_prev_day),
             spotify_track_id: spotify_track_id ?? undefined,
+            ...scatterLabelMetadata(datasetMode, r),
           } as TrackStreamsXYPoint;
         })
         .filter((p): p is TrackStreamsXYPoint => p !== null);
@@ -603,7 +640,7 @@ export async function loadHomeScatterDataForUser(args: {
 
   // The track snapshot date does not depend on playlist history or rollback.
   const latestTrackPromise = datasetMode === "competitor" && competitorLabelKey && !sp.xy_date
-    ? fetchLatestCompetitorTrackRunDate(svc) : Promise.resolve(null);
+    ? fetchLatestCompetitorTrackRunDate(svc, rollbackRunDate) : Promise.resolve(null);
   const latestRowPromise = datasetMode === "competitor" && !competitorLabelKey
     ? Promise.resolve({ data: null, error: null })
     : cachedQuery<{ date: string } | null>(
@@ -641,6 +678,7 @@ export async function loadHomeScatterDataForUser(args: {
     latestRunDate,
     latestDataDate,
     latestTrackRunDate,
+    rollbackRunDate,
   });
   const scatter = await loadHomeScatterPoints({
     svc,
@@ -825,6 +863,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
   if (userIncludeWeekendsOverride !== null) artificialIncludeWeekends = userIncludeWeekendsOverride;
 
   const rollbackRunDate = rollbackDate ? rollbackDataDateToRunDate(rollbackDate) : null;
+  const historyEndRunDate = homeHistoryEndRunDate(customRangeEnd, rollbackRunDate);
 
   // Competitor name + playlists lookups are independent of each other, so run them in
   // parallel when we're in Competitor Mode.
@@ -928,7 +967,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
             .from("playlist_daily_stats")
             .select("date,playlist_key,track_count,total_streams_cumulative,daily_streams_net,missing_streams_track_count")
             .in("playlist_key", playlistKeys);
-          if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
+          if (historyEndRunDate) q = q.lte("date", historyEndRunDate);
           return q;
         };
         // Diagnostics only needs the latest run date, not the full history window.
@@ -956,7 +995,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
           .from("playlist_daily_stats")
           .select("date,track_count,total_streams_cumulative,daily_streams_net,est_revenue_total,est_revenue_daily_net")
           .eq("playlist_key", playlistKey);
-        if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
+        if (historyEndRunDate) q = q.lte("date", historyEndRunDate);
         return q;
       };
       const rowLimit = diagnosticsOnly ? 1 : rangeDays + 7;
@@ -967,7 +1006,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
         return { data: null, error: error as any };
       }
     },
-    `home-playlist-stats-v5-${datasetMode}-${competitorLabelKey ?? "none"}-${playlistKey}-${diagnosticsOnly ? "diag" : rangeDays + 7}-ov${overrideBuster}-rb${rollbackDate ?? "live"}`,
+    `home-playlist-stats-v6-${datasetMode}-${competitorLabelKey ?? "none"}-${playlistKey}-${diagnosticsOnly ? "diag" : rangeDays + 7}-end${customRangeEnd ?? "latest"}-ov${overrideBuster}-rb${rollbackDate ?? "live"}`,
     CACHE_TTL_1H,
   );
 
@@ -997,7 +1036,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
           let q = svc
             .from("legacy_catalog_daily_stats")
             .select("date,track_count,total_streams_cumulative,daily_streams_net");
-          if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
+          if (historyEndRunDate) q = q.lte("date", historyEndRunDate);
           return q;
         };
         try {
@@ -1007,7 +1046,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
           return { data: null, error: error as any };
         }
       },
-      `home-legacy-catalog-history-v1-${rangeDays + 7}-rb${rollbackDate ?? "live"}`,
+      `home-legacy-catalog-history-v2-${rangeDays + 7}-end${customRangeEnd ?? "latest"}-rb${rollbackDate ?? "live"}`,
       CACHE_TTL_1H,
     );
     if (legacyResult.error) {
@@ -1052,7 +1091,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
                     .from("playlist_daily_stats")
                     .select("date,playlist_key,daily_streams_net,total_streams_cumulative")
                     .in("playlist_key", rows.map((p) => p.playlist_key));
-                  if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
+                  if (historyEndRunDate) q = q.lte("date", historyEndRunDate);
                   return q;
                 };
                 let res;
@@ -1074,7 +1113,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
                   error: res.error,
                 };
               },
-              `home-entity-history-v1-${rangeDays + 7}-ov${overrideBuster}-rb${rollbackDate ?? "live"}`,
+              `home-entity-history-v2-${rangeDays + 7}-end${customRangeEnd ?? "latest"}-ov${overrideBuster}-rb${rollbackDate ?? "live"}`,
               CACHE_TTL_1H,
             );
             return data ?? [];
@@ -1093,6 +1132,13 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
           : "All Catalog";
 
   const latestDataDate = latestRunDate ? dataDateFromRunDate(latestRunDate) : null;
+  // A custom range ends the loaded history early; the date pickers still need the newest day with data.
+  const newestAvailableRunDate = customRangeEnd && !diagnosticsOnly
+    ? await fetchNewestHomeStatsRunDate({ svc, datasetMode, playlistKey, competitorLabelKey, rollbackRunDate })
+    : null;
+  const newestAvailableDataDate = newestAvailableRunDate && (!latestRunDate || newestAvailableRunDate > latestRunDate)
+    ? dataDateFromRunDate(newestAvailableRunDate)
+    : latestDataDate;
 
   /** Data dates for UI (matches Home date picker). RPC uses run dates — see spikeFilterRunStart/End. */
   let artificialSpikeDateStart: string | null = null;
@@ -1140,6 +1186,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
       competitorLabelKey,
       latestRunDate,
       latestDataDate,
+      rollbackRunDate,
     });
     const scatter = includeScatter
       ? await loadHomeScatterPoints({
@@ -1263,6 +1310,7 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
     trackScatterDeferred: !includeScatter,
     latestRunDate,
     latestDataDate,
+    newestAvailableDataDate,
     overrideAnnotations,
     artistWeekendDips: diagnosticsResults?.artistWeekendDips ?? [],
     trackWeekendDips: diagnosticsResults?.trackWeekendDips ?? [],

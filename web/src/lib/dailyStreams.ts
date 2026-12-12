@@ -97,3 +97,11 @@ export function trailingDailyAverage(
   if (!usable.length) return null;
   return usable.reduce((sum, v) => sum + v, 0) / usable.length;
 }
+
+/** MA7 for the latest daily window; any unknown day makes the window unknown. */
+export function completeTrailingDailyAverage(values: Array<number | null>, windowDays = 7): number | null {
+  if (values.length < windowDays) return null;
+  const window = values.slice(0, windowDays);
+  if (window.some((value) => value == null || !Number.isFinite(value))) return null;
+  return window.reduce<number>((sum, value) => sum + value!, 0) / windowDays;
+}

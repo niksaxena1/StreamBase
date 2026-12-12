@@ -45,13 +45,13 @@ export async function GET(req: NextRequest) {
 
   const rows = raw.map((r, idx) => {
     const prev = idx > 0 ? raw[idx - 1] : null;
-    const dailyStreams = Number(r.daily_streams_net ?? 0);
-    const prevDailyStreams = prev ? Number(prev.daily_streams_net ?? 0) : 0;
+    const dailyStreams = r.daily_streams_net == null ? null : Number(r.daily_streams_net);
+    const prevDailyStreams = prev?.daily_streams_net == null ? null : Number(prev.daily_streams_net);
     const trackCount = Number(r.track_count ?? 0);
     const prevTrackCount = prev ? Number(prev.track_count ?? 0) : trackCount;
 
     const growthPct =
-      prevDailyStreams > 0 ? ((dailyStreams - prevDailyStreams) / prevDailyStreams) * 100 : null;
+      prevDailyStreams != null && dailyStreams != null && prevDailyStreams > 0 ? ((dailyStreams - prevDailyStreams) / prevDailyStreams) * 100 : null;
 
     const tracksAdded = trackCount - prevTrackCount;
 

@@ -6,6 +6,7 @@ import { type TrackStreamsXYPoint } from "@/components/charts/TrackStreamsXYChar
 import { FilterBuilder, type TrackDataPoint, type PlaylistDataPoint, type DateDataPoint } from "@/components/filters";
 import { fetchApiJson } from "@/lib/api";
 import { addDaysISO, dataDateFromRunDate, SOT_DATA_LAG_DAYS } from "@/lib/sotDates";
+import { deriveDateWindowMetrics } from "@/lib/home/dateWindow";
 
 const TRACK_ARTIST_STATUS_OPTIONS = [
   { value: "__artist_status:in_house", label: "In-House" },
@@ -172,7 +173,7 @@ export function HomeFilterBuilderSection({
             const dayOfWeek = new Date(`${dataDate}T12:00:00Z`).getUTCDay();
             return {
               date: dataDate,
-              daily_streams: Number(row?.daily_streams ?? 0),
+              daily_streams: row?.daily_streams == null ? null : Number(row.daily_streams),
               cumulative_streams: Number(row?.cumulative_streams ?? 0),
               track_count: Number(row?.track_count ?? 0),
               growth_pct: row?.growth_pct != null ? Number(row.growth_pct) : null,
@@ -183,36 +184,17 @@ export function HomeFilterBuilderSection({
             };
           });
 
-          // Second pass: derived statistical fields
+          // Derive windows by calendar date so missing snapshots remain unknown.
           setDateData(
-            base.map((row, idx) => {
+            deriveDateWindowMetrics(base).map((row) => {
               const tc = row.track_count;
-              const streamsPerTrack = tc > 0 ? row.daily_streams / tc : null;
+              const streamsPerTrack = tc > 0 && row.daily_streams != null ? row.daily_streams / tc : null;
               const isWeekend = row.day_of_week === 0 || row.day_of_week === 6;
-
-              // 7-day moving average (centered on current day, using up to 7 trailing days)
-              let movingAvg: number | null = null;
-              if (idx >= 6) {
-                let sum = 0;
-                for (let j = idx - 6; j <= idx; j++) sum += base[j].daily_streams;
-                movingAvg = Math.round((sum / 7) * 100) / 100;
-              }
-
-              // Week-over-week growth % (compare to same day 7 days ago)
-              let wowGrowth: number | null = null;
-              if (idx >= 7) {
-                const prev7 = base[idx - 7].daily_streams;
-                if (prev7 > 0) {
-                  wowGrowth = Math.round(((row.daily_streams - prev7) / prev7) * 10000) / 100;
-                }
-              }
 
               return {
                 ...row,
                 streams_per_track: streamsPerTrack != null ? Math.round(streamsPerTrack * 100) / 100 : null,
                 is_weekend: isWeekend,
-                moving_avg_7d: movingAvg,
-                wow_growth_pct: wowGrowth,
               };
             }),
           );

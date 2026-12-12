@@ -4,10 +4,11 @@ import {
   filterArtistsClientSide,
   filterPlaylistsClientSide,
   aggregateTracksToArtistData,
+  filterDatesClientSide,
   hasActiveConditions,
   countActiveConditions,
 } from "./filterQuery";
-import type { TrackDataPoint, ArtistDataPoint, PlaylistDataPoint } from "./filterQuery";
+import type { TrackDataPoint, ArtistDataPoint, PlaylistDataPoint, DateDataPoint } from "./filterQuery";
 import type { FilterConfig, FilterGroup, FilterCondition } from "./filterTypes";
 
 // ============================================================================
@@ -90,6 +91,17 @@ const samplePlaylists: PlaylistDataPoint[] = [
   { playlist_key: "releases", display_name: "Releases", track_count: 50, total_streams: 10_000_000, daily_streams: 20_000, is_catalog: true, playlist_type: "Catalog", collector: "MAIN", spotify_playlist_image_url: null },
   { playlist_key: "label_x", display_name: "Label X", track_count: 10, total_streams: 500_000, daily_streams: 1000, is_catalog: false, playlist_type: "Label", collector: "OTHER", spotify_playlist_image_url: null },
 ];
+
+describe("filterDatesClientSide", () => {
+  it("does not match an unknown daily count as zero", () => {
+    const rows: DateDataPoint[] = [
+      { date: "2026-11-08", daily_streams: null, cumulative_streams: 100, track_count: 1, growth_pct: null, tracks_added: 0, day_of_week: 0, est_daily_revenue: null, streams_per_track: null, is_weekend: true, moving_avg_7d: null, wow_growth_pct: null, missing_streams_count: 0 },
+      { date: "2026-11-09", daily_streams: 0, cumulative_streams: 100, track_count: 1, growth_pct: 0, tracks_added: 0, day_of_week: 1, est_daily_revenue: 0, streams_per_track: 0, is_weekend: false, moving_avg_7d: null, wow_growth_pct: null, missing_streams_count: 0 },
+    ];
+    const filter = makeFilter({ entityType: "dates", groups: [makeGroup([makeCond({ field: "daily_streams", operator: "eq", value: 0 })])] });
+    expect(filterDatesClientSide(rows, filter).map((row) => row.date)).toEqual(["2026-11-09"]);
+  });
+});
 
 // ============================================================================
 // filterTracksClientSide

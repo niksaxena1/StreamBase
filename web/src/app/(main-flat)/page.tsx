@@ -122,6 +122,7 @@ async function HomeHeaderData({ data }: { data: Promise<HomeDashboardServerProps
     competitorLabelKey={props.competitorLabelKey}
     title={props.title}
     latestDataDate={props.latestDataDate}
+    newestAvailableDataDate={props.newestAvailableDataDate}
     latest={props.latest}
     rangeDays={props.rangeDays}
     legacyHistoryEnabled={props.legacyHistoryEnabled}

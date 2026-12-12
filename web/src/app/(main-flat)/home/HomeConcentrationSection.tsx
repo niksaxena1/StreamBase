@@ -304,23 +304,25 @@ export function HomeConcentrationSection(props: {
   const artists = useMemo(() => deriveArtists(props.trackScatterPoints), [props.trackScatterPoints]);
 
   const filteredPoints = useMemo(() => {
+    let selected = props.trackScatterPoints;
     if (filterMode === "artist" && artistId) {
-      return props.trackScatterPoints.filter((p) =>
+      selected = props.trackScatterPoints.filter((p) =>
         (p.artist_ids ?? []).includes(artistId),
       );
+    } else if (filterMode === "collector" && collectorIsrcs) {
+      selected = props.trackScatterPoints.filter((p) => collectorIsrcs.has(p.isrc));
+    } else if (filterMode === "playlist" && playlistIsrcs) {
+      selected = props.trackScatterPoints.filter((p) => playlistIsrcs.has(p.isrc));
     }
-    if (filterMode === "collector" && collectorIsrcs) {
-      return props.trackScatterPoints.filter((p) => collectorIsrcs.has(p.isrc));
-    }
-    if (filterMode === "playlist" && playlistIsrcs) {
-      return props.trackScatterPoints.filter((p) => playlistIsrcs.has(p.isrc));
-    }
-    return props.trackScatterPoints;
-  }, [props.trackScatterPoints, filterMode, artistId, collectorIsrcs, playlistIsrcs]);
+    return viewMode === "daily"
+      ? selected.filter((point) => Number.isFinite(point.daily_streams_delta))
+      : selected;
+  }, [props.trackScatterPoints, filterMode, artistId, collectorIsrcs, playlistIsrcs, viewMode]);
 
   const getValue = useCallback(
-    (p: TrackStreamsXYPoint) =>
-      viewMode === "daily" ? p.daily_streams_delta : p.total_streams_cumulative,
+    // Daily view only receives points with a known daily count (see filteredPoints).
+    (p: TrackStreamsXYPoint): number =>
+      viewMode === "daily" ? p.daily_streams_delta ?? 0 : p.total_streams_cumulative,
     [viewMode]
   );
 

@@ -1,9 +1,10 @@
 import { NextRequest } from "next/server";
 
-import { supabaseServer } from "@/lib/supabase/server";
-import { supabaseService } from "@/lib/supabase/service";
-import { apiJsonErr, apiJsonOk, requireUser } from "@/lib/api/server";
-import { SOT_DATA_LAG_DAYS, addDaysISO } from "@/lib/sotDates";
+import { apiJsonErr, apiJsonOk } from "@/lib/api/server";
+import { isPlaylistWatchOnlyAccess } from "@/lib/appAccess";
+import { getRequestAppContext } from "@/lib/requestAppContext.server";
+import { resolveHomeDataset } from "@/lib/home/homeDataset.server";
+import { spikeRpcDataset, spikeRpcLabelKey, spikeRunDateRange } from "@/lib/home/spikeScope";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,9 +38,10 @@ function parseOptionalIsoDate(raw: string | null): string | null {
 }
 
 export async function GET(request: NextRequest) {
-  const sb = await supabaseServer();
-  const auth = await requireUser(sb);
-  if (!auth.ok) return auth.response;
+  const context = await getRequestAppContext();
+  const { user, isAdmin, appAccess, svc } = context;
+  if (!user) return apiJsonErr("unauthenticated", 401);
+  if (isPlaylistWatchOnlyAccess(appAccess) || (!isAdmin && !appAccess.ownCatalog && !appAccess.competitor)) return apiJsonErr("forbidden", 403);
 
   const sp = request.nextUrl.searchParams;
   const spikeRaw = Number(sp.get("spike_ratio") ?? "1.25");
@@ -49,22 +51,25 @@ export async function GET(request: NextRequest) {
   const minBaseline = clampBaseline(Number.isFinite(baselineRaw) ? baselineRaw : 50);
   const startDateRaw = parseOptionalIsoDate(sp.get("start_date"));
   const endDateRaw = parseOptionalIsoDate(sp.get("end_date"));
-  /** Params match Home picker (data dates); `track_daily_streams` uses ingestion/run dates. */
-  const pStartRun =
-    startDateRaw && endDateRaw ? addDaysISO(startDateRaw, SOT_DATA_LAG_DAYS) : null;
-  const pEndRun =
-    startDateRaw && endDateRaw ? addDaysISO(endDateRaw, SOT_DATA_LAG_DAYS) : null;
+  const settingsResult = await svc.from("user_settings").select("dataset_mode,competitor_label_key").eq("user_id", user.id).maybeSingle();
+  if (settingsResult.error) return apiJsonErr(settingsResult.error.message, 500);
+  const { datasetMode, competitorLabelKey } = await resolveHomeDataset({ svc, settings: settingsResult.data, labels: context.shellContext.competitorLabels });
+  const { start: pStartRun, end: pEndRun } = spikeRunDateRange(datasetMode, startDateRaw, endDateRaw);
 
-  const svc = supabaseService();
-  // This endpoint's default is an unbounded date window (unlike Home's
-  // 30-day window), so it deliberately retains the exact live RPC arguments.
-  const { data, error } = await svc.rpc("home_artificial_stream_spikes", {
+  const params = {
     p_spike_ratio: spikeRatio,
     p_min_baseline: minBaseline,
     p_include_weekends: includeWeekends,
     p_start_date: pStartRun ?? undefined,
     p_end_date: pEndRun ?? undefined,
-  });
+  };
+  const result = spikeRpcDataset(datasetMode) === "competitor"
+    ? await svc.schema("competitor").rpc("home_artificial_stream_spikes", {
+        ...params,
+        p_label_key: spikeRpcLabelKey(competitorLabelKey),
+      })
+    : await svc.rpc("home_artificial_stream_spikes", params);
+  const { data, error } = result;
 
   if (error) {
     return apiJsonErr(error.message, 500);
