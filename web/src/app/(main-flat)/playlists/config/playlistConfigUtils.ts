@@ -12,7 +12,7 @@ export function parseSpotifyPlaylistInput(input: string): SpotifyPlaylistInput {
   const uriMatch = raw.match(/^spotify:playlist:([A-Za-z0-9]{22})$/);
   if (uriMatch) return { kind: "valid", id: uriMatch[1] };
 
-  const urlMatch = raw.match(/^https:\/\/open\.spotify\.com\/playlist\/([A-Za-z0-9]{22})(?:\?si=[A-Za-z0-9_-]+)?\/?$/);
+  const urlMatch = raw.match(/^(?:https?:\/\/)?open\.spotify\.com\/(?:intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]{22})\/?(?:[?#].*)?$/);
   return urlMatch ? { kind: "valid", id: urlMatch[1] } : { kind: "invalid" };
 }
 

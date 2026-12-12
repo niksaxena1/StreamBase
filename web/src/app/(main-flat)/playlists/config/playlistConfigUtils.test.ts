@@ -7,6 +7,10 @@ describe("playlist config input and sorting", () => {
     expect(parseSpotifyPlaylistInput("spotify:playlist:1234567890123456789012")).toEqual({ kind: "valid", id: "1234567890123456789012" });
     expect(parseSpotifyPlaylistInput("https://open.spotify.com/playlist/1234567890123456789012?si=share_token")).toEqual({ kind: "valid", id: "1234567890123456789012" });
     expect(parseSpotifyPlaylistInput("https://open.spotify.com/playlist/1234567890123456789012/extra")).toEqual({ kind: "invalid" });
+    for (const link of [
+      "https://open.spotify.com/intl-de/playlist/1234567890123456789012?si=abc&pi=def",
+      "open.spotify.com/playlist/1234567890123456789012/",
+    ]) expect(parseSpotifyPlaylistInput(link)).toEqual({ kind: "valid", id: "1234567890123456789012" });
     expect(parseSpotifyPlaylistInput("  ")).toEqual({ kind: "empty" });
     expect(shouldSaveSpotifyPlaylistInput("https://open.spotify.com/playlist/123", "old-id", true)).toBe(false);
     expect(shouldSaveSpotifyPlaylistInput("", "old-id")).toBe(false);
