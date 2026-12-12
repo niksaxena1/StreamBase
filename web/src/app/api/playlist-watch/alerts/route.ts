@@ -2,24 +2,13 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, readJsonBodyOptional } from "@/lib/api/server";
 import { requirePlaylistWatchAccess } from "@/lib/playlistWatch/access";
-import { parseSpotifyPlaylistId } from "@/lib/playlistWatch/spotifyPlaylistId";
+import { parseAlertPlaylistIds } from "@/lib/playlistWatch/alertRulePayload";
 
 function toPositiveNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) return null;
   return parsed;
-}
-
-function parsePlaylistIds(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return Array.from(
-    new Set(
-      value
-        .map((item) => parseSpotifyPlaylistId(String(item ?? "")))
-        .filter((item): item is string => Boolean(item)),
-    ),
-  );
 }
 
 function mapRule(row: Record<string, unknown>, playlistIds: string[]) {
@@ -88,33 +77,24 @@ export async function POST(req: Request) {
   const minAbsoluteJump = toPositiveNumber(body.minAbsoluteJump);
   const minPercentJump = toPositiveNumber(body.minPercentJump);
   const comparisonWindowDays = Math.max(1, Math.min(30, Math.round(Number(body.comparisonWindowDays ?? 7) || 7)));
-  const playlistIds = parsePlaylistIds(body.playlistIds);
+  const playlistIds = parseAlertPlaylistIds(body.playlistIds);
 
   if (!recipientEmail) return apiJsonErr("recipient_email_required", 400);
+  if (playlistIds === null) return apiJsonErr("invalid_playlist_scope", 400);
   if (minAbsoluteJump === null && minPercentJump === null) return apiJsonErr("threshold_required", 400);
 
   const svc = supabaseService().schema("playlist_watch");
-  const { data: inserted, error: insertErr } = await svc
-    .from("alert_rules")
-    .insert({
-      user_id: auth.user.id,
-      recipient_email: recipientEmail,
-      rule_name: ruleName,
-      is_active: body.isActive !== false,
-      min_absolute_jump: minAbsoluteJump,
-      min_percent_jump: minPercentJump,
-      comparison_window_days: comparisonWindowDays,
-    })
-    .select("id,recipient_email,rule_name,is_active,min_absolute_jump,min_percent_jump,comparison_window_days,created_at,updated_at")
-    .single();
+  const { data: inserted, error: insertErr } = await svc.rpc("save_alert_rule", {
+    p_rule_id: null,
+    p_user_id: auth.user.id,
+    p_recipient_email: recipientEmail,
+    p_rule_name: ruleName,
+    p_is_active: body.isActive !== false,
+    p_min_absolute_jump: minAbsoluteJump,
+    p_min_percent_jump: minPercentJump,
+    p_comparison_window_days: comparisonWindowDays,
+    p_playlist_ids: playlistIds,
+  });
   if (insertErr) return apiJsonErr(insertErr.message, 500);
-
-  if (playlistIds.length > 0) {
-    const { error: scopeErr } = await svc
-      .from("alert_rule_playlists")
-      .insert(playlistIds.map((playlistId) => ({ rule_id: inserted.id, spotify_playlist_id: playlistId })));
-    if (scopeErr) return apiJsonErr(scopeErr.message, 500);
-  }
-
-  return apiJsonOk({ rule: mapRule(inserted, playlistIds) }, { status: 201 });
+  return apiJsonOk({ rule: mapRule(inserted as Record<string, unknown>, playlistIds) }, { status: 201 });
 }

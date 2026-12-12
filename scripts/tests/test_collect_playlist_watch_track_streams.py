@@ -1,15 +1,18 @@
 import unittest
+from unittest.mock import Mock, patch
 
 import scripts.collect_playlist_watch_track_streams as c
 
 from scripts.collect_playlist_watch_track_streams import (
     normalize_items,
+    load_existing_memberships,
     overall_check_failed,
     parse_playcount,
     playlist_check_status,
     plan_memberships,
     tracks_to_collect,
 )
+from scripts.streambase_postgrest import Postgrest
 
 A, B, C, D = "A" * 22, "B" * 22, "C" * 22, "D" * 22
 
@@ -63,6 +66,25 @@ class TrackStreamsCollectorTests(unittest.TestCase):
         self.assertIsNone(by[D]["removed_date"])
         self.assertTrue(all(u["last_seen_date"] == "2026-11-06" for u in upserts))
         self.assertEqual(removed, [C])
+
+    def test_membership_read_pages_before_preserving_first_seen_and_removals(self):
+        older = [{"spotify_track_id": f"A{i:021d}", "first_seen_date": "2026-10-01", "removed_date": "2026-10-30"}
+                 for i in range(1000)]
+        older.append({"spotify_track_id": D, "first_seen_date": "2026-10-01", "removed_date": None})
+        older.append({"spotify_track_id": "Z" * 22, "first_seen_date": "2026-10-01", "removed_date": None})
+        response_a = Mock(status_code=200, text="")
+        response_a.json.return_value = older[:1000]
+        response_b = Mock(status_code=200, text="")
+        response_b.json.return_value = older[1000:]
+        pg = Postgrest("https://example.supabase.co", "secret", schema="playlist_watch", max_retries=0)
+
+        with patch("scripts.streambase_postgrest.requests.request", side_effect=[response_a, response_b]) as request:
+            existing = load_existing_memberships(pg, "playlist")
+
+        upserts, removed = plan_memberships("playlist", normalize_items([item(D)]), existing, "2026-11-01")
+        self.assertEqual(upserts[0]["first_seen_date"], "2026-10-01")
+        self.assertEqual(removed, ["Z" * 22])
+        self.assertEqual(request.call_count, 2)
 
     def test_tracks_to_collect_includes_removed_inside_retention(self):
         current = normalize_items([item(A)])

@@ -13,6 +13,7 @@ import { spotifyUserUrl } from "@/lib/playlistWatch/spotifyUserUrl";
 import { showToast } from "@/lib/toast";
 import { formatTooltipDateDaily } from "@/components/charts/chartUtils";
 import { buildAlertPreview } from "@/lib/playlistWatch/alertPreview";
+import { buildAlertRuleSaveValues } from "@/lib/playlistWatch/alertRulePayload";
 import { CollectionMembershipModal, CollectionsManagerModal, ColorDot } from "./CollectionsDialogs";
 import { applyBulkUpdates } from "./bulkUpdatesModel";
 import { CollectionAnalytics, CollectionChips, StatusSwitch } from "./CollectionsSection";
@@ -484,12 +485,13 @@ export function PlaylistWatchClient({
     setAlertEditor({
       open: true,
       playlistId,
+      playlistIds: rule?.playlistIds ?? (playlistId ? [playlistId] : []),
       editingRuleId: rule?.id ?? null,
       recipientEmail: rule?.recipientEmail ?? "",
       ruleName: rule?.ruleName ?? (playlist ? `${playlist.displayName} spike alert` : "Playlist follower spike"),
       isActive: rule?.isActive ?? true,
-      minAbsoluteJump: rule?.minAbsoluteJump ? String(rule.minAbsoluteJump) : "500",
-      minPercentJump: rule?.minPercentJump ? String(rule.minPercentJump) : "25",
+      minAbsoluteJump: rule ? (rule.minAbsoluteJump === null ? "" : String(rule.minAbsoluteJump)) : "500",
+      minPercentJump: rule ? (rule.minPercentJump === null ? "" : String(rule.minPercentJump)) : "25",
       comparisonWindowDays: String(rule?.comparisonWindowDays ?? 7),
       scope: playlistId ? "playlist" : "all",
     });
@@ -499,8 +501,7 @@ export function PlaylistWatchClient({
   async function saveAlertRule(e?: React.FormEvent) {
     e?.preventDefault();
     const recipientEmail = alertEditor.recipientEmail.trim();
-    const minAbsoluteJump = alertEditor.minAbsoluteJump.trim() ? Number(alertEditor.minAbsoluteJump) : null;
-    const minPercentJump = alertEditor.minPercentJump.trim() ? Number(alertEditor.minPercentJump) : null;
+    const { minAbsoluteJump, minPercentJump, playlistIds } = buildAlertRuleSaveValues(alertEditor);
     const comparisonWindowDays = Math.max(1, Math.min(30, Math.round(Number(alertEditor.comparisonWindowDays) || 7)));
     if (!recipientEmail) {
       setMessage("Add a recipient email for the alert.");
@@ -514,8 +515,6 @@ export function PlaylistWatchClient({
     setBusyKey("alert-save");
     setMessage(null);
     try {
-      const playlistIds =
-        alertEditor.scope === "playlist" && alertEditor.playlistId ? [alertEditor.playlistId] : [];
       const endpoint = alertEditor.editingRuleId
         ? `/api/playlist-watch/alerts/${alertEditor.editingRuleId}`
         : "/api/playlist-watch/alerts";
@@ -1452,7 +1451,7 @@ export function PlaylistWatchClient({
             {alertEditor.playlistId ? (
               <ChipGroup segmented aria-label="Alert scope">
                 <Chip segmented selected={alertEditor.scope === "playlist"} onClick={() => setAlertEditor((state) => ({ ...state, scope: "playlist" }))}>
-                  This playlist
+                  {alertEditor.playlistIds.length > 1 ? `${alertEditor.playlistIds.length} playlists` : "This playlist"}
                 </Chip>
                 <Chip segmented selected={alertEditor.scope === "all"} onClick={() => setAlertEditor((state) => ({ ...state, scope: "all" }))}>
                   All active playlists

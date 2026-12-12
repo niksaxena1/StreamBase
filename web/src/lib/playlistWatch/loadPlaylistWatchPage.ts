@@ -16,7 +16,7 @@ import { deltaSince } from "@/lib/playlistWatch/deltas";
 import { favoriteIdsFromMarks, withFavorites, type FavoriteMarkRow } from "@/lib/playlistWatch/favorites";
 import { buildFollowerHistory } from "@/lib/playlistWatch/history";
 import { cachedQuery } from "@/lib/supabase/cache";
-import { fetchAllPages } from "@/lib/library/paging";
+import { loadCollectionMembers } from "@/lib/playlistWatch/collectionMembers";
 import { playlistWatchCacheKey } from "@/lib/playlistWatch/cache";
 import { playlistStatusForArchiveView } from "@/lib/playlistWatch/archiveFilter";
 import { supabaseServer } from "@/lib/supabase/server";
@@ -62,7 +62,13 @@ async function loadCollections(demoMode: boolean): Promise<PlaylistWatchCollecti
       .select("id,name,color,sort_order")
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true }),
-    pw.from("collection_playlists").select("collection_id,spotify_playlist_id,ad_status,ad_status_changed_at").limit(20000),
+    loadCollectionMembers((from, to) => pw
+      .from("collection_playlists")
+      .select("collection_id,spotify_playlist_id,ad_status,ad_status_changed_at")
+      .order("collection_id", { ascending: true })
+      .order("spotify_playlist_id", { ascending: true })
+      .range(from, to))
+      .then((data) => ({ data, error: null })),
   ]);
   if (collectionsErr) throw new Error(collectionsErr.message);
   if (membersErr) throw new Error(membersErr.message);

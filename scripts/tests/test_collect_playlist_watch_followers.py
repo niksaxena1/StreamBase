@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from scripts.collect_playlist_watch_followers import (
     Postgrest,
@@ -43,7 +44,6 @@ class PlaylistWatchCollectorTests(unittest.TestCase):
             source_run_id=12,
             source="spotify_api",
         )
-
         self.assertEqual(
             row,
             {
@@ -55,6 +55,24 @@ class PlaylistWatchCollectorTests(unittest.TestCase):
             },
         )
 
+    def test_active_playlist_cursor_reads_past_the_rest_response_cap(self):
+        pg = Postgrest("https://example.supabase.co", "secret")
+        pages = {
+            None: [{"spotify_playlist_id": f"{i:04d}"} for i in range(1000)],
+            "0999": [{"spotify_playlist_id": "1000"}],
+            "1000": [],
+        }
+        calls = []
+
+        def page(limit, cursor=None):
+            calls.append((limit, cursor))
+            return pages[cursor]
+
+        with patch.object(pg, "select_active_playlists", side_effect=page):
+            rows = pg.select_active_playlists_all(3000)
+
+        self.assertEqual(len(rows), 1001)
+        self.assertEqual(calls, [(1000, None), (1000, "0999"), (1000, "1000")])
 
 if __name__ == "__main__":
     unittest.main()

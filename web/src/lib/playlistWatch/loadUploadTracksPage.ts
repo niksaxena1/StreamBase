@@ -9,6 +9,7 @@ import {
 import { normalizeRows, type UploadTrackRow } from "@/app/(main-flat)/playlist-watch/upload/uploadTracksModel";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
+import { fetchAllPages } from "@/lib/library/paging";
 
 export type UploadPlaylistMeta = {
   spotifyPlaylistId: string;
@@ -82,7 +83,11 @@ export async function loadUploadTracksPage(): Promise<{
       )
       .eq("slug", UPLOAD_SLUG)
       .maybeSingle(),
-    pw.rpc("track_watch_rows", { p_slug: UPLOAD_SLUG }),
+    fetchAllPages((from, to) => pw
+      .rpc("track_watch_rows", { p_slug: UPLOAD_SLUG })
+      .order("spotify_track_id", { ascending: true })
+      .range(from, to))
+      .then((data) => ({ data, error: null })),
     chartRpc("track_watch_chart_positions"),
     chartRpc("track_watch_chart_candidates"),
     chartsList(),

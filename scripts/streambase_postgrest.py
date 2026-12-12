@@ -29,6 +29,26 @@ import requests
 _GATEWAY_STATUSES = (429, 502, 503, 504)
 
 
+def fetch_all_keyset(fetch_page, key_of, page_size: int = 1000, limit: Optional[int] = None) -> List[dict]:
+    """Fetch stable, strictly ascending keyset pages until exhaustion or an explicit row limit."""
+    if page_size < 1 or (limit is not None and limit < 0):
+        raise ValueError("Keyset page size and limit must be non-negative")
+    rows: List[dict] = []
+    cursor = None
+    while limit is None or len(rows) < limit:
+        size = page_size if limit is None else min(page_size, limit - len(rows))
+        batch = fetch_page(cursor, size)
+        if not batch:
+            return rows
+        for row in batch:
+            key = key_of(row)
+            if cursor is not None and key <= cursor:
+                raise RuntimeError("Keyset cursor did not advance")
+            cursor = key
+        rows.extend(batch)
+    return rows
+
+
 class Postgrest:
     def __init__(
         self,

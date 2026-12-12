@@ -39,4 +39,31 @@ describe("buildAlertPreview", () => {
     expect(result.triggerCount).toBe(0);
     expect(result.needsMoreHistory).toBe(true);
   });
+
+  it("uses ties-to-even and requires consecutive calendar days", () => {
+    const tiedMean = buildAlertPreview({
+      comparisonWindowDays: 2,
+      minAbsoluteJump: 10,
+      minPercentJump: null,
+      history: [
+        { date: "2026-11-01", followers: 100, dailyDelta: null },
+        { date: "2026-11-02", followers: 101, dailyDelta: 1 },
+        { date: "2026-11-03", followers: 110, dailyDelta: 9 },
+      ],
+    });
+    expect(tiedMean.latestTrigger?.baseline).toBe(100);
+    expect(tiedMean.triggerCount).toBe(1);
+
+    const gap = buildAlertPreview({
+      comparisonWindowDays: 1,
+      minAbsoluteJump: 100,
+      minPercentJump: null,
+      history: [
+        { date: "2026-11-01", followers: 100, dailyDelta: null },
+        { date: "2026-11-03", followers: 300, dailyDelta: 200 },
+      ],
+    });
+    expect(gap.checkedDays).toBe(0);
+    expect(gap.triggerCount).toBe(0);
+  });
 });

@@ -20,9 +20,7 @@ export function deltaSince(
   if (latest === null) return null;
   const anchor = rows.reduce<string | null>((max, row) => (max === null || row.date > max ? row.date : max), null);
   const target = shiftIsoDate(anchor ?? todayIso, days);
-  const baseline = rows
-    .filter((row) => row.date <= target)
-    .sort((a, b) => b.date.localeCompare(a.date))[0];
+  const baseline = rows.find((row) => row.date === target);
   if (!baseline) return null;
   return latest - Number(baseline.follower_count);
 }
