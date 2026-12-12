@@ -2,10 +2,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ metric: "streams" }));
+const state = vi.hoisted(() => ({ metric: "streams", chartDates: [] as string[] }));
 vi.mock("@/components/metrics/MetricContext", () => ({ useMetric: () => ({ metric: state.metric }) }));
 vi.mock("@/components/payout/PayoutRateContext", () => ({ usePayoutRate: () => ({ streamPayoutPerStreamUsd: 0.003 }) }));
-vi.mock("@/components/charts/DailyStreamsChart", () => ({ DailyStreamsChart: () => null }));
+vi.mock("@/components/charts/DailyStreamsChart", () => ({
+  DailyStreamsChart: ({ data }: { data: Array<{ date: string }> }) => {
+    state.chartDates = data.map((point) => point.date);
+    return null;
+  },
+}));
 vi.mock("@/components/charts/DailyStreamsWithMAChart", () => ({ DailyStreamsWithMAChart: () => null }));
 vi.mock("@/components/charts/ChartCsvDownloadButton", () => ({ ChartCsvDownloadButton: () => null }));
 vi.mock("@/components/charts/DailyRangeControls", () => ({ useDailyRange: () => ({}), DailyRangeToggle: () => null }));
@@ -61,6 +66,15 @@ it("shows the latest weekly cumulative total and sums its daily header", () => {
   }));
   expect(html).toContain("counter:1500:int");
   expect(html).toContain("counter:60:int");
+});
+
+it.each(["streams", "revenue"])("gives the %s total chart its points newest first, the order it expects", (metric) => {
+  state.metric = metric;
+  renderToStaticMarkup(createElement(CatalogMetricsClient, {
+    ...props,
+    cumSeriesAsc: ["2026-11-05", "2026-11-06", "2026-11-07"].map((date, index) => ({ date, value: 100 + index })),
+  }));
+  expect(state.chartDates).toEqual(["2026-11-05", "2026-11-04", "2026-11-03"]);
 });
 
 it("labels metadata counts as current even when the selected snapshot is historical", () => {

@@ -2098,15 +2098,15 @@ export function NetworkGraphClient({
       <div
         className="flex items-center gap-3 px-4 py-2.5 flex-wrap border-b"
         style={{
-          borderColor: colors.border,
-          backgroundColor: colors.card,
+          borderColor: "var(--sb-border)",
+          backgroundColor: "var(--sb-card)",
         }}
       >
         {/* Graph scope */}
         {isCrossLabelMode ? (
           <span
             className="text-sm font-medium shrink-0"
-            style={{ color: colors.text }}
+            style={{ color: "var(--sb-text)" }}
             title="Shared tracks between competitor labels (current playlist memberships)"
           >
             Competitor overlap
@@ -2169,7 +2169,7 @@ export function NetworkGraphClient({
           handleReset={handleReset}
         />
 
-        <div className="w-px h-5 max-sm:hidden shrink-0" style={{ backgroundColor: colors.border }} />
+        <div className="w-px h-5 max-sm:hidden shrink-0" style={{ backgroundColor: "var(--sb-border)" }} />
 
         {/* Search */}
         <NetworkArtistSearch
@@ -2414,8 +2414,8 @@ export function NetworkGraphClient({
                   <div
                     className="rounded-lg px-3 py-2 shadow-lg backdrop-blur-md max-w-[280px]"
                     style={{
-                      backgroundColor: colors.card,
-                      border: `1px solid ${colors.border}`,
+                      backgroundColor: "var(--sb-card)",
+                      border: "1px solid var(--sb-border)",
                     }}
                   >
                     {tooltipContent}

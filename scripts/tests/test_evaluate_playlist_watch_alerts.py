@@ -78,6 +78,26 @@ class PlaylistWatchAlertEvaluatorTests(unittest.TestCase):
 
         self.assertIsNone(event)
 
+    def test_rounds_a_half_baseline_up_like_the_browser_preview(self):
+        # Same fixture as alertPreview.test.ts: the average is 100.5.
+        rule = AlertRule(
+            id=10,
+            user_id="user-1",
+            recipient_email="listener@example.com",
+            rule_name="Boundary",
+            min_absolute_jump=100,
+            min_percent_jump=None,
+            comparison_window_days=14,
+        )
+        snapshots = [Snapshot(f"2026-05-{day:02d}", 100 if day <= 7 else 101) for day in range(1, 15)]
+        playlist = {"spotify_playlist_id": "playlist-1"}
+
+        below = evaluate_rule_for_playlist(rule, playlist, [*snapshots, Snapshot("2026-05-15", 200)], "2026-05-15")
+        at_limit = evaluate_rule_for_playlist(rule, playlist, [*snapshots, Snapshot("2026-05-15", 201)], "2026-05-15")
+
+        self.assertIsNone(below)
+        self.assertEqual(at_limit["baseline_count"], 101)
+
 
 if __name__ == "__main__":
     unittest.main()

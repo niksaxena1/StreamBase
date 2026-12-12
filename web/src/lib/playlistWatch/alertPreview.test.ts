@@ -39,4 +39,22 @@ describe("buildAlertPreview", () => {
     expect(result.triggerCount).toBe(0);
     expect(result.needsMoreHistory).toBe(true);
   });
+
+  it("rounds a half baseline up like the alert job", () => {
+    // Same fixture as test_evaluate_playlist_watch_alerts.py: the average is 100.5.
+    const history = Array.from({ length: 14 }, (_, index) => ({
+      date: `2026-05-${String(index + 1).padStart(2, "0")}`,
+      followers: index < 7 ? 100 : 101,
+      dailyDelta: null,
+    }));
+    const preview = (followers: number) => buildAlertPreview({
+      comparisonWindowDays: 14,
+      minAbsoluteJump: 100,
+      minPercentJump: null,
+      history: [...history, { date: "2026-05-15", followers, dailyDelta: null }],
+    });
+
+    expect(preview(200).triggerCount).toBe(0);
+    expect(preview(201).latestTrigger?.baseline).toBe(101);
+  });
 });

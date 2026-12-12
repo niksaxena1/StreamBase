@@ -1,4 +1,5 @@
 import argparse
+import math
 import os
 import smtplib
 from dataclasses import dataclass
@@ -66,7 +67,8 @@ def evaluate_rule_for_playlist(
     if len(baseline_rows) < rule.comparison_window_days:
         return None
 
-    baseline = int(round(mean(row.follower_count for row in baseline_rows)))
+    # Round halves up, like Math.round in web/src/lib/playlistWatch/alertPreview.ts.
+    baseline = math.floor(mean(row.follower_count for row in baseline_rows) + 0.5)
     absolute_jump = today.follower_count - baseline
     percent_jump = None if baseline <= 0 else (absolute_jump / baseline) * 100
 

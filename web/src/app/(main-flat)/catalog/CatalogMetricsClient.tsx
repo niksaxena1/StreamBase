@@ -91,6 +91,7 @@ export function CatalogMetricsClient(props: {
     }
   }, [metric, cumSeriesAsc, streamPayoutPerStreamUsd]);
 
+  // Newest first: bucketing keeps the first point per bucket, and DailyStreamsChart expects this order.
   const cumulativeSeries = useMemo(
     () => aggregateCumulativeSeries([...cumulativeSeriesRaw].sort((a, b) => b.date.localeCompare(a.date)), props.granularity),
     [cumulativeSeriesRaw, props.granularity],
@@ -127,8 +128,6 @@ export function CatalogMetricsClient(props: {
           : p.ma7 * (metric === "revenue" ? rev : 1),
     }));
   }, [dailyDescRaw, props.granularity, dailyArtistDesc, metric, streamPayoutPerStreamUsd]);
-
-  const cumulativeChartData = useMemo(() => [...cumulativeSeries].reverse(), [cumulativeSeries]);
 
   // CSV exports the visible range at daily resolution (date, total, daily, archived) whatever the chart granularity.
   const exportRows = (window: ViewWindow | null) =>
@@ -204,7 +203,7 @@ export function CatalogMetricsClient(props: {
           </div>
           <div className="mt-2 min-h-[200px]">
             <DailyStreamsChart
-              data={cumulativeChartData}
+              data={cumulativeSeries}
               valueLabel={cumulativeLabel}
               valueFormat={valueFormat}
               yTickFormat={yTickFormat}
