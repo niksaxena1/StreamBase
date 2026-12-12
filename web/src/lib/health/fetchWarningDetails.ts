@@ -27,6 +27,7 @@ import type {
   TotalStreamsDecreasedDetailsJson,
   ArtificialStreamSpikeDetailsJson,
 } from "./types";
+import { unresolvedWarningTracks } from "./repairRules";
 import { normalizeIsrc, normalizeKey } from "./types";
 import { logError } from "@/lib/logger";
 
@@ -309,8 +310,7 @@ function extractStale(
         streams_cumulative: Number.isFinite(streams) ? streams : null,
       };
     })
-    .filter((r) => Boolean(r.isrc))
-    .slice(0, 200);
+    .filter((r) => Boolean(r.isrc));
 }
 
 function extractExcludedZeroed(
@@ -871,7 +871,7 @@ function buildExpandedData(
       const raw = catalogMissingMap.get(key);
       if (raw === undefined) return null;
       const fallback = samplesToTracks(extractCatalogMissing(w.details_json));
-      const tracks = Array.isArray(raw) && raw.length > 0 ? raw : fallback;
+      const tracks = Array.isArray(raw) ? raw : fallback;
       if (tracks.length === 0) return null;
       return {
         type: "catalog_missing_stream_snapshots",
@@ -885,7 +885,7 @@ function buildExpandedData(
       const raw = prevNonzeroMap.get(key);
       if (raw === undefined) return null;
       const fallback = samplesToTracks(extractPrevNonzero(w.details_json));
-      const tracks = Array.isArray(raw) && raw.length > 0 ? raw : fallback;
+      const tracks = Array.isArray(raw) ? raw : fallback;
       if (tracks.length === 0) return null;
       return {
         type: "catalog_streams_missing_prev_nonzero",
@@ -899,7 +899,7 @@ function buildExpandedData(
       const raw = staleMap.get(key);
       if (raw === undefined) return null;
       const fallback = samplesToTracks(extractStale(w.details_json));
-      const tracks = Array.isArray(raw) && raw.length > 0 ? raw : fallback;
+      const tracks = Array.isArray(raw) ? raw : fallback;
       if (tracks.length === 0) return null;
       return {
         type: "individual_tracks_stale",
@@ -1189,10 +1189,7 @@ export async function fetchDisplayedWarnings(
     tracks: Array<TrackBase & Record<string, unknown>> | null,
   ) => {
     if (!tracks || overriddenIsrcs.size === 0) return tracks;
-    const filtered = tracks.filter(
-      (t) => !overriddenIsrcs.has(normalizeIsrc(t.isrc)),
-    );
-    return filtered.length > 0 ? filtered : null;
+    return unresolvedWarningTracks(tracks, overriddenIsrcs);
   };
   const shouldFilterOverriddenDetails = view === "active";
 

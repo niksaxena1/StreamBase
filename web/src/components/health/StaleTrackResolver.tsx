@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchApiJson } from "@/lib/api";
 import { TrackListItem } from "@/components/health/TrackListItem";
 import type { PrevNonzeroTrack, StaleTrack, TrackBase } from "@/lib/health/types";
+import { filterActionableIsrcs, isTodayUtc } from "@/lib/health/repairRules";
 
 type LookupResult = {
   isrc: string;
@@ -37,6 +38,8 @@ type QuotaPayload = {
     };
   };
   results?: LookupResult[];
+  overriddenIsrcs?: string[];
+  unavailable?: string;
 };
 
 type Phase = "idle" | "fetching" | "review" | "applying" | "done";
@@ -99,9 +102,12 @@ export function StaleTrackResolver({
   const [fetchProgress, setFetchProgress] = useState(0);
   const [fetchStartedAt, setFetchStartedAt] = useState<number | null>(null);
   const [results, setResults] = useState<Map<string, LookupResult>>(new Map());
+  const [correctedIsrcs, setCorrectedIsrcs] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [applyError, setApplyError] = useState("");
   const [appliedCount, setAppliedCount] = useState(0);
+  const [keptCount, setKeptCount] = useState(0);
+  const [recomputeError, setRecomputeError] = useState("");
   const [quota, setQuota] = useState<QuotaPayload["quota"] | null>(null);
   const [quotaLoaded, setQuotaLoaded] = useState(false);
   const [quotaError, setQuotaError] = useState("");
@@ -118,11 +124,14 @@ export function StaleTrackResolver({
       );
       setQuota(data.quota);
       setQuotaError("");
+      setCorrectedIsrcs(new Set((data.overriddenIsrcs ?? []).map((isrc) => isrc.trim().toUpperCase())));
       if (Array.isArray(data.results) && data.results.length > 0) {
         const map = new Map<string, LookupResult>();
         const autoSelect = new Set<string>();
+        const current = new Set(tracks.map((track) => track.isrc.trim().toUpperCase()));
         for (const r of data.results) {
           const isrc = r.isrc.trim().toUpperCase();
+          if (!current.has(isrc) || (data.overriddenIsrcs ?? []).map((value) => value.toUpperCase()).includes(isrc)) continue;
           map.set(isrc, { ...r, isrc });
           if (r.status === "ok" && r.streams != null) autoSelect.add(isrc);
         }
@@ -136,7 +145,7 @@ export function StaleTrackResolver({
     } finally {
       setQuotaLoaded(true);
     }
-  }, [runDate]);
+  }, [runDate, tracks]);
 
   useEffect(() => {
     void refreshLookupState();
@@ -146,10 +155,11 @@ export function StaleTrackResolver({
     () =>
       tracks.filter((t) => {
         const isrc = t.isrc.trim().toUpperCase();
+        if (correctedIsrcs.has(isrc)) return false;
         const result = results.get(isrc);
         return !result || result.status === "failed";
       }),
-    [results, tracks],
+    [correctedIsrcs, results, tracks],
   );
   const sourceTracks = phase === "review" || phase === "done" ? unresolvedTracks : tracks;
   const remainingLookups = quota
@@ -161,6 +171,7 @@ export function StaleTrackResolver({
     : 1120;
   const lookupLimit = Math.max(0, Math.min(sourceTracks.length, remainingLookups));
   const lookupTracks = useMemo(() => sourceTracks.slice(0, lookupLimit), [sourceTracks, lookupLimit]);
+  const lookupUnavailable = !isTodayUtc(runDate);
   const overageNeeded = quota != null && sourceTracks.length > (
     quota.providers.beat_analytics.remaining +
       quota.providers.music_metrics.remaining +
@@ -206,6 +217,10 @@ export function StaleTrackResolver({
   }, [fetchStartedAt, lookupTracks.length, phase]);
 
   const handleFetch = useCallback(async () => {
+    if (lookupUnavailable) {
+      setApplyError("Stream lookups are only available for today's UTC snapshot.");
+      return;
+    }
     if (lookupTracks.length === 0) {
       setApplyError("Daily stream lookup quota is exhausted.");
       return;
@@ -270,7 +285,7 @@ export function StaleTrackResolver({
       setFetchStartedAt(null);
       setPhase("idle");
     }
-  }, [allowMusicMetricsOverage, estimatedOverageCalls, lookupTracks, mode, phase, refreshLookupState, results, showOverageConfirm]);
+  }, [allowMusicMetricsOverage, estimatedOverageCalls, lookupTracks, lookupUnavailable, mode, phase, refreshLookupState, results, showOverageConfirm]);
 
   const handleProviderTest = useCallback(async () => {
     const track = tracks.find((t) => t.spotify_track_id?.trim());
@@ -329,10 +344,10 @@ export function StaleTrackResolver({
     for (const t of tracks) {
       const isrc = t.isrc.trim().toUpperCase();
       const r = results.get(isrc);
-      if (r?.streams != null) selectable.add(isrc);
+      if (r?.streams != null && !correctedIsrcs.has(isrc)) selectable.add(isrc);
     }
     setSelected(selectable);
-  }, [results, tracks]);
+  }, [correctedIsrcs, results, tracks]);
 
   const deselectAll = useCallback(() => {
     setSelected(new Set());
@@ -343,7 +358,8 @@ export function StaleTrackResolver({
     setPhase("applying");
     setApplyError("");
 
-    const overrides = Array.from(selected)
+    const actionable = new Set(filterActionableIsrcs(tracks, [...selected]));
+    const overrides = Array.from(actionable)
       .map((isrc) => {
         const r = results.get(isrc);
         if (!r || r.streams == null) return null;
@@ -362,25 +378,40 @@ export function StaleTrackResolver({
       }[];
 
     try {
-      await fetchApiJson("/api/health-actions", {
+      const saved = await fetchApiJson<{ keptIsrcs?: string[]; recomputeError?: string | null }>("/api/health-actions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "batch_override",
           date: runDate,
           notePrefix: copy.notePrefix,
+          context: mode,
           overrides,
         }),
       });
-
       setAppliedCount(overrides.length);
+      setKeptCount(saved.keptIsrcs?.length ?? 0);
+      setRecomputeError(saved.recomputeError ?? "");
       setPhase("done");
       // Successful saves invalidate the router through the shell mutation listener.
     } catch (e) {
       setApplyError(e instanceof Error ? e.message : "Apply failed");
       setPhase("review");
     }
-  }, [copy.notePrefix, selected, results, runDate]);
+  }, [copy.notePrefix, selected, results, runDate, tracks, mode]);
+
+  const retryRecompute = useCallback(async () => {
+    try {
+      const retry = await fetchApiJson<{ recomputeError?: string | null }>("/api/health-actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "retry_recompute", date: runDate }),
+      });
+      setRecomputeError(retry.recomputeError ?? "");
+    } catch (e) {
+      setRecomputeError(e instanceof Error ? e.message : "Retry failed");
+    }
+  }, [runDate]);
 
   const selectableCount = tracks.filter((t) => {
     const r = results.get(t.isrc.trim().toUpperCase());
@@ -402,6 +433,7 @@ export function StaleTrackResolver({
         <div className="text-xs font-medium opacity-70">
           {copy.title} ({tracks.length}):
         </div>
+      {lookupUnavailable ? <div className="basis-full text-[11px] opacity-70">Stream lookups are unavailable for historical dates. Enter a manual correction only if you have a verified historical count.</div> : null}
         <div className="basis-full text-[10px] opacity-60">
           {quota ? (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -574,7 +606,7 @@ export function StaleTrackResolver({
             <button
               type="button"
               onClick={handleApply}
-              disabled={selected.size === 0}
+              disabled={selected.size === 0 || lookupUnavailable}
               className="inline-flex items-center gap-1.5 text-[11px] font-medium px-3 py-1.5 rounded-lg transition-all
                 bg-green-500/20 text-green-700 dark:text-green-400 hover:bg-green-500/30
                 disabled:opacity-30 disabled:cursor-not-allowed sb-ring"
@@ -596,8 +628,9 @@ export function StaleTrackResolver({
         {phase === "done" && unresolvedTracks.length > 0 && (
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] text-green-700 dark:text-green-400 font-medium">
-              {appliedCount} override{appliedCount !== 1 ? "s" : ""} applied
+              {recomputeError ? "Saved, but totals were not updated" : `${appliedCount} override${appliedCount !== 1 ? "s" : ""} applied`}{keptCount ? `; ${keptCount} existing correction${keptCount === 1 ? " was" : "s were"} kept` : ""}
             </span>
+            {recomputeError ? <button type="button" onClick={retryRecompute} className="text-[10px] underline">Retry</button> : null}
             <button
               type="button"
               onClick={handleFetch}
@@ -618,8 +651,9 @@ export function StaleTrackResolver({
 
         {phase === "done" && unresolvedTracks.length === 0 && (
           <span className="text-[11px] text-green-700 dark:text-green-400 font-medium">
-            {appliedCount} override{appliedCount !== 1 ? "s" : ""} applied
+            {recomputeError ? "Saved, but totals were not updated" : `${appliedCount} override${appliedCount !== 1 ? "s" : ""} applied`}{keptCount ? `; ${keptCount} existing correction${keptCount === 1 ? " was" : "s were"} kept` : ""}
           </span>
+          {recomputeError ? <button type="button" onClick={retryRecompute} className="text-[10px] underline">Retry</button> : null}
         )}
       </div>
 
@@ -628,6 +662,7 @@ export function StaleTrackResolver({
         {tracks.map((t) => {
           const isrc = t.isrc.trim().toUpperCase();
           const result = results.get(isrc);
+          const corrected = correctedIsrcs.has(isrc);
           const cumulative = getBaseline(t, mode);
 
           return (
@@ -647,7 +682,7 @@ export function StaleTrackResolver({
                 />
               }
               actions={
-                phase === "review" && result && result.streams != null ? (
+                corrected ? <span className="text-[10px] opacity-60">Existing correction kept</span> : phase === "review" && result && result.streams != null ? (
                   <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                     <input
                       type="checkbox"

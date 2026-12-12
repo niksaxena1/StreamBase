@@ -10,7 +10,7 @@ import { refreshHealthData } from "@/lib/health/actions";
  * data fetch via router.refresh().
  * Shows a spinning animation while the refresh is in progress.
  */
-export function RefreshButton() {
+export function RefreshButton({ runDate }: { runDate?: string }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [spin, setSpin] = useState(false);
@@ -19,12 +19,12 @@ export function RefreshButton() {
     setSpin(true);
     startTransition(async () => {
       // Bust the cached health data first, then re-render.
-      await refreshHealthData();
+      await refreshHealthData(runDate);
       router.refresh();
     });
     // Keep the spin animation for at least 600ms so it's visible even on fast refreshes.
     setTimeout(() => setSpin(false), 600);
-  }, [router]);
+  }, [router, runDate]);
 
   const spinning = isPending || spin;
 

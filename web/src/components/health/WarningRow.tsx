@@ -8,6 +8,7 @@ import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
 import { TrackListItem } from "@/components/health/TrackListItem";
 import { StaleTrackResolver } from "@/components/health/StaleTrackResolver";
 import { fetchApiJson } from "@/lib/api";
+import { isTodayUtc } from "@/lib/health/repairRules";
 import type {
   PlaylistMeta,
   WarningExpandedData,
@@ -40,6 +41,7 @@ function QuickOverrideButton({
     "idle",
   );
   const [errMsg, setErrMsg] = useState("");
+  const [recomputeError, setRecomputeError] = useState("");
 
   const handleSubmit = useCallback(async () => {
     const n = Number(streams);
@@ -54,7 +56,7 @@ function QuickOverrideButton({
     setState("loading");
     setErrMsg("");
     try {
-      await fetchApiJson("/api/health-actions", {
+      const result = await fetchApiJson<{ recomputeError?: string | null }>("/api/health-actions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -65,6 +67,7 @@ function QuickOverrideButton({
           note: note.trim(),
         }),
       });
+      setRecomputeError(result.recomputeError ?? "");
       setState("done");
       setOpen(false);
     } catch (e) {
@@ -74,7 +77,7 @@ function QuickOverrideButton({
   }, [isrc, date, streams, note]);
 
   if (state === "done")
-    return <span className="text-[10px] text-green-700 dark:text-green-500">Overridden</span>;
+    return recomputeError ? <span className="text-[10px] text-amber-600">Saved, but totals were not updated <button type="button" className="underline" onClick={async () => { const result = await fetchApiJson<{ recomputeError?: string | null }>("/api/health-actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "retry_recompute", date }) }); setRecomputeError(result.recomputeError ?? ""); }}>Retry</button></span> : <span className="text-[10px] text-green-700 dark:text-green-500">Overridden</span>;
 
   if (!open) {
     return (
@@ -759,13 +762,20 @@ function ExpandedContent({
               />
             ))}
           </TrackSection>
-        ) : runDate ? (
+        ) : runDate && isTodayUtc(runDate) ? (
           <StaleTrackResolver
             tracks={data.tracks as PrevNonzeroTrack[]}
             thumbOverrides={thumbByIsrc}
             runDate={runDate}
             mode="missing_snapshot"
           />
+        ) : runDate ? (
+          <>
+            <div className="mb-2 text-[11px] opacity-70">Stream lookups are unavailable for historical dates. You can enter a manual correction if you have a verified historical count.</div>
+            <TrackSection label="Tracks with stale streams" count={data.tracks.length}>
+              {(data.tracks as StaleTrack[]).map((t) => <TrackListItem key={t.isrc} track={t} thumbOverrides={thumbByIsrc} dense className="rounded-md px-2 py-1.5" actions={<QuickOverrideButton isrc={t.isrc.trim().toUpperCase()} date={runDate} />} />)}
+            </TrackSection>
+          </>
         ) : (
           <TrackSection
             label="Missing catalog stream snapshots"
