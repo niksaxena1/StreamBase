@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCurrentTrackMemberships } from "./trackMemberships";
+import { buildCurrentTrackMemberships, collectCurrentPlaylistKeys } from "./trackMemberships";
 
 describe("buildCurrentTrackMemberships", () => {
   it("separates own-catalog distro and entity playlists", () => {
@@ -42,5 +42,22 @@ describe("buildCurrentTrackMemberships", () => {
       entity: [],
       current: [{ key: "comp-a", name: "Competitor A", imageUrl: null }],
     });
+  });
+
+  it("counts Catalog, Label, and competitor memberships as current playlists", () => {
+    expect(collectCurrentPlaylistKeys({
+      isrc: "X",
+      playlistKeys: ["releases", "label-a"],
+      memberships: new Map([
+        ["releases", new Set(["X"])],
+        ["label-a", new Set(["X"])],
+      ]),
+    })).toEqual(["releases", "label-a"]);
+    expect(collectCurrentPlaylistKeys({
+      isrc: "X",
+      playlistKeys: [],
+      memberships: new Map(),
+      competitorPlaylists: [{ key: "competitor-a", name: "Competitor A", imageUrl: null }],
+    })).toEqual(["competitor-a"]);
   });
 });

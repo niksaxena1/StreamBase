@@ -4,6 +4,19 @@ export type CurrentTrackPlaylist = {
   imageUrl: string | null;
 };
 
+export function collectCurrentPlaylistKeys(args: {
+  isrc: string;
+  playlistKeys: string[];
+  memberships: Map<string, Set<string>>;
+  competitorPlaylists?: CurrentTrackPlaylist[];
+}): string[] {
+  const keys = new Set(args.competitorPlaylists?.map((playlist) => playlist.key) ?? []);
+  for (const key of args.playlistKeys) {
+    if (args.memberships.get(key)?.has(args.isrc)) keys.add(key);
+  }
+  return Array.from(keys);
+}
+
 type PlaylistMeta = {
   playlist_key: string;
   display_name: string;

@@ -4,7 +4,7 @@ import { Calendar, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useMemo, useRef, useState, useEffect } from "react";
 import { DayPicker, type Matcher } from "react-day-picker";
 import { createPortal } from "react-dom";
-import { parseYmd, formatYmd, formatDisplay } from "@/lib/date";
+import { formatDisplay, formatYmd, monthCursor, parseYmd, shiftMonthCursor } from "@/lib/date";
 
 interface InlineDatePickerProps {
   value: string;
@@ -108,8 +108,7 @@ export function InlineDatePicker({
 
   function goToPrevMonth() {
     if (!displayMonth) return;
-    const prev = new Date(displayMonth);
-    prev.setMonth(prev.getMonth() - 1);
+    const prev = shiftMonthCursor(displayMonth, -1);
     if (!minDate || prev >= new Date(minDate.getFullYear(), minDate.getMonth(), 1)) {
       setDisplayMonth(prev);
     }
@@ -117,8 +116,7 @@ export function InlineDatePicker({
 
   function goToNextMonth() {
     if (!displayMonth) return;
-    const next = new Date(displayMonth);
-    next.setMonth(next.getMonth() + 1);
+    const next = shiftMonthCursor(displayMonth, 1);
     if (!maxDate || next <= new Date(maxDate.getFullYear(), maxDate.getMonth() + 1, 1)) {
       setDisplayMonth(next);
     }
@@ -148,7 +146,7 @@ export function InlineDatePicker({
         onClick={() => {
           if (disabled) return;
           if (!isOpen) {
-            setDisplayMonth(selected ?? maxDate ?? new Date());
+            setDisplayMonth(monthCursor(selected ?? maxDate ?? new Date()));
           }
           setIsOpen((v) => !v);
         }}

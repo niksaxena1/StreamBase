@@ -28,6 +28,7 @@ import { ENTITY_CONFIGS } from "./filterConfig";
 import { FilterGroup, GroupSummary } from "./FilterGroup";
 import { SavedFilters } from "./SavedFilters";
 import { FilterResults } from "./FilterResults";
+import { FilterRequestTracker, shouldRenderFilterResults } from "./filterBuilderState";
 import { 
   filterTracksClientSide, 
   filterArtistsClientSide, 
@@ -41,7 +42,7 @@ import {
   type DateDataPoint,
 } from "./filterQuery";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
-import { buildCurrentTrackMemberships } from "./trackMemberships";
+import { buildCurrentTrackMemberships, collectCurrentPlaylistKeys } from "./trackMemberships";
 
 function cx(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
@@ -95,7 +96,10 @@ function filterUsesAnyField(f: FilterConfig | null, ...fieldNames: string[]): bo
   if (!f) return false;
   for (const g of f.groups ?? []) {
     for (const c of g.conditions ?? []) {
-      if (c?.enabled && fieldNames.includes(c.field)) return true;
+      if (!c?.enabled || !fieldNames.includes(c.field)) continue;
+      const value = c.value;
+      if (value == null || value === "" || (Array.isArray(value) && value.length === 0)) continue;
+      return true;
     }
   }
   return false;
@@ -156,6 +160,13 @@ export function FilterBuilder({
   const [hasApplied, setHasApplied] = useState(false);
   const [unmatchedIsrcs, setUnmatchedIsrcs] = useState<string[]>([]);
   const pendingAutoApply = useRef(false);
+  const filterRequestId = useRef(new FilterRequestTracker());
+
+  // A changed filter or dataset cancels the running request, which then no longer clears its own spinner.
+  useEffect(() => {
+    filterRequestId.current.invalidate();
+    setIsLoading(false);
+  }, [currentFilter, datasetMode, asOfRunDate]);
 
   // Movement date range for moved_distro / moved_entity fields
   const [movementStartDate, setMovementStartDate] = useState<string>("");
@@ -218,7 +229,7 @@ export function FilterBuilder({
     }
   }, [asOfRunDate, membershipDate]);
 
-  async function ensurePlaylistMemberships(playlistKeys: string[]): Promise<Map<string, Set<string>>> {
+  async function ensurePlaylistMemberships(playlistKeys: string[], requestId?: number): Promise<Map<string, Set<string>>> {
     const date = asOfRunDate;
     if (!date) return membershipByPlaylistKey;
     const missing = playlistKeys.filter((k) => !membershipByPlaylistKey.has(k));
@@ -246,6 +257,7 @@ export function FilterBuilder({
       const set = next.get(pk);
       if (set) set.add(isrc);
     }
+    if (requestId != null && !filterRequestId.current.isCurrent(requestId)) return next;
     setMembershipByPlaylistKey(next);
     return next;
   }
@@ -356,6 +368,7 @@ export function FilterBuilder({
   // Reset filter
   function handleReset() {
     if (!currentFilter) return;
+    filterRequestId.current.invalidate();
     setCurrentFilter(createEmptyFilter(currentFilter.entityType));
     setResults([]);
     setHasApplied(false);
@@ -366,6 +379,7 @@ export function FilterBuilder({
   // Apply filter
   const handleApply = useCallback(() => {
     if (!currentFilter) return;
+    const requestId = filterRequestId.current.begin();
     
     setIsLoading(true);
     setError(null);
@@ -403,12 +417,20 @@ export function FilterBuilder({
             entityKeys = playlistData.filter((p) => p.playlist_type === "Entity").map((p) => p.playlist_key);
           }
 
+          const needsAnyPlaylist = currentFilter.entityType === "tracks" && filterUsesAnyField(currentFilter, "in_any_playlist");
+          if (currentFilter.entityType === "tracks" && !asOfRunDate && (needsAnyPlaylist || playlistKeys.length > 0 || collectorValues.length > 0)) {
+            throw new Error("Playlist membership data date is unavailable.");
+          }
+          if (needsAnyPlaylist && datasetMode === "own") {
+            playlistKeys.push(...playlistOptions.map((option) => option.value).filter((key) => key && key !== "all_catalog"));
+          }
+
           // Merge all playlist keys that need membership lookups
           const allPlaylistKeys = [...new Set([...playlistKeys, ...collectorPlaylistKeys, ...distroKeys, ...entityKeys])];
 
           let memberships = membershipByPlaylistKey;
           if (allPlaylistKeys.length && asOfRunDate) {
-            memberships = await ensurePlaylistMemberships(allPlaylistKeys);
+            memberships = await ensurePlaylistMemberships(allPlaylistKeys, requestId);
           }
 
           // Build reverse lookups
@@ -420,7 +442,7 @@ export function FilterBuilder({
           const entityKeySet = new Set(entityKeys);
 
           // Annotate trackData with playlist_keys, _collectors, and distro/entity resolution
-          const needsPlaylistAnnotation = allPlaylistKeys.length > 0;
+          const needsPlaylistAnnotation = allPlaylistKeys.length > 0 || needsAnyPlaylist;
           const trackDataWithPlaylists: TrackDataPoint[] = needsPlaylistAnnotation
             ? trackData.map((t) => {
                 const keys: string[] = [];
@@ -436,6 +458,16 @@ export function FilterBuilder({
                     if (distroKeySet.has(pk)) distroMatches.push(pk);
                     if (entityKeySet.has(pk)) entityMatches.push(pk);
                   }
+                }
+                if (needsAnyPlaylist) {
+                  keys.push(...collectCurrentPlaylistKeys({
+                    isrc: t.isrc,
+                    playlistKeys: allPlaylistKeys,
+                    memberships,
+                    competitorPlaylists: t._competitor_current_playlists,
+                  }));
+                } else if (datasetMode === "competitor") {
+                  for (const playlist of t._competitor_current_playlists ?? []) keys.push(playlist.key);
                 }
                 return {
                   ...t,
@@ -470,43 +502,44 @@ export function FilterBuilder({
 
           // For playlist containment filters, resolve which playlists match
           let playlistDataForFilter = playlistData;
+          if (currentFilter.entityType === "playlists" && !asOfRunDate && currentFilter.groups.some((group) => group.conditions.some((condition) =>
+            condition.enabled && (condition.field === "contains_track" || condition.field === "contains_artist") &&
+            Array.isArray(condition.value) && condition.value.length > 0,
+          ))) throw new Error("Playlist membership data date is unavailable.");
           if (currentFilter.entityType === "playlists" && asOfRunDate) {
-            const containsTrackIsrcs = extractValuesFromFilter(currentFilter, "contains_track");
-            const containsArtistIds = extractValuesFromFilter(currentFilter, "contains_artist");
-
-            // Resolve artist IDs to ISRCs
-            let allIsrcs = [...containsTrackIsrcs];
-            if (containsArtistIds.length > 0) {
-              for (const t of trackData) {
-                const ids = t.spotify_artist_ids ?? [];
-                const inHouseIds = new Set(t._in_house_artist_ids ?? []);
-                const matchesArtist = ids.some((id) => containsArtistIds.includes(id));
-                const matchesInHouse = containsArtistIds.includes(ARTIST_STATUS_IN_HOUSE) && ids.some((id) => inHouseIds.has(id));
-                const matchesNih = containsArtistIds.includes(ARTIST_STATUS_NIH) && ids.some((id) => !inHouseIds.has(id));
-                if (matchesArtist || matchesInHouse || matchesNih) {
-                  allIsrcs.push(t.isrc);
-                }
-              }
-            }
-            // Deduplicate
-            allIsrcs = [...new Set(allIsrcs)];
-
-            if (allIsrcs.length > 0) {
+            const membershipByCondition = new Map<string, Set<string>>();
+            const containsConditions = currentFilter.groups.flatMap((group) => group.conditions).filter((condition) =>
+              condition.enabled && (condition.field === "contains_track" || condition.field === "contains_artist") &&
+              (condition.operator === "in" || condition.operator === "not_in") && Array.isArray(condition.value) && condition.value.length > 0,
+            );
+            for (const condition of containsConditions) {
+              const values = condition.value as string[];
+              let isrcs = condition.field === "contains_track" ? values : trackData.filter((track) => {
+                const ids = track.spotify_artist_ids ?? [];
+                const inHouseIds = new Set(track._in_house_artist_ids ?? []);
+                return ids.some((id) => values.includes(id)) ||
+                  (values.includes(ARTIST_STATUS_IN_HOUSE) && ids.some((id) => inHouseIds.has(id))) ||
+                  (values.includes(ARTIST_STATUS_NIH) && ids.some((id) => !inHouseIds.has(id)));
+              }).map((track) => track.isrc);
+              isrcs = [...new Set(isrcs)];
+              const conditionMatches = new Set<string>();
               const BATCH = 500;
-              const matchingKeys = new Set<string>();
-              for (let i = 0; i < allIsrcs.length; i += BATCH) {
-                const chunk = allIsrcs.slice(i, i + BATCH);
-                const json = await fetchApiJson<{ playlist_keys?: string[] }>("/api/playlists/containing", {
+              for (let i = 0; i < isrcs.length; i += BATCH) {
+                const json = await fetchApiJson<{ memberships_by_isrc?: Record<string, string[]> }>("/api/playlists/containing", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ date: asOfRunDate, isrcs: chunk }),
+                  body: JSON.stringify({ date: asOfRunDate, isrcs: isrcs.slice(i, i + BATCH) }),
                 });
-                const keys: string[] = Array.isArray(json.playlist_keys) ? json.playlist_keys : [];
-                for (const k of keys) matchingKeys.add(k);
+                for (const keys of Object.values(json.memberships_by_isrc ?? {})) {
+                  for (const key of keys) conditionMatches.add(key);
+                }
               }
+              membershipByCondition.set(condition.id, conditionMatches);
+            }
+            if (containsConditions.length > 0) {
               playlistDataForFilter = playlistData.map((p) => ({
                 ...p,
-                _contains_match: matchingKeys.has(p.playlist_key),
+                _contains_matches: Object.fromEntries(Array.from(membershipByCondition, ([id, keys]) => [id, keys.has(p.playlist_key)])),
               }));
             }
           }
@@ -622,6 +655,7 @@ export function FilterBuilder({
 
           const requestedIsrcs = extractBulkIsrcsFromFilter(currentFilter);
           const availableIsrcs = new Set(trackData.map((track) => track.isrc.toUpperCase()));
+          if (!filterRequestId.current.isCurrent(requestId)) return;
           setUnmatchedIsrcs(requestedIsrcs.filter((isrc) => !availableIsrcs.has(isrc)));
         
           setResults(filteredResults);
@@ -629,14 +663,15 @@ export function FilterBuilder({
         
         })()
           .catch((err) => {
+            if (!filterRequestId.current.isCurrent(requestId)) return;
             setError(err instanceof Error ? err.message : "An error occurred while filtering");
             setResults([]);
           })
           .finally(() => {
-            setIsLoading(false);
+            if (filterRequestId.current.isCurrent(requestId)) setIsLoading(false);
           });
     }, 10);
-  }, [currentFilter, trackData, playlistData, dateData, asOfRunDate, membershipByPlaylistKey, artistImages, baseArtistData, streamPayoutPerStreamUsd, movementStartDate, movementEndDate, datasetMode]);
+  }, [currentFilter, trackData, playlistData, playlistOptions, dateData, asOfRunDate, membershipByPlaylistKey, artistImages, baseArtistData, streamPayoutPerStreamUsd, movementStartDate, movementEndDate, datasetMode]);
 
   // Auto-apply after loading a saved filter (runs after re-render so handleApply has fresh state)
   useEffect(() => {
@@ -648,6 +683,7 @@ export function FilterBuilder({
   
   // Load a saved filter
   function handleLoadFilter(filter: FilterConfig) {
+    filterRequestId.current.invalidate();
     setCurrentFilter(filter);
     setResults([]);
     setHasApplied(false);
@@ -952,7 +988,7 @@ export function FilterBuilder({
           )}
           
           {/* Results */}
-          {hasApplied && (
+          {shouldRenderFilterResults(hasApplied, isLoading, error) && (
             <FilterResults
               entityType={currentFilter.entityType}
               results={results}
@@ -965,7 +1001,7 @@ export function FilterBuilder({
           )}
           
           {/* No results applied yet hint */}
-          {!hasApplied && activeConditionCount > 0 && (
+          {!shouldRenderFilterResults(hasApplied, isLoading, error) && activeConditionCount > 0 && (
             <div className="mt-4 p-4 rounded-xl border border-dashed flex items-center justify-center gap-2" style={{ borderColor: "var(--sb-border)" }}>
               <Play className="h-4 w-4" style={{ color: "var(--sb-muted)" }} />
               <span className="text-sm" style={{ color: "var(--sb-muted)" }}>

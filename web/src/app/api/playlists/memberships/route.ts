@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, readJsonBodyOptional, requireAdmin } from "@/lib/api/server";
+import { addVirtualCatalogRows, expandVirtualCatalogKeys } from "@/lib/playlists/virtualCatalogMemberships";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
 
   const svc = supabaseService();
 
+  const { physicalKeys, includeVirtual: virtualCatalogRequested } = expandVirtualCatalogKeys(playlist_keys);
   const pageSize = 1000;
   const hardCap = 200_000;
   const out: Array<{ playlist_key: string; isrc: string }> = [];
@@ -44,7 +46,7 @@ export async function POST(req: NextRequest) {
     const { data, error } = await svc
       .from("playlist_memberships")
       .select("playlist_key,isrc,valid_from,valid_to")
-      .in("playlist_key", playlist_keys)
+      .in("playlist_key", physicalKeys)
       .lte("valid_from", date)
       .or(`valid_to.is.null,valid_to.gte.${date}`)
       .order("playlist_key", { ascending: true })
@@ -65,5 +67,5 @@ export async function POST(req: NextRequest) {
     if (rows.length < pageSize) break;
   }
 
-  return apiJsonOk({ rows: out });
+  return apiJsonOk({ rows: addVirtualCatalogRows(out, virtualCatalogRequested) });
 }

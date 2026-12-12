@@ -319,7 +319,8 @@ type DataRow = Record<string, unknown>;
  */
 function evaluateFilter(row: DataRow, filter: FilterConfig, entityType: string): boolean {
   const join = filter.groupJoinLogic ?? "AND";
-  const groupResults = filter.groups.map((group) => evaluateGroup(row, group, entityType));
+  const activeGroups = filter.groups.filter((group) => group.conditions.some(isCompleteCondition));
+  const groupResults = activeGroups.map((group) => evaluateGroup(row, group, entityType));
   if (groupResults.length === 0) return true;
   return join === "OR" ? groupResults.some(Boolean) : groupResults.every(Boolean);
 }
@@ -328,7 +329,7 @@ function evaluateFilter(row: DataRow, filter: FilterConfig, entityType: string):
  * Evaluate a filter group
  */
 function evaluateGroup(row: DataRow, group: FilterGroup, entityType: string): boolean {
-  const activeConditions = group.conditions.filter(c => c.enabled && c.field);
+  const activeConditions = group.conditions.filter(isCompleteCondition);
   
   if (activeConditions.length === 0) {
     return true; // Empty group matches everything
@@ -351,16 +352,20 @@ function evaluateCondition(row: DataRow, condition: FilterCondition, entityType:
   const rowValue = getRowValue(row, field, entityType);
   
   // Handle null/undefined values
-  if (value === null || value === undefined || value === "") {
-    return true; // Incomplete condition matches everything
+  if (value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0)) return false;
+
+  if ((field === "contains_track" || field === "contains_artist") && (operator === "in" || operator === "not_in")) {
+    const matches = (row["_contains_matches"] as Record<string, boolean> | undefined)?.[condition.id] === true;
+    return operator === "in" ? matches : !matches;
   }
 
   if (rowValue == null && ["daily_streams", "moving_avg_7d", "wow_growth_pct", "est_daily_revenue", "streams_per_track"].includes(field)) {
     return false;
   }
 
-  // Array-valued fields (e.g., has_track_named): match if ANY element satisfies the operator
-  if (Array.isArray(rowValue)) {
+  // Array-valued fields (e.g., has_track_named): match if ANY element satisfies the operator.
+  // List operators go to compareIn, which also knows artist-status and playlist values.
+  if (Array.isArray(rowValue) && operator !== "in" && operator !== "not_in") {
     const compareFn = (item: unknown) => {
       switch (operator) {
         case "eq": return compareEqual(item, value);
@@ -441,11 +446,6 @@ function getRowValue(row: DataRow, field: string, entityType: string): unknown {
     }
   }
 
-  // --- Playlist containment fields (resolved server-side, flag on the row) ---
-  if (field === "contains_track" || field === "contains_artist") {
-    return row["_contains_match"] === true ? "__match__" : "__no_match__";
-  }
-
   // --- Array-valued lookup fields ---
   if (field === "has_track_named") {
     return (row["track_names"] as string[] | undefined) ?? [];
@@ -495,11 +495,7 @@ function getRowValue(row: DataRow, field: string, entityType: string): unknown {
   if (field === "days_since_release") {
     const rd = row["release_date"] as string | undefined;
     if (!rd) return null;
-    const released = new Date(rd + "T00:00:00");
-    if (isNaN(released.getTime())) return null;
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    return Math.floor((now.getTime() - released.getTime()) / 86400000);
+    return calendarDayDifference(localTodayYmd(), rd);
   }
   if (field === "in_any_playlist") {
     const keys = row["playlist_keys"] as string[] | undefined;
@@ -634,12 +630,33 @@ function compareDateLastNDays(rowValue: unknown, filterValue: FilterValue): bool
   const n = typeof filterValue === "number" ? filterValue : Number(filterValue);
   if (!n || n <= 0) return false;
   const dateStr = String(rowValue);
-  const rowDate = new Date(dateStr + "T00:00:00");
-  if (isNaN(rowDate.getTime())) return false;
-  const cutoff = new Date();
-  cutoff.setHours(0, 0, 0, 0);
-  cutoff.setDate(cutoff.getDate() - n);
-  return rowDate >= cutoff;
+  const age = calendarDayDifference(localTodayYmd(), dateStr);
+  return age != null && age >= 0 && age < n;
+}
+
+function localTodayYmd(): string {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+}
+
+function calendarDayDifference(laterYmd: string, earlierYmd: string): number | null {
+  const ordinal = (value: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
+    const [year, month, day] = value.split("-").map(Number);
+    const timestamp = Date.UTC(year, month - 1, day);
+    const date = new Date(timestamp);
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? timestamp : NaN;
+  };
+  const later = ordinal(laterYmd);
+  const earlier = ordinal(earlierYmd);
+  if (!Number.isFinite(later) || !Number.isFinite(earlier)) return null;
+  return Math.round((later - earlier) / 86400000);
+}
+
+function isCompleteCondition(condition: FilterCondition): boolean {
+  if (!condition.enabled || !condition.field) return false;
+  const value = condition.value;
+  return value != null && value !== "" && (!Array.isArray(value) || value.length > 0);
 }
 
 function compareContains(rowValue: unknown, filterValue: FilterValue): boolean {
@@ -664,13 +681,8 @@ function compareEndsWith(rowValue: unknown, filterValue: FilterValue): boolean {
 }
 
 function compareIn(rowValue: unknown, filterValue: FilterValue, row: DataRow, field: string): boolean {
-  if (!Array.isArray(filterValue) || filterValue.length === 0) return true;
+  if (!Array.isArray(filterValue) || filterValue.length === 0) return false;
 
-  // Containment fields: the server-side lookup already resolved the match
-  if (field === "contains_track" || field === "contains_artist") {
-    return row["_contains_match"] === true;
-  }
-  
   // Special handling for artist field (check spotify_artist_ids array)
   if (field === "artist") {
     const artistIds = row["spotify_artist_ids"] as string[] | undefined;
