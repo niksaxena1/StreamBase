@@ -15,10 +15,13 @@ import { GlassTable, TableRow, TableCell, EmptyState } from "@/components/ui/Gla
 import { NetworkCatalogArtistLink, NetworkCatalogRoutedLink } from "./NetworkCatalogLinks";
 import type { IsrcDetailPayload } from "./networkIsrcDetail";
 import type { GraphEdge, GraphNode } from "./page";
+import { loadNetworkSelectionTracks, type SelectionTracksResult } from "./networkSelectionTracks";
+import type { NetworkAnalyticsRequest } from "./networkScope";
 import { useNetworkMetricStreams } from "./useNetworkMetricStreams";
 
 export function SelectionStatsPanel({
   artistCount,
+  artistAnalytics,
   playlistScopeLabel,
   internalEdgeCount,
   weightSum,
@@ -30,6 +33,7 @@ export function SelectionStatsPanel({
   onClear,
 }: {
   artistCount: number;
+  artistAnalytics: boolean;
   playlistScopeLabel: string;
   internalEdgeCount: number;
   weightSum: number;
@@ -39,6 +43,7 @@ export function SelectionStatsPanel({
     daily: number | null;
     trackCount: number | null;
     loading: boolean;
+    error?: string;
   };
   colors: ThemeColors;
   onOpenCollabsList: () => void;
@@ -48,6 +53,7 @@ export function SelectionStatsPanel({
   const { metricColor, formatFromStreamCount, totalColumnLabel, dailyColumnLabel } =
     useNetworkMetricStreams();
 
+  const selectedKind = artistAnalytics ? "artist" : "label";
   return (
     <div
       className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 border-b text-xs"
@@ -58,12 +64,14 @@ export function SelectionStatsPanel({
       }}
     >
       <div className="font-semibold" style={{ color: colors.accent }}>
-        {artistCount} artist{artistCount !== 1 ? "s" : ""} selected
+        {artistCount} {selectedKind}{artistCount !== 1 ? "s" : ""} selected
       </div>
       <div style={{ color: colors.muted }}>
         Scope: <span style={{ color: colors.text }}>{playlistScopeLabel}</span>
       </div>
-      {artistCount >= 1 ? (
+      {artistAnalytics && streamTotals.error ? (
+        <div role="alert">{streamTotals.error}</div>
+      ) : artistAnalytics && artistCount >= 1 ? (
         <>
           <div style={{ color: colors.muted }}>
             In-scope tracks (deduped):{" "}
@@ -95,7 +103,7 @@ export function SelectionStatsPanel({
       {artistCount >= 2 ? (
         <>
           <div style={{ color: colors.muted }}>
-            Collab links:{" "}
+            {artistAnalytics ? "Collab links" : "Overlap links"}:{" "}
             <span className="font-mono font-medium" style={{ color: colors.text }}>
               {internalEdgeCount}
             </span>
@@ -106,16 +114,16 @@ export function SelectionStatsPanel({
               {weightSum}
             </span>
           </div>
-          <div style={{ color: colors.muted }}>
+          {artistAnalytics ? <div style={{ color: colors.muted }}>
             Unique collab tracks (internal edges):{" "}
             <span className="font-mono font-medium" style={{ color: colors.text }}>
               {uniqueCollabTracks}
             </span>
-          </div>
+          </div> : null}
         </>
       ) : null}
       <div className="ml-auto flex flex-wrap items-center gap-2">
-        {artistCount >= 1 ? (
+        {artistAnalytics && artistCount >= 1 ? (
           <button
             type="button"
             className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors"
@@ -129,7 +137,7 @@ export function SelectionStatsPanel({
             Tracks in scope
           </button>
         ) : null}
-        {artistCount >= 2 && internalEdgeCount > 0 ? (
+        {artistAnalytics && artistCount >= 2 && internalEdgeCount > 0 ? (
           <button
             type="button"
             className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors"
@@ -163,9 +171,7 @@ export function SelectionScopedTracksModal({
   open,
   onClose,
   artistIds,
-  playlistKey,
-  scopeCacheKey,
-  hideNonPrimary,
+  analyticsScope,
   scopeLabel,
   expectedTrackCount,
   onTrackRowPrimary,
@@ -173,10 +179,7 @@ export function SelectionScopedTracksModal({
   open: boolean;
   onClose: () => void;
   artistIds: string[];
-  playlistKey: string | null;
-  /** Distinguishes custom / catalog when `playlistKey` is null for multiple scopes. */
-  scopeCacheKey: string;
-  hideNonPrimary: boolean;
+  analyticsScope: NetworkAnalyticsRequest;
   scopeLabel: string;
   expectedTrackCount: number | null;
   /** Plain click / tap on track title: stay on network (e.g. close modal + refocus graph). */
@@ -185,120 +188,45 @@ export function SelectionScopedTracksModal({
   const { metricColor, formatFromStreamCount, totalColumnLabel, dailyColumnLabel, displayMetric } =
     useNetworkMetricStreams();
 
-  const listKey = useMemo(
-    () =>
-      artistIds.length === 0
-        ? ""
-        : `${[...artistIds].sort().join("\0")}\0${playlistKey ?? ""}\0${scopeCacheKey}\0${hideNonPrimary ? "1" : "0"}`,
-    [artistIds, playlistKey, scopeCacheKey, hideNonPrimary],
+  const [retry, setRetry] = useState(0);
+  const [loaded, setLoaded] = useState<{ key: string; result: SelectionTracksResult } | null>(null);
+  const requestKey = useMemo(
+    () => JSON.stringify([artistIds, analyticsScope, retry]),
+    [artistIds, analyticsScope, retry],
   );
-
-  const [isrcs, setIsrcs] = useState<string[]>([]);
-  const [listLoading, setListLoading] = useState(false);
-  const [listTruncated, setListTruncated] = useState(false);
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    if (!open || listKey === "") {
-      setIsrcs([]);
-      setListTruncated(false);
+    if (!open || !artistIds.length) {
+      setLoaded(null);
       return;
     }
-    let cancelled = false;
-    setListLoading(true);
-    fetchApiJson<{ isrcs?: string[]; hasMore?: boolean }>("/api/admin/network-selection-scoped-isrcs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        artistIds,
-        playlistKey: playlistKey ?? null,
-        hideNonPrimary,
-        offset: 0,
-      }),
-    })
-      .then((j) => {
-        if (cancelled) return;
-        setIsrcs(j.isrcs ?? []);
-        setListTruncated(Boolean(j.hasMore));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setIsrcs([]);
-          setListTruncated(false);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setListLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, listKey, artistIds, playlistKey, hideNonPrimary]);
-
-  const [detailByIsrc, setDetailByIsrc] = useState<Map<string, IsrcDetailPayload>>(() => new Map());
-  const [detailsLoading, setDetailsLoading] = useState(false);
-
-  useEffect(() => {
-    if (!open || isrcs.length === 0) {
-      setDetailByIsrc(new Map());
-      setDetailsLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setDetailsLoading(true);
-    const BATCH = 400;
-    const parts: string[][] = [];
-    for (let i = 0; i < isrcs.length; i += BATCH) parts.push(isrcs.slice(i, i + BATCH));
-
-    void Promise.all(
-      parts.map((part) =>
-        fetchApiJson<{ tracks?: IsrcDetailPayload[] }>("/api/admin/isrc-batch-details", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ isrcs: part }),
-        }),
-      ),
-    )
-      .then((jsons) => {
-        if (cancelled) return;
-        const m = new Map<string, IsrcDetailPayload>();
-        for (const jj of jsons) {
-          for (const t of jj.tracks ?? []) {
-            m.set(t.isrc, t);
-          }
-        }
-        setDetailByIsrc(m);
-      })
-      .catch(() => {
-        if (!cancelled) setDetailByIsrc(new Map());
-      })
-      .finally(() => {
-        if (!cancelled) setDetailsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, isrcs]);
+    const controller = new AbortController();
+    void loadNetworkSelectionTracks(artistIds, analyticsScope, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setLoaded({ key: requestKey, result });
+    });
+    return () => controller.abort();
+  }, [open, requestKey, artistIds, analyticsScope]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const csvRows = useMemo(() => {
-    return isrcs.map((isrc) => {
-      const d = detailByIsrc.get(isrc);
-      return {
-        track: d?.name ?? "—",
-        isrc,
-        release_date: d?.release_date ?? "",
-        total_streams: d?.totalStreams ?? "",
-        daily_streams: d?.dailyStreams ?? "",
-        artists: d?.artistsOnTrack ?? "",
-      };
-    });
-  }, [isrcs, detailByIsrc]);
+  const result = open && loaded?.key === requestKey ? loaded.result : null;
+  const ready = result?.status === "ready" ? result : null;
+  const csvRows = useMemo(() => ready?.isrcs.map((isrc) => {
+    const d = ready.detailByIsrc.get(isrc)!;
+    return {
+      track: d.name ?? "—",
+      isrc,
+      release_date: d.release_date ?? "",
+      total_streams: d.totalStreams ?? "",
+      daily_streams: d.dailyStreams ?? "",
+      artists: d.artistsOnTrack ?? "",
+    };
+  }) ?? [], [ready]);
 
   const subParts = [
     `${artistIds.length} artist${artistIds.length !== 1 ? "s" : ""}`,
     expectedTrackCount != null ? `${formatInt(expectedTrackCount)} tracks deduped` : null,
-    listTruncated ? "first page of ISRCs shown (export or narrow selection for full list)" : null,
+    ready && ready.isrcs.length > ready.previewCount ? "Download CSV for all tracks" : null,
   ].filter(Boolean);
 
   return (
@@ -315,15 +243,20 @@ export function SelectionScopedTracksModal({
           title="Download CSV"
           sortForExport={false}
           headers={["track", "isrc", "release_date", "total_streams", "daily_streams", "artists"]}
-          disabled={isrcs.length === 0}
+          disabled={csvRows.length === 0}
         />
       }
     >
       <div className="mb-3">
-        {listLoading || detailsLoading ? (
+        {result === null ? (
           <span className="text-[11px] opacity-60" style={{ color: "var(--sb-muted)" }}>
             Loading tracks…
           </span>
+        ) : result.status === "error" ? (
+          <div role="alert" className="flex items-center gap-2 text-xs">
+            {result.message}
+            <button type="button" className="underline" onClick={() => setRetry((n) => n + 1)}>Retry</button>
+          </div>
         ) : (
           <span className="text-[11px] opacity-60" style={{ color: "var(--sb-muted)" }}>
             Deduped in-scope tracks for the selected artists.{" "}
@@ -344,15 +277,15 @@ export function SelectionScopedTracksModal({
         maxBodyHeightClassName="max-h-[60vh]"
         tableLayout="fixed"
       >
-        {isrcs.length === 0 && !listLoading ? (
+        {ready && ready.isrcs.length === 0 ? (
           <EmptyState
             colSpan={4}
             message="No in-scope tracks"
             description="These artists may have no scoped credits under the current playlist / hide-non-primary rules."
           />
         ) : (
-          isrcs.map((isrc) => {
-            const d = detailByIsrc.get(isrc);
+          ready?.isrcs.slice(0, ready.previewCount).map((isrc) => {
+            const d = ready.detailByIsrc.get(isrc);
             const displayName = d?.name ?? "—";
             const albumUrl = d?.spotify_album_image_url ?? null;
             const releaseRaw = d?.release_date ?? null;
@@ -393,14 +326,14 @@ export function SelectionScopedTracksModal({
                   </div>
                 </TableCell>
                 <TableCell numeric className="align-top text-xs font-medium" style={{ color: metricColor }}>
-                  {detailsLoading ? "…" : formatFromStreamCount(total)}
+                  {formatFromStreamCount(total)}
                 </TableCell>
                 <TableCell
                   numeric
                   className="align-top text-xs font-medium opacity-80"
                   style={{ color: metricColor }}
                 >
-                  {detailsLoading ? "…" : formatFromStreamCount(daily)}
+                  {formatFromStreamCount(daily)}
                 </TableCell>
                 <TableCell className="align-top" mono>
                   <div className="min-w-0 space-y-0.5">
@@ -446,6 +379,7 @@ export function SelectionCollabsModal({
   open,
   onClose,
   internalEdges,
+  analyticsScope,
   nodes,
   scopeLabel,
   onNetworkSelectArtist,
@@ -453,6 +387,7 @@ export function SelectionCollabsModal({
   open: boolean;
   onClose: () => void;
   internalEdges: GraphEdge[];
+  analyticsScope: NetworkAnalyticsRequest;
   nodes: GraphNode[];
   scopeLabel: string;
   onNetworkSelectArtist?: (artistId: string) => void;
@@ -512,9 +447,12 @@ export function SelectionCollabsModal({
 
   const [detailByIsrc, setDetailByIsrc] = useState<Map<string, IsrcDetailPayload>>(() => new Map());
   const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState(false);
+  const [retryDetails, setRetryDetails] = useState(0);
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
+    setDetailsError(false);
     if (!open) {
       setDetailByIsrc(new Map());
       setDetailsLoading(false);
@@ -527,11 +465,12 @@ export function SelectionCollabsModal({
       return;
     }
     let cancelled = false;
+    setDetailByIsrc(new Map());
     setDetailsLoading(true);
     fetchApiJson<{ tracks?: IsrcDetailPayload[] }>("/api/admin/isrc-batch-details", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isrcs }),
+      body: JSON.stringify({ ...analyticsScope, isrcs }),
     })
       .then((j) => {
         if (cancelled) return;
@@ -542,7 +481,7 @@ export function SelectionCollabsModal({
         setDetailByIsrc(m);
       })
       .catch(() => {
-        if (!cancelled) setDetailByIsrc(new Map());
+        if (!cancelled) setDetailsError(true);
       })
       .finally(() => {
         if (!cancelled) setDetailsLoading(false);
@@ -550,7 +489,7 @@ export function SelectionCollabsModal({
     return () => {
       cancelled = true;
     };
-  }, [open, rows]);
+  }, [analyticsScope, open, retryDetails, rows]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const csvRows = useMemo(() => {
@@ -584,7 +523,7 @@ export function SelectionCollabsModal({
           title="Download CSV"
           sortForExport={false}
           headers={["collaboration", "track", "isrc", "release_date", "total_streams", "daily_streams"]}
-          disabled={rows.length === 0}
+          disabled={rows.length === 0 || detailsLoading || detailsError || !detailByIsrc.size}
         />
       }
     >
@@ -593,6 +532,11 @@ export function SelectionCollabsModal({
           <span className="text-[11px] opacity-60" style={{ color: "var(--sb-muted)" }}>
             Loading track metadata…
           </span>
+        ) : detailsError ? (
+          <div role="alert" className="flex items-center gap-2 text-xs">
+            Could not load track details.
+            <button type="button" className="underline" onClick={() => setRetryDetails((n) => n + 1)}>Retry</button>
+          </div>
         ) : (
           <span className="text-[11px] opacity-60" style={{ color: "var(--sb-muted)" }}>
             {displayMetric === "revenue"

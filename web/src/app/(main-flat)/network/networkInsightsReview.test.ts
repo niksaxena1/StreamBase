@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildClusterColors, collaborationAppearanceDay, collaborationVisible, timeConnectedNodeIds, visibleStreamNodeRadius } from "./networkInsights";
+import { buildClusterColors, collaborationAppearanceDay, collaborationVisible, networkGraphDegrees, timeConnectedNodeIds, visibleStreamNodeRadius } from "./networkInsights";
 import type { GraphEdge, GraphNode } from "./networkTypes";
 
 describe("reviewed network presentation", () => {
@@ -46,4 +46,15 @@ describe("reviewed network presentation", () => {
     expect(timeConnectedNodeIds([]).size).toBe(0);
     expect(edges).toHaveLength(2);
   });
+});
+
+it("counts graph links only through the current time cutoff", () => {
+  const edges: GraphEdge[] = [
+    { source: "a", target: "b", weight: 1, shared_tracks: [{ isrc: "old", name: null, release_date: "2026-01-01" }] },
+    { source: "b", target: "c", weight: 1, shared_tracks: [{ isrc: "new", name: null, release_date: "2026-10-01" }] },
+  ];
+  const cutoff = Date.parse("2026-09-01") / 86400000;
+  const visible = edges.filter((edge) => collaborationVisible(collaborationAppearanceDay(edge), cutoff));
+  expect([...networkGraphDegrees(visible)]).toEqual([["a", 1], ["b", 1]]);
+  expect(networkGraphDegrees(edges).get("b")).toBe(2);
 });

@@ -1,12 +1,12 @@
+import { networkArtistIds, networkSelectionSizeError, withNetworkAnalytics } from "@/lib/network/networkAnalytics.server";
+import { requireData } from "@/lib/supabase/requireData";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, readJsonBody, requireAdmin } from "@/lib/api/server";
-import { getAdminUserDatasetContext } from "@/lib/datasetContext.server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const MAX_ARTISTS = 12000;
 
 export async function POST(req: Request) {
   const sb = await supabaseServer();
@@ -15,20 +15,10 @@ export async function POST(req: Request) {
 
   const parsed = await readJsonBody(req);
   if (!parsed.ok) return parsed.response;
-  const body = parsed.body as {
-    artistIds?: unknown;
-    playlistKey?: unknown;
-    hideNonPrimary?: unknown;
-  };
-
-  const rawIds = Array.isArray(body.artistIds)
-    ? body.artistIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((s) => s.trim())
-    : [];
-  const artistIds = [...new Set(rawIds)].slice(0, MAX_ARTISTS);
-
-  const playlistKey =
-    typeof body.playlistKey === "string" && body.playlistKey.trim() ? body.playlistKey.trim() : null;
-  const hideNonPrimary = Boolean(body.hideNonPrimary);
+  const body = (parsed.body ?? {}) as Record<string, unknown>;
+  const artistIds = networkArtistIds(body.artistIds);
+  const sizeError = networkSelectionSizeError(artistIds);
+  if (sizeError) return apiJsonErr(sizeError, 400);
 
   if (!artistIds.length) {
     return apiJsonOk({
@@ -38,33 +28,17 @@ export async function POST(req: Request) {
     });
   }
 
-  const svc = supabaseService();
-  const { datasetMode } = await getAdminUserDatasetContext(svc, auth.user.id);
-  const rpcArgs = {
-    p_artist_ids: artistIds,
-    p_playlist_key: playlistKey ?? undefined,
-    p_hide_non_primary: hideNonPrimary,
-  };
-  const { data, error } =
-    datasetMode === "competitor"
-      ? await svc.schema("competitor").rpc("network_selection_scoped_track_totals", rpcArgs)
-      : await svc.rpc("network_selection_scoped_track_totals", rpcArgs);
+  return withNetworkAnalytics(supabaseService(), auth.user.id, body, async (db, args) => {
+    const data = requireData(await db.rpc("network_selection_scoped_track_totals", {
+      ...args, p_artist_ids: artistIds,
+    }), "selection stream totals");
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) throw new Error("Missing selection totals");
 
-  if (error) {
-    console.error("network_selection_scoped_track_totals:", error);
-    return apiJsonErr(error.message, 500);
-  }
-
-  const row = Array.isArray(data) ? data[0] : data;
-  const r = row as {
-    track_count?: number | string | null;
-    total_streams?: number | string | null;
-    daily_streams?: number | string | null;
-  } | null;
-
-  return apiJsonOk({
-    trackCount: Number(r?.track_count ?? 0) || 0,
-    totalStreams: Number(r?.total_streams ?? 0) || 0,
-    dailyStreams: Number(r?.daily_streams ?? 0) || 0,
+    return apiJsonOk({
+      trackCount: Number(row.track_count),
+      totalStreams: Number(row.total_streams),
+      dailyStreams: Number(row.daily_streams),
+    });
   });
 }

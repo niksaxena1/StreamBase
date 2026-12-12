@@ -1,4 +1,4 @@
-import type { CollaborationGraph, NetworkPlaylistOption } from "./networkTypes";
+import type { NetworkPlaylistOption } from "./networkTypes";
 import { loadNetworkGraph, type NetworkPageShell } from "@/lib/network/loadNetworkPage";
 import { NetworkGraphClient } from "./NetworkGraphClient";
 
@@ -35,6 +35,7 @@ export async function NetworkGraphSection(props: {
       hideNonPrimary={hideNonPrimary}
       mode={props.shell.graphMode}
       datasetMode={props.shell.datasetMode}
+      competitorLabelKey={props.shell.competitorLabelKey}
     />
   );
 }

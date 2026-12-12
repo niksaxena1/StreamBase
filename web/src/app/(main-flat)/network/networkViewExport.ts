@@ -1,3 +1,4 @@
+import type { NetworkAnalyticsRequest } from "./networkScope";
 import { fetchApiJson } from "@/lib/api";
 import { slugifyForFilename, todayIsoDate } from "@/lib/csv";
 import {
@@ -23,7 +24,7 @@ export async function runNetworkViewXlsxExport({
   nodes,
   edges,
   trackCollabFilterMap,
-  playlistKey,
+  analyticsScope,
   pathname,
   searchParams,
   setXlsxExportPhase,
@@ -39,7 +40,7 @@ export async function runNetworkViewXlsxExport({
   nodes: GraphNode[];
   edges: GraphEdge[];
   trackCollabFilterMap: Map<string, number>;
-  playlistKey: string | null;
+  analyticsScope: NetworkAnalyticsRequest;
   pathname: string | null;
   searchParams: { toString(): string };
   setXlsxExportPhase: (phase: string | null) => void;
@@ -85,8 +86,7 @@ export async function runNetworkViewXlsxExport({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           artistIds: artistIdsForStats,
-          playlistKey: playlistKey ?? null,
-          hideNonPrimary,
+          ...analyticsScope,
         }),
       });
       const map = new Map<string, NetworkArtistStreamExportRow>();
@@ -137,7 +137,7 @@ export async function runNetworkViewXlsxExport({
       j = await fetchApiJson("/api/admin/isrc-batch-details", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isrcs: part }),
+        body: JSON.stringify({ isrcs: part, ...analyticsScope }),
       });
     } catch (e) {
       trackEnrichmentBatchFailures += 1;
