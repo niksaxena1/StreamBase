@@ -39,15 +39,17 @@ export async function fetchAllByKeyset<T>(
 export async function fetchAllPages<T>(
   fetchPage: (from: number, to: number) => PromiseLike<PageResult<T>>,
   pageSize: number = POSTGREST_PAGE_SIZE,
+  maxPages: number = MAX_PAGES,
 ): Promise<T[]> {
   const rows: T[] = [];
-  for (let page = 0; page < MAX_PAGES; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const from = page * pageSize;
     const { data, error } = await fetchPage(from, from + pageSize - 1);
     if (error) throw new Error(error.message);
     const batch = data ?? [];
     rows.push(...batch);
     if (batch.length < pageSize) break;
+    if (page === maxPages - 1) throw new Error(`Page limit reached before all rows were loaded (${rows.length}+).`);
   }
   return rows;
 }

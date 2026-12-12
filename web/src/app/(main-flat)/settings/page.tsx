@@ -8,6 +8,7 @@ import { normalizeAppAccess, streamBaseAccessRedirectPath } from "@/lib/appAcces
 import { loadSettingsShell } from "@/lib/settings/loadSettingsShell";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
+import { recomputeTotalsFrom, saveStreamOverrides } from "@/lib/overrides/saveStreamOverrides";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { PurgeCacheButton } from "./PurgeCacheButton";
@@ -247,7 +248,7 @@ export default async function SettingsPage() {
     revalidatePath("/settings");
   }
 
-  async function addStreamOverride(formData: FormData) {
+  async function addStreamOverride(formData: FormData): Promise<{ recomputeError: string | null }> {
     "use server";
 
     const { userId } = await requireAdmin();
@@ -272,26 +273,21 @@ export default async function SettingsPage() {
 
     // Validate that the ISRC exists in the tracks table (FK constraint also enforces this,
     // but a clear error message is better than a generic constraint violation).
-    const { data: trackRow } = await svc
+    const { data: trackRow, error: trackErr } = await svc
       .from("tracks")
       .select("isrc")
       .eq("isrc", isrc)
       .maybeSingle();
+    if (trackErr) throw new Error(trackErr.message);
     if (!trackRow) throw new Error(`ISRC ${isrc} not found in the tracks table. Only existing tracks can be overridden.`);
 
-    const { error: upErr } = await svc
-      .from("track_daily_stream_overrides")
-      .upsert(
-        [{ date, isrc, streams_cumulative_override: streams, note, created_by: userId }],
-        { onConflict: "date,isrc" },
-      );
-    if (upErr) throw new Error(upErr.message);
-
-    if (recompute) {
-      // Cascade recompute: updates daily_streams_net for the overridden date AND all
-      // subsequent dates, so the forward chain of daily deltas stays correct.
-      await svc.rpc("spotibase_recompute_playlist_daily_stats_cascade", { p_start_date: date });
-    }
+    const result = await saveStreamOverrides(svc, date, [{
+      date,
+      isrc,
+      streams_cumulative_override: streams,
+      note,
+      created_by: userId,
+    }], { recompute });
 
     // Invalidate all Supabase query caches (unstable_cache uses tags in `cachedQuery`).
     // Without this, playlist tables may stay stale for up to 24h.
@@ -303,6 +299,17 @@ export default async function SettingsPage() {
     revalidatePath("/playlists");
     revalidatePath("/collectors");
     revalidatePath("/catalog");
+    return { recomputeError: result.recomputeError };
+  }
+
+  async function retryStreamOverrideTotals(date: string) {
+    "use server";
+    await requireAdmin();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid run date.");
+    const error = await recomputeTotalsFrom(supabaseService(), date);
+    if (error) throw new Error(error);
+    revalidateTag("supabase", "max");
+    for (const path of ["/health", "/settings", "/", "/playlists", "/collectors", "/catalog"]) revalidatePath(path);
   }
 
   async function removeStreamOverride(formData: FormData) {
@@ -487,6 +494,7 @@ export default async function SettingsPage() {
           addStaleExclusion={addStaleExclusion}
           removeStaleExclusion={removeStaleExclusion}
           addStreamOverride={addStreamOverride}
+          retryRecompute={retryStreamOverrideTotals}
           removeStreamOverride={removeStreamOverride}
         />
       </Suspense>

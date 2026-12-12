@@ -18,6 +18,7 @@ import { buildFollowerHistory } from "@/lib/playlistWatch/history";
 import { cachedQuery } from "@/lib/supabase/cache";
 import { fetchAllPages } from "@/lib/library/paging";
 import { playlistWatchCacheKey } from "@/lib/playlistWatch/cache";
+import { playlistStatusForArchiveView } from "@/lib/playlistWatch/archiveFilter";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 
@@ -124,22 +125,22 @@ export async function loadPlaylistWatchPage(includeArchived: boolean): Promise<{
   const [cached, collections, marksResult] = await Promise.all([cachedQuery(
     async () => {
       const pw = supabaseService().schema("playlist_watch");
-      let playlistQuery = pw
-        .from("playlists")
-        .select(
-          "spotify_playlist_id,display_name,owner_spotify_id,owner_display_name,spotify_url,image_url,watch_status,last_check_status,last_check_message,latest_follower_count,latest_snapshot_date,latest_checked_at",
-        )
-        .order("latest_follower_count", { ascending: false, nullsFirst: false })
-        .order("display_name", { ascending: true })
-        .limit(1000);
-      if (!includeArchived) playlistQuery = playlistQuery.eq("watch_status", "active");
-
-      const { data: playlistsRaw, error: playlistsErr } = await playlistQuery;
-      if (playlistsErr) return { data: null, error: playlistsErr };
+      const playlistsRaw = await fetchAllPages((from, to) => {
+        let playlistQuery = pw
+          .from("playlists")
+          .select(
+            "spotify_playlist_id,display_name,owner_spotify_id,owner_display_name,spotify_url,image_url,watch_status,last_check_status,last_check_message,latest_follower_count,latest_snapshot_date,latest_checked_at",
+          )
+          .order("latest_follower_count", { ascending: false, nullsFirst: false })
+          .order("display_name", { ascending: true })
+          .order("spotify_playlist_id", { ascending: true });
+        playlistQuery = playlistQuery.eq("watch_status", playlistStatusForArchiveView(includeArchived));
+        return playlistQuery.range(from, to);
+      });
 
       // Same exclusion as collections, so counts, totals, charts and tables share one set of rows.
       const playlistRows = excludeDemoPlaylists(
-        (playlistsRaw ?? []) as PlaylistRow[],
+        playlistsRaw as PlaylistRow[],
         (p) => p.spotify_playlist_id,
         demoMode,
       );

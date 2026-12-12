@@ -237,6 +237,11 @@ describe("ad status resolution", () => {
     expect(statusMapForSelection(cols, "unassigned").size).toBe(0);
     expect(effectiveStatusFilter("live", "unassigned")).toBe("all");
     expect(effectiveStatusFilter("live", "A")).toBe("live");
+    expect(effectiveStatusFilter("live", "all", false)).toBe("all");
+  });
+
+  it("ignores a stale status filter after the last collection is removed", () => {
+    expect(effectiveStatusFilter("live", "all", false)).toBe("all");
   });
 
   it("normalises the status filter, unknown values to all", () => {

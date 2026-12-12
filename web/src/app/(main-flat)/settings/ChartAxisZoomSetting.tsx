@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { fetchApiJson } from "@/lib/api";
 import { SAVED_FEEDBACK_MS } from "@/lib/constants";
+import { restoreChartAxisZoomAfterFailure } from "./chartAxisZoomModel";
 
 type ChartAxisZoomPayload = {
   chart_zoom_daily_y_axis: boolean;
@@ -35,7 +36,7 @@ export function ChartAxisZoomSetting() {
       });
   }, []);
 
-  async function save(nextDaily: boolean, nextCollector: boolean) {
+  async function save(nextDaily: boolean, nextCollector: boolean, previousDaily: boolean, previousCollector: boolean) {
     setError(null);
     setSaved(false);
     setSaving(true);
@@ -56,6 +57,9 @@ export function ChartAxisZoomSetting() {
 
       window.dispatchEvent(new Event("sb:chart-axis-zoom-updated"));
     } catch (e) {
+      const confirmed = restoreChartAxisZoomAfterFailure({ daily: previousDaily, collector: previousCollector });
+      setZoomDaily(confirmed.daily);
+      setZoomCollector(confirmed.collector);
       setError(e instanceof Error ? e.message : "Failed to update setting");
     } finally {
       setSaving(false);
@@ -63,15 +67,19 @@ export function ChartAxisZoomSetting() {
   }
 
   function toggleDaily() {
-    const nextDaily = !zoomDaily;
+    const previousDaily = zoomDaily;
+    const previousCollector = zoomCollector;
+    const nextDaily = !previousDaily;
     setZoomDaily(nextDaily);
-    if (!loading && !saving && configured) void save(nextDaily, zoomCollector);
+    if (!loading && !saving && configured) void save(nextDaily, previousCollector, previousDaily, previousCollector);
   }
 
   function toggleCollector() {
-    const nextCollector = !zoomCollector;
+    const previousDaily = zoomDaily;
+    const previousCollector = zoomCollector;
+    const nextCollector = !previousCollector;
     setZoomCollector(nextCollector);
-    if (!loading && !saving && configured) void save(zoomDaily, nextCollector);
+    if (!loading && !saving && configured) void save(previousDaily, nextCollector, previousDaily, previousCollector);
   }
 
   return (

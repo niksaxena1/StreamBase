@@ -3,6 +3,7 @@ import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
 import { HealthExclusionsSection, type ExclusionTabConfig } from "./HealthExclusionsSection";
 import { ManualStreamOverrideForm } from "./ManualStreamOverrideForm";
 import { StreamOverridesTable, StreamOverridesTableDownloadButton } from "./StreamOverridesTable";
+import { SettingsRetryButton } from "./SettingsRetryButton";
 
 export async function SettingsHeavySections(props: {
   latestRunDate: string | null;
@@ -20,6 +21,13 @@ export async function SettingsHeavySections(props: {
   removeStreamOverride: (formData: FormData) => Promise<void>;
 }) {
   const heavy = await loadSettingsHeavyData(props.latestRunDate);
+  if (heavy.loadError) {
+    return (
+      <div className="rounded-xl border p-3 text-sm" style={{ borderColor: "var(--sb-border)" }} role="alert">
+        Could not load settings data: {heavy.loadError} <SettingsRetryButton />
+      </div>
+    );
+  }
   const totalExclusions =
     heavy.exclusions.length + heavy.enrichmentExclusions.length + heavy.staleExclusions.length;
 
@@ -109,7 +117,7 @@ export async function SettingsHeavySections(props: {
             <>
               Manual stream overrides{" "}
               <span className="ml-1.5 tabular-nums opacity-80">
-                {heavy.streamOverrides.length || props.streamOverrideCountEstimate}
+                {heavy.streamOverridesError ? props.streamOverrideCountEstimate : heavy.streamOverrides.length}
               </span>
             </>
           }
@@ -117,7 +125,7 @@ export async function SettingsHeavySections(props: {
           storageKey="sb-settings-overrides"
           defaultOpen={false}
           actions={
-            <StreamOverridesTableDownloadButton overrides={heavy.streamOverrides} tracks={heavy.allTracks} />
+            <StreamOverridesTableDownloadButton overrides={heavy.streamOverrides} tracks={heavy.allTracks} disabled={Boolean(heavy.streamOverridesError)} />
           }
         >
           <ManualStreamOverrideForm
@@ -128,13 +136,17 @@ export async function SettingsHeavySections(props: {
             suggestions={heavy.overrideSuggestions}
           />
 
-          <div className="mt-3">
+          {heavy.streamOverridesError ? (
+            <div className="mt-3 rounded-xl border p-3 text-sm" style={{ borderColor: "var(--sb-border)" }} role="alert">
+              Could not load all stream overrides: {heavy.streamOverridesError} <SettingsRetryButton />
+            </div>
+          ) : <div className="mt-3">
             <StreamOverridesTable
               overrides={heavy.streamOverrides}
               tracks={heavy.allTracks}
               removeStreamOverride={props.removeStreamOverride}
             />
-          </div>
+          </div>}
         </CollapsibleSection>
       </div>
     </>
