@@ -10,6 +10,9 @@ invalidates Health caches. Ingestion revalidation and the Health refresh action
 also recompute it. After deploying this check, refresh Health once to replace any
 older persisted snapshot.
 
+Playlist settings accept a complete Spotify playlist ID, URI, or URL. Invalid
+partial links are not saved; an intentionally empty field clears the link on blur.
+
 These are current-configuration warnings, visible in Active and All; they are
 not persisted as historical ingestion events. Once the mapping is corrected,
 the warning disappears on refresh.
