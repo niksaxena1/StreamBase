@@ -259,6 +259,24 @@ def test_daily_limit_stops_without_retry():
     assert max(tokens.waits) == 0
 
 
+@pytest.mark.parametrize("code", ["ALREADY_IN_FOLDER", "FOLDER_CAPACITY_REACHED"])
+def test_expected_add_refusal_reaches_the_daily_classifier(code):
+    payload = {"result": {"added": False, "error": {"code": code}}}
+    client, _, _ = client_for([Response({"id": 1, "result": {"isError": False, "structuredContent": payload}})])
+    assert client.call_tool("add_entity_to_folder", {}) == payload
+
+
+@pytest.mark.parametrize("tool,result", [
+    ("add_entity_to_folder", {"structuredContent": {"result": {"added": False, "error": {"code": "FORBIDDEN"}}}}),
+    ("add_entity_to_folder", {"isError": True, "structuredContent": {"result": {"added": False, "error": {"code": "ALREADY_IN_FOLDER"}}}}),
+    ("list_dashboard_entities", {"structuredContent": {"result": {"added": False, "error": {"code": "ALREADY_IN_FOLDER"}}}}),
+])
+def test_other_business_errors_stay_fatal(tool, result):
+    client, _, _ = client_for([Response({"id": 1, "result": result})])
+    with pytest.raises(mcp.ArtistToolsError, match="MCP call failed"):
+        client.call_tool(tool, {})
+
+
 def test_401_refreshes_only_once_then_retries():
     client, tokens, calls = client_for([Response({}, 401), Response({"id": 1, "result": {}})])
     client.call_tool("who_am_i", {})

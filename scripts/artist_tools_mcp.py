@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import secrets
 import time
 from urllib.parse import parse_qs, quote, quote_plus, urlencode, urlsplit
@@ -352,6 +353,15 @@ def parse_rpc_response(response, expected_id):
     raise ArtistToolsError("MCP stream ended without a matching response.")
 
 
+def expected_add_refusal(tool, body, inner):
+    """An add refused because the track is already saved or the folder is full is an answer, not a failure."""
+    error = inner.get("error")
+    if (tool != "add_entity_to_folder" or inner.get("added") is not False or not isinstance(error, dict)
+            or body.get("error") or body.get("result", {}).get("isError")):
+        return False
+    return bool(re.search(r"already|duplicate|exists|capacity|folder_(full|limit)", str(error.get("code", "")).lower()))
+
+
 def tool_payload(result):
     if "structuredContent" in result:
         return result["structuredContent"]
@@ -446,6 +456,8 @@ class MCPClient:
                         and ("limit" in code or "quota" in code or response.status_code == 429)):
                     self.rate_limited = self.daily_limited = True
                     raise DailyLimit("artist.tools daily quota reached.")
+                if response.ok and expected_add_refusal(tool, body, inner):
+                    return result
                 retryable = response.status_code == 429 or bool((error or {}).get("retryable"))
                 if retryable:
                     self.rate_limited = True

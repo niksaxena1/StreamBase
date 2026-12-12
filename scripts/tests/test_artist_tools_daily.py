@@ -296,6 +296,20 @@ def test_invalid_counts_fail(value):
     assert run(PG(), Client([folder(("B", value))]), max_adds=0) == 1
 
 
+def test_one_invalid_count_is_skipped_and_the_repair_still_runs(capsys):
+    pg = PG()
+    assert run(pg, Client([folder(("A", 110.5), ("B", 120), ("C", 130.0))]), max_adds=0) == 0
+    summary = json.loads(daily.SUMMARY_PATH.read_text())
+    assert summary["status"] == "success" and summary["invalid_counts"] == 1
+    assert {row["isrc"]: row["streams"] for row in pg.tables["artist_tools_track_streams"]} == {"B": 120, "C": 130}
+    assert summary["fixed"] >= 1
+    assert "event=invalid_count spotify_id=spotify-A type=float value='110.5'" in capsys.readouterr().out
+
+
+def test_mostly_invalid_counts_fail():
+    assert run(PG(), Client([folder(("A", 1.5), ("B", 2.5), ("C", 130))]), max_adds=0) == 1
+
+
 def test_historical_cli_date_is_rejected_before_database(monkeypatch):
     monkeypatch.setattr(daily, "database_from_env", lambda: pytest.fail("Historical invocation must not touch DB"))
     with pytest.raises(SystemExit) as error:

@@ -87,6 +87,16 @@ def add_response_shape(result, depth=0):
     return shape
 
 
+def stream_count(value):
+    """A whole, non-negative count, or None. Fractions and booleans are never coerced."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float) and value.is_integer() and value >= 0:
+        return int(value)  # JSON may spell a whole count as 1234.0
+    text = str(value)
+    return int(text) if text.isascii() and text.isdigit() else None
+
+
 def add_response_outcome(shape):
     """Only explicit positive boolean/code signals establish presence or a cap."""
     signals = set()
@@ -345,15 +355,24 @@ def execute(pg, client, run_date, max_adds, summary, budget):
                         value = item.get("streams")
                         if spotify_id not in by_spotify or value is None:
                             continue
-                        # Never coerce fractional/boolean counts into a valid observation.
-                        if isinstance(value, bool) or not str(value).isdigit():
-                            raise ArtistToolsError("artist.tools returned an invalid stream count.")
+                        count = stream_count(value)
+                        if count is None:
+                            # One bad reading must not cost every later page and the repair
+                            # step (it failed every run from 06 to 12 Dec 2026). Skip it.
+                            summary["invalid_counts"] = summary.get("invalid_counts", 0) + 1
+                            if summary["invalid_counts"] <= 20:
+                                print(f"[artist.tools] event=invalid_count spotify_id={spotify_id} "
+                                      f"type={type(value).__name__} value={str(value)[:24]!r}", flush=True)
+                            continue
                         rows.append({"date": run_date, "spotify_track_id": item["spotifyId"],
-                                     "isrc": by_spotify[spotify_id], "streams": max(int(value), stored.get(spotify_id, 0)),
+                                     "isrc": by_spotify[spotify_id], "streams": max(count, stored.get(spotify_id, 0)),
                                      "observed_at": utcnow().isoformat()})
                     pg.upsert("artist_tools_track_streams", rows, "date,spotify_track_id")
                     stored.update({row["spotify_track_id"]: row["streams"] for row in rows})
                     summary["observed"] += len(rows)
+                if summary.get("invalid_counts", 0) > summary["observed"]:
+                    # Mostly unreadable means the provider changed its format, not one odd track.
+                    raise ArtistToolsError("artist.tools returned mostly invalid stream counts.")
             except DailyLimit:
                 # Quota exhaustion is recorded, not an authentication/job failure.
                 summary["observe_daily_limited"] = True
