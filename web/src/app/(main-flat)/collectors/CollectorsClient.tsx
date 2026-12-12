@@ -65,6 +65,7 @@ import {
   actualRevenueForCollector,
   saveCollectorRevenue,
   resetTracksLoadGuard,
+  nextCollectorDrillOffset,
 } from "./collectorsUtils";
 
 import { CollectorDrilldownModal } from "./CollectorDrilldownModal";
@@ -607,6 +608,7 @@ export function CollectorsClient(props: {
   const [drillLoading, setDrillLoading] = useState(false);
   const [drillDone, setDrillDone] = useState(false);
   const [drillOffset, setDrillOffset] = useState(0);
+  const [drillRequestKey, setDrillRequestKey] = useState(0);
   const [drillItems, setDrillItems] = useState<unknown[]>([]);
 
   function openDrill(collector: string, kind: DrillKind) {
@@ -616,6 +618,7 @@ export function CollectorsClient(props: {
     setDrillError(null);
     setDrillItems([]);
     setDrillOffset(0);
+    setDrillRequestKey(0);
     setDrillDone(false);
     setDrillOpen(true);
   }
@@ -706,7 +709,7 @@ export function CollectorsClient(props: {
     return () => {
       cancelled = true;
     };
-  }, [drillOpen, drillCollector, drillKind, drillOffset, props.latestRunDate, props.streamsBasis]);
+  }, [drillOpen, drillCollector, drillKind, drillOffset, drillRequestKey, props.latestRunDate, props.streamsBasis]);
 
   const filteredSortedDrillItems = useMemo(
     () => filterSortDrillItems(drillItems, drillKind, debouncedDrillQuery, metric),
@@ -832,7 +835,10 @@ export function CollectorsClient(props: {
         drillError={drillError}
         drillLoading={drillLoading}
         drillDone={drillDone}
-        onLoadMore={() => setDrillOffset((n) => n + DRILL_PAGE_SIZE)}
+        onLoadMore={() => {
+          setDrillOffset(nextCollectorDrillOffset(drillItems.length));
+          setDrillRequestKey((n) => n + 1);
+        }}
         metric={metric}
         payoutPerStreamUsd={payoutPerStreamUsd}
       />

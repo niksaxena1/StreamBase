@@ -14,6 +14,7 @@ import {
   aggregateMonthlyDelta,
   applyStreamsBasis,
   buildCollectorMetricSeries,
+  nextCollectorDrillOffset,
   getEffectiveCollectorPlaylists,
   type CollectorPlaylistScopeRow,
 } from "./collectorsUtils";
@@ -306,5 +307,13 @@ describe("collector navigation and discovery", () => {
     expect(next.getAll("tag")).toEqual(["a", "b"]);
     expect(next.get("start")).toBe("2026-11-01");
     expect(original.has("collector")).toBe(false);
+  });
+});
+
+describe("collector drilldown retry paging", () => {
+  test("retries from the number of successfully loaded rows", () => {
+    expect(nextCollectorDrillOffset(200)).toBe(200);
+    expect(nextCollectorDrillOffset(400)).toBe(400);
+    expect(nextCollectorDrillOffset(-1)).toBe(0);
   });
 });

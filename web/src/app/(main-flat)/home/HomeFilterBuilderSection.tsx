@@ -6,7 +6,7 @@ import { type TrackStreamsXYPoint } from "@/components/charts/TrackStreamsXYChar
 import { FilterBuilder, type TrackDataPoint, type PlaylistDataPoint, type DateDataPoint } from "@/components/filters";
 import { fetchApiJson } from "@/lib/api";
 import { addDaysISO, dataDateFromRunDate, SOT_DATA_LAG_DAYS } from "@/lib/sotDates";
-import { deriveDateWindowMetrics } from "@/lib/home/dateWindow";
+import { deriveDateWindowMetrics, rowsForDateScope } from "@/lib/home/dateWindow";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
 import { estimateDateRevenue } from "@/lib/dateRevenue";
 
@@ -35,6 +35,8 @@ export function HomeFilterBuilderSection({
   >([]);
   const [playlistData, setPlaylistData] = useState<PlaylistDataPoint[]>([]);
   const [dateData, setDateData] = useState<DateDataPoint[]>([]);
+  const [loadedDateScope, setLoadedDateScope] = useState<string | null>(null);
+  const [dateDataLoading, setDateDataLoading] = useState(false);
   const [dateDataError, setDateDataError] = useState<string | null>(null);
   const [dateRetry, setDateRetry] = useState(0);
   const [dateScopePlaylistKey, setDateScopePlaylistKey] = useState("all_catalog");
@@ -159,14 +161,17 @@ export function HomeFilterBuilderSection({
     if (!filterDataRequested) return;
     let cancelled = false;
     async function load() {
+      setDateData([]);
+      setLoadedDateScope(null);
+      setDateDataError(null);
       if (datasetMode === "competitor") {
         if (!cancelled) {
-          setDateData([]);
-          setDateDataError(null);
+          setLoadedDateScope(dateScopePlaylistKey);
+          setDateDataLoading(false);
         }
         return;
       }
-      setDateDataError(null);
+      setDateDataLoading(true);
       try {
         const url = dateScopePlaylistKey && dateScopePlaylistKey !== "all_catalog"
           ? `/api/dates/catalog-stats?playlist_key=${encodeURIComponent(dateScopePlaylistKey)}`
@@ -213,12 +218,16 @@ export function HomeFilterBuilderSection({
               };
             }),
           );
+          setLoadedDateScope(dateScopePlaylistKey);
         }
       } catch {
         if (!cancelled) {
           setDateData([]);
+          setLoadedDateScope(null);
           setDateDataError("Dates could not be loaded. Retry before filtering date rows.");
         }
+      } finally {
+        if (!cancelled) setDateDataLoading(false);
       }
     }
     void load();
@@ -377,9 +386,18 @@ export function HomeFilterBuilderSection({
     <FilterBuilder
       trackData={trackData}
       playlistData={playlistData}
-      dateData={dateData}
+      dateData={rowsForDateScope(dateData, loadedDateScope, dateScopePlaylistKey)}
       dateScopePlaylistKey={dateScopePlaylistKey}
-      onDateScopeChange={setDateScopePlaylistKey}
+      onDateScopeChange={(key) => {
+        if (key === dateScopePlaylistKey) return;
+        setDateData([]);
+        setLoadedDateScope(null);
+        setDateDataError(null);
+        setDateDataLoading(true);
+        setDateScopePlaylistKey(key);
+      }}
+      dateDataLoading={dateDataLoading}
+      dateDataFailed={dateDataError != null}
       artistImages={artistImages}
       artistOptions={artistOptions}
       trackArtistOptions={trackArtistOptions}

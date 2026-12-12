@@ -728,3 +728,7 @@ export function toneClass(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n) || n === 0) return "text-[var(--sb-muted)]";
   return n < 0 ? "text-[var(--sb-negative,var(--sb-error))]" : "text-[var(--sb-positive)]";
 }
+
+export function nextCollectorDrillOffset(loadedCount: number): number {
+  return Math.max(0, Math.trunc(loadedCount));
+}

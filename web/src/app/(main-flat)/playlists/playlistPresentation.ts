@@ -4,6 +4,10 @@ export function finiteNumber(value: number | null | undefined): number | null {
   return value != null && Number.isFinite(value) ? value : null;
 }
 
+export function playlistPeriodHeadline(daily: number | null | undefined): number | null {
+  return finiteNumber(daily);
+}
+
 export function formatPlaylistDirection(
   value: number | null | undefined,
   format: (value: number) => string = formatInt,

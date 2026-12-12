@@ -33,6 +33,9 @@ import { getRequestAppContext } from "@/lib/requestAppContext.server";
 import { timedServerStep } from "@/lib/serverTiming";
 import { chunk } from "@/lib/competitorLabelScope";
 import { fetchAllPages, fetchPagesUpTo } from "@/lib/library/paging";
+import { requireData } from "@/lib/supabase/requireData";
+import { resolvePlaylistHistoryRange } from "./playlistHistoryRange";
+import { COMPETITOR_FALLBACK_STREAMS_SOURCE, competitorFallbackDeltas } from "./competitorFallbackDelta";
 
 // Uses Supabase session cookies; this route must be dynamic in Next 16.
 export const dynamic = "force-dynamic";
@@ -152,8 +155,10 @@ async function PlaylistsPageContent({
   if (sp.start && sp.end) {
     const start = new Date(`${sp.start}T00:00:00Z`);
     const end = new Date(`${sp.end}T00:00:00Z`);
-    const calculatedDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    rangeDays = Math.max(1, Math.min(365, calculatedDays));
+    if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && start <= end) {
+      const calculatedDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+      rangeDays = Math.max(1, Math.min(365, calculatedDays));
+    }
   }
   const { sb, svc, user, isAdmin, settings: datasetSettings } = await getRequestAppContext();
   if (!user) redirect("/login");
@@ -176,6 +181,7 @@ async function PlaylistsPageContent({
         .order("display_name", { ascending: true }),
     ]);
     const rollbackRunDate = rollbackDate ? rollbackDataDateToRunDate(rollbackDate) : null;
+    const { startRunDate: historyStartRunDate, endRunDate: historyEndRunDate } = resolvePlaylistHistoryRange(sp.start, sp.end, rollbackRunDate);
     const competitorLabelKey = resolveCompetitorLabelKey(datasetSettings?.competitor_label_key, activeLabels ?? []);
     let competitorPlaylistsQuery = comp
       .from("playlists")
@@ -212,7 +218,7 @@ async function PlaylistsPageContent({
           : "/playlists",
       );
     }
-    const [{ data: latest }, { data: prev }, { data: history }, { data: latestCounts }, removedRows] = await Promise.all([
+    const [latestResult, prevResult, historyResult, latestCountsResult, removedRowsResult] = await Promise.all([
       (() => {
         let q = comp
           .from("playlist_daily_stats")
@@ -235,6 +241,8 @@ async function PlaylistsPageContent({
           .select("date,track_count,total_streams_cumulative,daily_streams_net,est_revenue_total,est_revenue_daily_net,missing_streams_track_count")
           .eq("playlist_key", effectivePlaylistKey);
         if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
+        if (historyStartRunDate) q = q.gte("date", historyStartRunDate);
+        if (historyEndRunDate) q = q.lte("date", historyEndRunDate);
         return q.order("date", { ascending: false }).limit(rangeDays);
       })(),
       comp.rpc("playlists_latest_track_counts", {
@@ -245,6 +253,11 @@ async function PlaylistsPageContent({
         limit_rows: 500,
       }),
     ]);
+    const latest = requireData(latestResult, "competitor playlist stats");
+    const prev = requireData(prevResult, "competitor playlist baseline");
+    const history = requireData(historyResult, "competitor playlist history") ?? [];
+    const latestCounts = requireData(latestCountsResult, "competitor playlist counts") ?? [];
+    const removedRows = requireData(removedRowsResult, "competitor playlist removals") ?? [];
     const statsMap = new Map<string, number | null>(
       (latestCounts ?? []).map((stat: any) => [String(stat.playlist_key), stat.track_count == null ? null : Number(stat.track_count)]),
     );
@@ -258,7 +271,7 @@ async function PlaylistsPageContent({
     const playlistImageUrl = currentPlaylist?.spotify_playlist_image_url ?? null;
     const latestDate = (latest as PlaylistDailyStatsRow | null)?.date ?? null;
     const prevDate = (prev as { date: string } | null)?.date ?? null;
-    const hist = (history ?? []) as PlaylistDailyStatsRow[];
+    const hist = history as PlaylistDailyStatsRow[];
     const hasOnlyOneSnapshot = hist.length === 1;
 
     const currentTrackRows = await fetchAllPages((from, to) => comp
@@ -282,7 +295,7 @@ async function PlaylistsPageContent({
     ) {
       const isrcs = currentTrackRows.map((row) => row.isrc);
       const loadTrackStats = (date: string) => Promise.all(chunk(isrcs, 200).map((part) =>
-        fetchAllPages((from, to) => comp.from("track_daily_streams")
+        fetchAllPages((from, to) => comp.from(COMPETITOR_FALLBACK_STREAMS_SOURCE)
           .select("isrc,streams_cumulative").eq("date", date).in("isrc", part)
           .order("isrc", { ascending: true }).range(from, to))));
       const [latestTrackStatsBatches, prevTrackStatsBatches] = await Promise.all([
@@ -290,19 +303,9 @@ async function PlaylistsPageContent({
       ]);
       const latestTrackStats = latestTrackStatsBatches.flat();
       const prevTrackStats = prevTrackStatsBatches.flat();
-      const latestByIsrc = new Map(
-        (latestTrackStats ?? []).map((row: any) => [String(row.isrc), row.streams_cumulative == null ? null : Number(row.streams_cumulative)]),
-      );
-      const prevByIsrc = new Map(
-        (prevTrackStats ?? []).map((row: any) => [String(row.isrc), row.streams_cumulative == null ? null : Number(row.streams_cumulative)]),
-      );
+      const dailyByIsrc = competitorFallbackDeltas(latestTrackStats, prevTrackStats);
       for (const row of currentTrackRows) {
-        const currentTotal = latestByIsrc.get(row.isrc);
-        const previousTotal = prevByIsrc.get(row.isrc);
-        row.daily =
-          currentTotal == null || previousTotal == null
-            ? null
-            : currentTotal - previousTotal;
+        row.daily = dailyByIsrc.get(row.isrc) ?? null;
       }
     }
     if (currentTrackRows.length > 0) {
@@ -326,7 +329,7 @@ async function PlaylistsPageContent({
         row.artist_ids = row.artist_ids ?? meta?.artist_ids ?? null;
       }
     }
-    const removedTracksCount = Array.isArray(removedRows.data) ? removedRows.data.length : 0;
+    const removedTracksCount = removedRows.length;
     return (
       <div className="space-y-4">
         <DocumentTitle title={title} />
@@ -469,6 +472,7 @@ async function PlaylistsPageContent({
 
   // Global time-rollback: if active, cap all queries at this date.
   const rollbackRunDate = rollbackDate ? rollbackDataDateToRunDate(rollbackDate) : null;
+  const { startRunDate: historyStartRunDate, endRunDate: historyEndRunDate } = resolvePlaylistHistoryRange(sp.start, sp.end, rollbackRunDate);
 
   const dashboardSummaryPromise = playlistsPromise.then(({ data: rows }) => {
     // The original loader skips this RPC when an invalid key redirects.
@@ -481,7 +485,7 @@ async function PlaylistsPageContent({
         }),
         error: null,
       }),
-      `playlist-dashboard-summary-v1-${playlistKey}-rb${rollbackDate ?? "live"}`,
+      `playlist-dashboard-summary-v2-${playlistKey}-rb${rollbackDate ?? "live"}`,
       3600,
     );
   });
@@ -538,12 +542,13 @@ async function PlaylistsPageContent({
             "date,track_count,total_streams_cumulative,daily_streams_net,est_revenue_total,est_revenue_daily_net,missing_streams_track_count",
           )
           .eq("playlist_key", playlistKey);
-        if (rollbackRunDate) q = q.lte("date", rollbackRunDate);
+        if (historyStartRunDate) q = q.gte("date", historyStartRunDate);
+        if (historyEndRunDate) q = q.lte("date", historyEndRunDate);
         return await q
           .order("date", { ascending: false })
           .limit(rangeDays);
       },
-      `playlist-history-v2-${playlistKey}-${rangeDays}-ov${overrideBuster}-rb${rollbackDate ?? "live"}`,
+      `playlist-history-v3-${playlistKey}-${rangeDays}-${historyStartRunDate ?? "start"}-${historyEndRunDate ?? "end"}-ov${overrideBuster}-rb${rollbackDate ?? "live"}`,
       3600,
     );
   });
@@ -561,7 +566,7 @@ async function PlaylistsPageContent({
   const membershipCountsPromise = Promise.all([playlistsPromise, latestPromise, dashboardSummaryPromise]).then(
     async ([{ data: playlists }, { data: latest }, { data: dashboardSummary }]) => {
       if (!(playlists ?? []).some((row) => row.playlist_key === playlistKey)) {
-        return { playlistArtistCount: null, removedTracksCount: 0 };
+        return { playlistArtistCount: null, removedTracksCount: null };
       }
       const latestDate = (latest as PlaylistDailyStatsRow | null)?.date ?? null;
       const latestSourceRunId = (latest as PlaylistDailyStatsRow | null)?.source_run_id ?? null;
@@ -580,20 +585,21 @@ async function PlaylistsPageContent({
         3600,
       ) : { data: null };
 
-      const removedRowsPromise = summaryRemovedTracksCount == null ? cachedQuery(
+      const removedRowsPromise = summaryRemovedTracksCount == null && latestDate ? cachedQuery(
         async () =>
-          await svc.rpc("playlist_removed_tracks", {
+          await svc.rpc("playlist_removed_tracks_as_of", {
             playlist_key: playlistKey,
+            as_of_date: latestDate,
             limit_rows: 500,
           }),
-        `playlist-removed-rows-v2-${playlistKey}-${latestDate ?? "none"}-${latestSourceRunId ?? "none"}`,
+        `playlist-removed-rows-v3-${playlistKey}-${latestDate ?? "none"}-${latestSourceRunId ?? "none"}`,
         86400,
       ) : { data: null };
 
       // Removed count is displayed in the metrics panel; we cap at 500 (same as UI table).
       const [{ data: playlistArtistCountRaw }, { data: removedRows }] = await Promise.all([playlistArtistCountPromise, removedRowsPromise]);
       const playlistArtistCount = summaryArtistCount ?? parseRpcBigint(playlistArtistCountRaw);
-      const removedTracksCount = summaryRemovedTracksCount ?? (Array.isArray(removedRows) ? removedRows.length : 0);
+      const removedTracksCount = summaryRemovedTracksCount ?? (removedRows == null ? null : Array.isArray(removedRows) ? removedRows.length : null);
 
       return { playlistArtistCount, removedTracksCount };
     },
@@ -719,7 +725,7 @@ async function PlaylistsPageContent({
     { data: playlists },
     { data: latest },
     { data: prev },
-    { data: history },
+    historyResult,
   ] = await Promise.all([
     playlistsPromise,
     latestPromise,
@@ -731,6 +737,7 @@ async function PlaylistsPageContent({
   const latestSourceRunId = (latest as PlaylistDailyStatsRow | null)?.source_run_id ?? null;
   const prevDate = (prev as { date: string } | null)?.date ?? null;
 
+  const history = requireData(historyResult, "playlist history");
   const hist = (history ?? []) as PlaylistDailyStatsRow[];
 
   const { data: allPlaylistsLatestStats } = await allPlaylistsLatestStatsPromise;

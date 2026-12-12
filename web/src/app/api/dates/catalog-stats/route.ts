@@ -51,7 +51,9 @@ export async function GET(req: NextRequest) {
     const prevTrackCount = prev ? Number(prev.track_count ?? 0) : trackCount;
 
     const growthPct =
-      prevDailyStreams != null && dailyStreams != null && prevDailyStreams > 0 ? ((dailyStreams - prevDailyStreams) / prevDailyStreams) * 100 : null;
+      dailyStreams != null && prevDailyStreams != null && prevDailyStreams > 0
+        ? ((dailyStreams - prevDailyStreams) / prevDailyStreams) * 100
+        : null;
 
     const tracksAdded = trackCount - prevTrackCount;
 

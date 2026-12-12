@@ -22,3 +22,11 @@ export function deriveDateWindowMetrics<T extends DailyDateValue>(rows: T[]) {
     return { ...row, moving_avg_7d: movingAvg, wow_growth_pct: wowGrowth };
   });
 }
+
+// Stable reference: a fresh [] on every render would retrigger effects that watch the rows.
+const NO_ROWS: never[] = [];
+
+/** Rows only count for the playlist they were loaded for. */
+export function rowsForDateScope<T>(rows: T[], loadedScope: string | null, selectedScope: string): T[] {
+  return loadedScope === selectedScope ? rows : NO_ROWS;
+}

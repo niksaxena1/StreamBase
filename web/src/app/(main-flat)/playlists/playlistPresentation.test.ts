@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { finiteNumber, formatPlaylistDirection, playlistTrackLabel } from "./playlistPresentation";
+import { finiteNumber, formatPlaylistDirection, playlistPeriodHeadline, playlistTrackLabel } from "./playlistPresentation";
 
 describe("playlist direction display", () => {
+  it("uses the newest aggregated period value for the metric headline", () => {
+    const monthlyAggregate = Array.from({ length: 28 }, () => 100).reduce((sum, value) => sum + value, 0);
+    expect(playlistPeriodHeadline(monthlyAggregate)).toBe(2800);
+  });
   it.each([null, undefined, 0, -0, NaN, Infinity, -Infinity])("mutes unavailable or zero movement (%s)", (value) => {
     expect(formatPlaylistDirection(value)).toEqual({ text: "—", color: "var(--sb-muted)" });
   });
