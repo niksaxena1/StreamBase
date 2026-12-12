@@ -273,15 +273,17 @@ export function CatalogPageClient(props: {
   }, [props.topByCumulative]);
 
   const concentrationDaily = useMemo(() => {
-    const sorted = [...props.topByDaily].sort((a, b) => (b.daily ?? 0) - (a.daily ?? 0));
-    const grandTotal = sorted.reduce((s, t) => s + (t.daily ?? 0), 0);
+    const sorted = props.topByDaily
+      .filter((track): track is typeof track & { daily: number } => track.daily != null)
+      .sort((a, b) => b.daily - a.daily);
+    const grandTotal = sorted.reduce((s, t) => s + t.daily, 0);
     if (!grandTotal) return { grandTotal: 0, nThreshold: 0, pctByIsrc: new Map<string, number>(), thresholdIsrc: null as string | null };
     let cum = 0;
     let nThreshold = 0;
     let thresholdIsrc: string | null = null;
     const pctByIsrc = new Map<string, number>();
     for (const t of sorted) {
-      const pct = ((t.daily ?? 0) / grandTotal) * 100;
+      const pct = (t.daily / grandTotal) * 100;
       pctByIsrc.set(t.isrc, pct);
       cum += pct;
       nThreshold++;

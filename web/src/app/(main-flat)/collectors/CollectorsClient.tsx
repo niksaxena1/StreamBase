@@ -364,9 +364,7 @@ export function CollectorsClient(props: {
     const rows = [...props.summary];
     rows.sort((a, b) => {
       const empty = (row: CollectorSummaryRow) =>
-        !Number(row.daily_streams_net ?? 0) &&
-        !Number(row.daily_streams_delta_ma7 ?? 0) &&
-        !Number(row.daily_streams_delta_yday ?? 0);
+        row.daily_streams_net == null && row.daily_streams_ma7_prev == null;
       const aEmpty = empty(a);
       const bEmpty = empty(b);
       if (aEmpty !== bEmpty) return aEmpty ? 1 : -1;
@@ -451,32 +449,17 @@ export function CollectorsClient(props: {
 
   const computeComparisonRow = useCallback(
     (r: CollectorSummaryRow) => {
-      const value =
-        comparisonTableMetric === "revenue"
-          ? Number(r.daily_streams_net ?? 0) * payoutPerStreamUsd
-          : Number(r.daily_streams_net ?? 0);
-
-      const deltaYday =
-        comparisonTableMetric === "revenue"
-          ? (r.daily_streams_delta_yday == null ? null : Number(r.daily_streams_delta_yday) * payoutPerStreamUsd)
-          : r.daily_streams_delta_yday;
-
-      const deltaMa7 =
-        comparisonTableMetric === "revenue"
-          ? (r.daily_streams_delta_ma7 == null ? null : Number(r.daily_streams_delta_ma7) * payoutPerStreamUsd)
-          : r.daily_streams_delta_ma7;
-
-      const ydayValue = deltaYday != null ? value - deltaYday : null;
-      const derivedMa7Value = deltaMa7 != null ? value - deltaMa7 : null;
-      const ma7Value = derivedMa7Value != null && derivedMa7Value < 0 ? null : derivedMa7Value;
+      const factor = comparisonTableMetric === "revenue" ? payoutPerStreamUsd : 1;
+      const value = r.daily_streams_net == null ? null : r.daily_streams_net * factor;
+      const ydayValue = r.daily_streams_net == null || r.daily_streams_delta_yday == null
+        ? null : (r.daily_streams_net - r.daily_streams_delta_yday) * factor;
+      const ma7Value = r.daily_streams_ma7_prev == null ? null : r.daily_streams_ma7_prev * factor;
 
       const sparkFromDailySeries = sparkByCollector.get(r.collector);
       const spark =
         comparisonTableMetric === "revenue"
           ? (sparkFromDailySeries?.revenue ?? null)
           : (sparkFromDailySeries?.streams ?? null);
-
-      const fmtValue = comparisonTableMetric === "revenue" ? formatUsd2(value) : formatInt(value);
 
       const fmtYdayOrMa7 =
         comparisonTableMetric === "revenue"
@@ -491,10 +474,10 @@ export function CollectorsClient(props: {
         ydayValue,
         ma7Value,
         spark,
-        fmtValue,
+        fmtValue: fmtYdayOrMa7(value),
         fmtYday: fmtYdayOrMa7(ydayValue),
         fmtMa7: fmtYdayOrMa7(ma7Value),
-        isEmpty: !value && !ma7Value && !ydayValue,
+        isEmpty: value == null && ma7Value == null && ydayValue == null,
         href,
         isSelectedCollector,
       } as const;

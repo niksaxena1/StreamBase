@@ -46,8 +46,9 @@ The two universes share one SpotOnTrack login, so their starts stay 16 minutes a
 - **Idempotent:** a precheck skips the run when that universe's `ingestion_runs` already
   has a success for the run date (unless `force_reingest`).
 - **Retries (scheduler):** refresh is re-dispatched once after a failure or after 45 min
-  without success; sync/export once after a failure (15 min later), after 60 min without
-  a start, or after 150 min stuck in `started` (killed runner).
+  without success. The sync/export attempt limit is configurable. The scheduler waits
+  15 min after a reported failure, 60 min for the latest dispatch to start, or 150 min
+  after that dispatch reports `started` without a terminal status.
 - **Alerts:** one email per problem per day: data not ingested by the deadline,
   GitHub rejecting a dispatch (expired/missing token), or a missing token. Workflow
   steps still email their own failures via `.github/actions/notify-email`.

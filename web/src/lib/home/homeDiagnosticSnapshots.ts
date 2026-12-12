@@ -1,6 +1,7 @@
 import type { supabaseService } from "@/lib/supabase/service";
 import type { SupabaseQueryResult } from "@/lib/supabase/cache";
 import { addDaysISO } from "@/lib/sotDates";
+import { requireOverrideVersion } from "@/lib/supabase/requireData";
 
 export type HomeDiagnosticSnapshot = {
   override_version: string | null;
@@ -8,7 +9,16 @@ export type HomeDiagnosticSnapshot = {
   computed_at: string;
 };
 
-/** Keep the existing combined cache key, but compare the schema's raw version. */
+export async function readHomeOverrideCacheKey(svc: ReturnType<typeof supabaseService>, dataset: "own" | "competitor") {
+  if (dataset === "competitor") {
+    const version = requireOverrideVersion(await svc.schema("competitor").rpc("spotibase_override_version"));
+    return `own0-comp${version}`;
+  }
+  const version = requireOverrideVersion(await svc.rpc("spotibase_override_version"));
+  return `own${version}-comp0`;
+}
+
+/** Extract the schema's raw version. */
 export function diagnosticSnapshotVersion(buster: string, dataset: "own" | "competitor") {
   const separator = buster.lastIndexOf("-comp");
   if (!buster.startsWith("own") || separator < 3) return null;

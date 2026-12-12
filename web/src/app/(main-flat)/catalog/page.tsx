@@ -1,3 +1,4 @@
+import { requireOverrideVersion } from "@/lib/supabase/requireData";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
@@ -164,19 +165,8 @@ async function CatalogPageContent({
     // Observe early failures; the original promise is still awaited below.
     void latestRunPromise.catch(() => {});
 
-    // Cache-buster: include count + max(id) in cache keys so both additions AND
-    // removals of overrides invalidate stale catalog aggregate caches.
-    const overrideBusterPromise = (async () => {
-      let overrideBuster = "0";
-      try {
-        // Single fast index-only aggregate (max id + count) computed in Postgres.
-        const { data: version } = await svc.rpc("spotibase_override_version");
-        if (typeof version === "string" && version) overrideBuster = version;
-      } catch {
-        // ignore (function may not exist yet)
-      }
-      return overrideBuster;
-    })();
+    const overrideBusterPromise = Promise.resolve(svc.rpc("spotibase_override_version")).then(requireOverrideVersion);
+    void overrideBusterPromise.catch(() => {});
 
     let artistId = (sp.artist_id ?? "").trim();
     const requestedIsrc = (sp.isrc ?? "").trim();

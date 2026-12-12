@@ -12,7 +12,7 @@ import { getRollbackDate, rollbackDataDateToRunDate } from "@/lib/rollback";
 import { SOT_DATA_LAG_DAYS, addDaysISO, dataDateFromRunDate } from "@/lib/sotDates";
 import { aggregateCompetitorPlaylistHistory } from "@/lib/competitorAnalytics";
 import { resolveHomeDataset } from "@/lib/home/homeDataset.server";
-import { diagnosticSnapshotVersion, readHomeDiagnosticSnapshot, snapshotOrLive, usesDefaultSpikeParameters } from "@/lib/home/homeDiagnosticSnapshots";
+import { diagnosticSnapshotVersion, readHomeDiagnosticSnapshot, readHomeOverrideCacheKey, snapshotOrLive, usesDefaultSpikeParameters } from "@/lib/home/homeDiagnosticSnapshots";
 import type { SupabaseQueryResult } from "@/lib/supabase/cache";
 
 export async function loadHomeDiagnosticsDataForUser(args: {
@@ -39,20 +39,11 @@ export async function loadHomeDiagnosticsDataForUser(args: {
         ])).data ?? [];
       } catch { return []; }
     })();
-    const readVersion = async (competitor: boolean) => {
-      try {
-        const { data } = await (competitor
-          ? svc.schema("competitor").rpc("spotibase_override_version")
-          : svc.rpc("spotibase_override_version"));
-        return typeof data === "string" && data ? data : "0";
-      } catch { return "0"; }
-    };
-    const versionPromise = Promise.all([readVersion(false), readVersion(true)])
-      .then(([own, comp]) => `own${own}-comp${comp}`);
     const rollbackPromise = getRollbackDate();
     const datasetPromise = settingsPromise.then((settings) => resolveHomeDataset({
       svc, settings, labels: context?.shellContext.competitorLabels, ignoreLabelErrors: true,
     }));
+    const versionPromise = datasetPromise.then(({ datasetMode }) => readHomeOverrideCacheKey(svc, datasetMode));
     const [settings, hcRows, overrideBuster, rollbackDate, { datasetMode, competitorLabelKey }] = await Promise.all([
       settingsPromise, healthPromise, versionPromise, rollbackPromise, datasetPromise,
     ]);

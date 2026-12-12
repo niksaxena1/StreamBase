@@ -18,3 +18,10 @@ export function requireData<T>(
 export function requireOk(result: { error: unknown }, what: string): void {
   if (result.error) throw new Error(`Could not ${what}: ${queryErrorMessage(result.error)}`);
 }
+
+/** Override-dependent caches require a real revision from the selected schema. */
+export function requireOverrideVersion(result: { data: string | null; error: unknown }): string {
+  const version = requireData(result, "stream override version");
+  if (!version) throw new Error("Missing stream override version");
+  return version;
+}

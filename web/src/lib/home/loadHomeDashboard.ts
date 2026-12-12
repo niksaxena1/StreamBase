@@ -24,7 +24,7 @@ import { aggregateCompetitorPlaylistHistory } from "@/lib/competitorAnalytics";
 import { ALL_COMPETITORS_KEY, resolveCompetitorLabelKey } from "@/lib/competitorContext";
 import { loadHomeDiagnostics } from "@/lib/home/loadHomeDiagnostics";
 import { resolveHomeDataset } from "@/lib/home/homeDataset.server";
-import { readHomeDiagnosticSnapshot, snapshotOrLive } from "@/lib/home/homeDiagnosticSnapshots";
+import { readHomeDiagnosticSnapshot, readHomeOverrideCacheKey, snapshotOrLive } from "@/lib/home/homeDiagnosticSnapshots";
 import { homeHistoryEndRunDate } from "@/lib/home/homeRangeModel";
 import { resolveScatterSelection } from "@/lib/home/scatterSelection";
 import { scatterLabelMetadata } from "@/lib/home/scatterLabels";
@@ -771,31 +771,8 @@ async function loadHomeDashboardDataImpl(args: HomeDashboardLoadArgs): Promise<H
     }
   })();
 
-  const overrideBusterPromise = (async () => {
-    // Keep both analytics universes in the key because dataset mode is resolved in
-    // parallel below. Each RPC is a cheap max(id) + count aggregate.
-    const readOwnVersion = async () => {
-      try {
-        const { data } = await svc.rpc("spotibase_override_version");
-        return typeof data === "string" && data ? data : "0";
-      } catch {
-        return "0";
-      }
-    };
-    const readCompetitorVersion = async () => {
-      try {
-        const { data } = await svc.schema("competitor").rpc("spotibase_override_version");
-        return typeof data === "string" && data ? data : "0";
-      } catch {
-        return "0";
-      }
-    };
-    const [ownVersion, competitorVersion] = await Promise.all([
-      readOwnVersion(),
-      readCompetitorVersion(),
-    ]);
-    return `own${ownVersion}-comp${competitorVersion}`;
-  })();
+  const overrideBusterPromise = userSettingsPromise.then((settings) =>
+    readHomeOverrideCacheKey(svc, normalizeDatasetMode(settings?.dataset_mode)));
 
   const rollbackDatePromise = getRollbackDate();
 
