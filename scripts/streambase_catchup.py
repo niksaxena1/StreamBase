@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 CATCHUP_MAX_SHARE = 0.90
 CATCHUP_LOOKBACK_DAYS = 7
 NEEDS_REVIEW_CODE = "catchup_needs_review"
+OWN_SMOOTH_AND_RECOMPUTE = "spotibase_smooth_own_catchups_and_recompute"
 
 
 def _parse_date(raw: Any) -> Optional[date]:
@@ -35,6 +36,7 @@ def run_catchup_smoothing(
     *,
     run_id: Any = None,
     universe: str = "own",
+    rpc_name: str = "spotibase_smooth_catchups",
 ) -> Dict[str, Any]:
     """Apply catch-up smoothing for ``run_date`` and return what changed.
 
@@ -46,7 +48,7 @@ def run_catchup_smoothing(
     result: Dict[str, Any] = {"earliest": None, "applied_rows": [], "review_rows": [], "error": None}
     try:
         rows = pg.rpc(
-            "spotibase_smooth_catchups",
+            rpc_name,
             {
                 "p_end_date": run_date.isoformat(),
                 "p_lookback_days": CATCHUP_LOOKBACK_DAYS,
@@ -62,6 +64,9 @@ def run_catchup_smoothing(
         return result
 
     if not isinstance(rows, list):
+        if rpc_name == OWN_SMOOTH_AND_RECOMPUTE:
+            result["error"] = "Own catch-up smoothing returned an invalid response"
+            return result
         rows = []
     if not rows:
         print(f"INFO {universe} catch-up smoothing through {run_date}: no catch-up pattern detected")
@@ -129,13 +134,19 @@ def _warn_needs_review(
         print(f"WARN Could not record {NEEDS_REVIEW_CODE} ingestion warning: {err}")
 
 
-def smooth_own_catalog(pg: Any, run_date: date, *, run_id: Any = None, reconcile_days: int = 14) -> Dict[str, Any]:
+def smooth_own_catalog(
+    pg: Any, run_date: date, *, run_id: Any = None, reconcile_days: int = 14, atomic: bool = False,
+) -> Dict[str, Any]:
     """Own-catalog pipeline step: reconcile obsolete rows, smooth, then cascade stats.
 
     The own catalog has no other normalization pass, so the playlist stats
     cascade (``spotibase_recompute_playlist_daily_stats_cascade``) is triggered here from the earliest changed day.
-    Never raises.
+    Never raises. The ingest uses the atomic RPC so a lost response cannot
+    separate smoothing from its stats cascade.
     """
+    if atomic:
+        return run_catchup_smoothing(pg, run_date, run_id=run_id, rpc_name=OWN_SMOOTH_AND_RECOMPUTE)
+
     lookback_start = run_date - timedelta(days=reconcile_days)
     reconciled = 0
     try:

@@ -4,21 +4,21 @@ import hashlib
 import json
 import os
 import re
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
-
-import requests
+from typing import Dict, List, Optional, Set, Tuple
 
 from streambase_revalidate import notify_web_revalidate
 from streambase_catchup import smooth_own_catalog
-from streambase_postgrest import Postgrest, upsert_daily_streams
+from streambase_postgrest import Postgrest
 from streambase_home_snapshots import refresh_own_home_snapshots
 from streambase_rate import load_stream_payout_usd
 from stale_track_detection import configured_thresholds, isrc_excluded_by_current_membership
 
 STREAM_PAYOUT_USD = 0.002
+EMPTY_EXPORT_COLUMNS = ["isrc", "name", "release_date", "spotify_streams_total"]
 
 # Warning thresholds — these are the hard-coded fallback defaults.
 # At runtime the ingestion script loads live values from the health_config table
@@ -88,16 +88,6 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def count_csv_rows(path: Path) -> int:
-    with open(path, "r", encoding="utf-8-sig", newline="") as f:
-        r = csv.reader(f)
-        try:
-            next(r)
-        except StopIteration:
-            return 0
-        return sum(1 for _ in r)
-
-
 def load_playlists_csv(path: str) -> List[Playlist]:
     out: List[Playlist] = []
     with open(path, "r", encoding="utf-8-sig", newline="") as f:
@@ -132,11 +122,54 @@ def load_playlists_csv(path: str) -> List[Playlist]:
     return out
 
 
-def iter_csv_rows(path: Path) -> Iterable[dict]:
-    with open(path, "r", encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
+def read_playlist_export(path: Path, playlist: Playlist) -> List[Tuple[str, dict]]:
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f, strict=True)
+        columns = reader.fieldnames or []
+        required = {"isrc", "spotify_streams_total"} if playlist.is_catalog else {"isrc"}
+        if not required.issubset(columns) or len(columns) != len(set(columns)):
+            raise ValueError(f"{playlist.playlist_key}: invalid CSV header")
+
+        rows = []
         for row in reader:
-            yield row
+            isrc = norm_isrc(row.get("isrc") or "")
+            if None in row or None in row.values() or not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", isrc):
+                raise ValueError(f"{playlist.playlist_key}: invalid CSV row at line {reader.line_num}")
+            rows.append((isrc, row))
+
+        if not rows and not (
+            playlist.allow_empty and not playlist.is_catalog and not playlist.min_rows
+            and columns == EMPTY_EXPORT_COLUMNS and reader.line_num == 1
+        ):
+            raise ValueError(f"{playlist.playlist_key}: no usable CSV rows")
+        return rows
+
+
+def load_isrc_aliases(pg: Postgrest) -> Dict[str, str]:
+    rows = pg.select_all(
+        "isrc_aliases", "old_isrc,canonical_isrc", "", order="old_isrc.asc", require_exact_count=True,
+    )
+    return {norm_isrc(r["old_isrc"]): norm_isrc(r["canonical_isrc"]) for r in rows}
+
+
+def load_stale_track_averages(pg: Postgrest, run_date: date, isrcs: List[str]) -> Dict[str, float]:
+    start = run_date - timedelta(days=8)
+    end = run_date - timedelta(days=1)
+    averages = {}
+    for i in range(0, len(isrcs), 200):
+        rows = pg.rpc_all(
+            "track_daily_streams_range_isrcs",
+            {"p_start": start.isoformat(), "p_end": end.isoformat(), "p_isrcs": isrcs[i : i + 200]},
+            order="isrc.asc,date.asc",
+        )
+        history = defaultdict(dict)
+        for row in rows:
+            history[row["isrc"]][date.fromisoformat(row["date"])] = int(row["streams_cumulative"])
+        for isrc, points in history.items():
+            first, last = min(points), max(points)
+            if last > first:
+                averages[isrc] = (points[last] - points[first]) / (last - first).days
+    return averages
 
 
 def norm_isrc(s: str) -> str:
@@ -466,22 +499,6 @@ def main():
             # Table might not exist yet; ignore.
             pass
 
-        # Optional: ISRC alias map (remap wrong/old ISRCs to canonical ones).
-        isrc_alias_map: Dict[str, str] = {}
-        try:
-            alias_rows = pg.select_all(
-                "isrc_aliases", "old_isrc,canonical_isrc", "", page_size=1000
-            )
-            for r in alias_rows:
-                old = norm_isrc(r.get("old_isrc") or "")
-                canonical = norm_isrc(r.get("canonical_isrc") or "")
-                if old and canonical:
-                    isrc_alias_map[old] = canonical
-            if isrc_alias_map:
-                print(f"  ℹ Loaded {len(isrc_alias_map)} ISRC alias(es)")
-        except Exception:
-            pass
-
         # --- ingestion_runs ---
         gha_sha = os.environ.get("GITHUB_SHA", "")
         gha_repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -496,6 +513,7 @@ def main():
                 {
                     "status": "running",
                     "started_at": datetime.now(timezone.utc).isoformat(),
+                    "finished_at": None,
                     "commit_sha": gha_sha or None,
                     "logs_url": logs_url or None,
                     "exports_prefix": f"{storage_prefix}/{y}/{m}/{d}",
@@ -519,6 +537,10 @@ def main():
             )
             run_id = created[0]["id"]
 
+        isrc_alias_map = load_isrc_aliases(pg)
+        if isrc_alias_map:
+            print(f"  ℹ Loaded {len(isrc_alias_map)} ISRC alias(es)")
+
         # --- parse exports ---
         playlist_lookup = {p.playlist_key: p for p in playlists}
         export_keys = [k for k in playlist_lookup.keys() if k != "all_catalog"]
@@ -533,6 +555,7 @@ def main():
         hard_fail_warnings: List[dict] = []
 
         for pl_key in export_keys:
+            pl_cfg = playlist_lookup[pl_key]
             csv_path = day_dir / f"{pl_key}.csv"
             if not csv_path.exists():
                 pg.insert(
@@ -549,9 +572,12 @@ def main():
                         }
                     ],
                 )
+                if pl_cfg.is_catalog:
+                    raise ValueError(f"{pl_key}: missing catalog export")
                 continue
 
-            rows_count = count_csv_rows(csv_path)
+            rows = read_playlist_export(csv_path, pl_cfg)
+            rows_count = len(rows)
             file_hash = sha256_file(csv_path)
             object_key = f"{storage_prefix}/{y}/{m}/{d}/{pl_key}.csv"
             raw_export_rows.append(
@@ -567,51 +593,11 @@ def main():
                 }
             )
 
-            # Hard safety: minimum row count checks for key exports (configured in playlists.csv).
-            pl_cfg = playlist_lookup.get(pl_key)
-            if pl_cfg and pl_cfg.min_rows and rows_count < pl_cfg.min_rows:
-                hard_fail_warnings.append(
-                    {
-                        "run_id": run_id,
-                        "run_date": run_date.isoformat(),
-                        "playlist_key": pl_key,
-                        "severity": "critical",
-                        "code": "min_rows_failed",
-                        "message": f"Export row-count below configured minimum ({rows_count} < {pl_cfg.min_rows}); aborting ingestion to protect data integrity",
-                        "details_json": {"rows_count": rows_count, "min_rows": pl_cfg.min_rows, "object_key": object_key},
-                    }
-                )
-
-            if rows_count == 0:
-                if pl_cfg and pl_cfg.allow_empty:
-                    playlist_to_isrcs[pl_key] = set()
-                    print(f"  ℹ {pl_key}: 0-row export accepted by allow_empty=true")
-                    continue
-                pg.insert(
-                    "ingestion_warnings",
-                    [
-                        {
-                            "run_id": run_id,
-                            "run_date": run_date.isoformat(),
-                            "playlist_key": pl_key,
-                            "severity": "critical",
-                            "code": "zero_row_export",
-                            "message": f"Export has 0 rows; skipping membership updates for {pl_key}",
-                            "details_json": {"object_key": object_key},
-                        }
-                    ],
-                )
-                continue
-
             isrcs: Set[str] = set()
-            is_catalog = playlist_lookup[pl_key].is_catalog
             zero_streams = 0
             seen_stream_rows = 0
 
-            for row in iter_csv_rows(csv_path):
-                isrc = norm_isrc(row.get("isrc") or "")
-                if not isrc:
-                    continue
+            for isrc, row in rows:
                 isrc = isrc_alias_map.get(isrc, isrc)
                 isrcs.add(isrc)
 
@@ -629,7 +615,7 @@ def main():
                     {"isrc": isrc, "name": name, "release_date": rd_iso, "first_seen": run_date.isoformat(), "last_seen": run_date.isoformat()},
                 )
 
-                if is_catalog:
+                if pl_cfg.is_catalog:
                     s = (row.get("spotify_streams_total") or "").strip()
                     streams_total: Optional[int] = None
                     if s:
@@ -644,39 +630,48 @@ def main():
                         # Treat as "missing".
                         missing_catalog_stream_value_isrcs.add(isrc)
                     else:
-                        missing_catalog_stream_value_isrcs.discard(isrc)
                         catalog_streams_today[isrc] = max(catalog_streams_today.get(isrc, 0), streams_total)
                         seen_stream_rows += 1
                         if streams_total == 0:
                             zero_streams += 1
 
             playlist_to_isrcs[pl_key] = isrcs
-            if is_catalog and seen_stream_rows > 0:
+            if pl_cfg.is_catalog and seen_stream_rows > 0:
                 catalog_zero_stream_ratio[pl_key] = zero_streams / float(seen_stream_rows)
+
+            if len(isrcs) < pl_cfg.min_rows:
+                hard_fail_warnings.append(
+                    {
+                        "run_id": run_id,
+                        "run_date": run_date.isoformat(),
+                        "playlist_key": pl_key,
+                        "severity": "critical",
+                        "code": "min_rows_failed",
+                        "message": f"Export has too few distinct tracks ({len(isrcs)} < {pl_cfg.min_rows})",
+                        "details_json": {"rows_count": rows_count, "min_rows": pl_cfg.min_rows, "object_key": object_key},
+                    }
+                )
 
         # Persist raw export metadata early (useful even if we abort later).
         pg.upsert("raw_exports", raw_export_rows, on_conflict="run_id,playlist_key")
+
+        if hard_fail_warnings:
+            pg.insert("ingestion_warnings", hard_fail_warnings)
+            raise ValueError("Critical export integrity checks failed (min_rows). Aborting ingestion.")
+
+        missing_catalog_stream_value_isrcs.difference_update(catalog_streams_today)
 
         # Missing catalog stream handling:
         # - If a value is missing today, count it as 0 UNLESS yesterday had a non-zero value.
         # - If yesterday had a non-zero value, do NOT carry-forward; record it as "missing" by
         #   omitting today's snapshot row for that ISRC (streams_cumulative is NOT NULL in DB).
         #   We also emit a critical health warning listing affected ISRCs.
-        prev_streams_rows = pg.select_all(
-            "track_daily_streams",
-            "isrc,streams_cumulative",
-            f"date=eq.{prev_date.isoformat()}",
-            page_size=1000,
+        prev_streams_rows = pg.rpc_all(
+            "track_daily_streams_range",
+            {"p_start": prev_date.isoformat(), "p_end": prev_date.isoformat()},
+            order="isrc.asc",
         )
-        prev_streams: Dict[str, int] = {}
-        for r in prev_streams_rows:
-            isrc = norm_isrc(r.get("isrc") or "")
-            if not isrc:
-                continue
-            try:
-                prev_streams[isrc] = int(r.get("streams_cumulative") or 0)
-            except Exception:
-                pass
+        prev_streams = {row["isrc"]: int(row["streams_cumulative"]) for row in prev_streams_rows}
 
         missing_prev_nonzero: List[dict] = []
         missing_prev_zero_or_unknown: List[str] = []
@@ -685,8 +680,6 @@ def main():
             if pv > 0:
                 # Record as missing (omit from today's snapshots; do not carry-forward).
                 missing_prev_nonzero.append({"isrc": isrc, "prev_streams_cumulative": pv})
-                # Ensure we don't accidentally insert a 0 snapshot for this ISRC.
-                catalog_streams_today.pop(isrc, None)
             else:
                 # Count as 0 for today.
                 catalog_streams_today[isrc] = 0
@@ -863,18 +856,13 @@ def main():
         # override, SOT often reports that repaired value today (still a day behind). Raw-to-raw
         # that looks like growth; against the override it is flat (or lower), i.e. stale again.
         prev_effective = dict(prev_streams)
-        try:
-            for r in pg.select_all(
-                "track_daily_stream_overrides",
-                "isrc,streams_cumulative_override",
-                f"date=eq.{prev_date.isoformat()}",
-                order="isrc.asc",
-            ):
-                o_isrc = norm_isrc(r.get("isrc") or "")
-                if o_isrc and r.get("streams_cumulative_override") is not None:
-                    prev_effective[o_isrc] = int(r["streams_cumulative_override"])
-        except Exception as e:
-            print(f"  ⚠ Could not load yesterday's overrides for stale detection: {e}")
+        for row in pg.select_all(
+            "track_daily_stream_overrides",
+            "isrc,streams_cumulative_override",
+            f"date=eq.{prev_date.isoformat()}",
+            order="isrc.asc",
+        ):
+            prev_effective[row["isrc"]] = int(row["streams_cumulative_override"])
 
         # Phase 1: find candidate stale tracks (cumulative threshold only).
         candidate_stale_isrcs: List[str] = []
@@ -892,43 +880,7 @@ def main():
         # Phase 2: compute 7-day average daily streams for candidates and filter.
         stale_tracks: List[dict] = []
         if candidate_stale_isrcs and stale_track_min_avg_daily > 0:
-            # Look back 8 days to compute 7 daily deltas.
-            lookback_date = (run_date - timedelta(days=8)).isoformat()
-            avg_daily_map: dict = {}  # isrc -> avg daily streams
-            try:
-                # Fetch historical streams for candidate ISRCs in batches.
-                BATCH = 200
-                for i in range(0, len(candidate_stale_isrcs), BATCH):
-                    batch_isrcs = candidate_stale_isrcs[i : i + BATCH]
-                    isrc_csv = ",".join(batch_isrcs)
-                    hist_rows = pg.select_all(
-                        "track_daily_streams",
-                        "isrc,date,streams_cumulative",
-                        f"isrc=in.({isrc_csv})&date=gte.{lookback_date}&order=isrc,date",
-                    )
-                    # Group by ISRC and compute avg.
-                    from collections import defaultdict
-                    isrc_history: dict = defaultdict(list)
-                    for r in hist_rows:
-                        h_isrc = str(r.get("isrc", "")).strip().upper()
-                        h_cum = int(r.get("streams_cumulative", 0) or 0)
-                        h_date = str(r.get("date", ""))
-                        if h_isrc and h_date:
-                            isrc_history[h_isrc].append((h_date, h_cum))
-                    for h_isrc, points in isrc_history.items():
-                        if len(points) < 2:
-                            avg_daily_map[h_isrc] = 0
-                            continue
-                        points.sort(key=lambda p: p[0])
-                        earliest_cum = points[0][1]
-                        latest_cum = points[-1][1]
-                        num_days = len(points) - 1
-                        avg_daily = (latest_cum - earliest_cum) / num_days if num_days > 0 else 0
-                        avg_daily_map[h_isrc] = avg_daily
-            except Exception as e:
-                print(f"  ⚠ Could not compute avg daily streams for stale candidates: {e}")
-                # Fall back to including all candidates.
-                avg_daily_map = {isrc: stale_track_min_avg_daily for isrc in candidate_stale_isrcs}
+            avg_daily_map = load_stale_track_averages(pg, run_date, sorted(candidate_stale_isrcs))
 
             for isrc in candidate_stale_isrcs:
                 avg = avg_daily_map.get(isrc.strip().upper(), 0)
@@ -1019,11 +971,6 @@ def main():
                 f"had total streams drop to zero"
             )
 
-        # If any configured minimum row thresholds fail, abort BEFORE mutating memberships/stats.
-        if hard_fail_warnings:
-            pg.insert("ingestion_warnings", hard_fail_warnings)
-            raise SystemExit("Critical export integrity checks failed (min_rows). Aborting ingestion.")
-
         # Additional hard safety: if catalog playlists swing wildly day-over-day, abort.
         # This catches cases where a page partially loaded (e.g., only first ~20 rows) even if min_rows isn't configured.
         swing_hard_fail: List[dict] = []
@@ -1057,101 +1004,22 @@ def main():
 
         if swing_hard_fail:
             pg.insert("ingestion_warnings", swing_hard_fail)
-            raise SystemExit("Critical export integrity checks failed (track_count swing). Aborting ingestion.")
+            raise ValueError("Critical export integrity checks failed (track_count swing). Aborting ingestion.")
 
-        # Preserve the earliest known first_seen when refreshing track metadata.
-        if track_meta:
-            meta_isrcs = sorted(track_meta.keys())
-            chunk_sz = 200
-            for i in range(0, len(meta_isrcs), chunk_sz):
-                part = [x for x in meta_isrcs[i : i + chunk_sz] if x]
-                if not part:
-                    continue
-                filt = "isrc=in.(" + ",".join(part) + ")"
-                try:
-                    rows = pg.select("tracks", "isrc,first_seen", filt)
-                except Exception:
-                    rows = []
-                for row in rows or []:
-                    ii = norm_isrc(row.get("isrc") or "")
-                    if not ii or ii not in track_meta:
-                        continue
-                    fs = row.get("first_seen")
-                    existing_first_seen: Optional[date] = None
-                    if isinstance(fs, str) and len(fs) >= 10:
-                        try:
-                            existing_first_seen = date.fromisoformat(fs[:10])
-                        except Exception:
-                            existing_first_seen = None
-                    elif isinstance(fs, date):
-                        existing_first_seen = fs
-                    if existing_first_seen is None:
-                        continue
-                    current_first_seen = date.fromisoformat(str(track_meta[ii]["first_seen"])[:10])
-                    if existing_first_seen < current_first_seen:
-                        track_meta[ii]["first_seen"] = existing_first_seen.isoformat()
-
-        # tracks + daily snapshots
-        pg.upsert("tracks", list(track_meta.values()), on_conflict="isrc")
-        upsert_daily_streams(
-            pg,
-            [{"date": run_date.isoformat(), "isrc": isrc, "streams_cumulative": v, "source_run_id": run_id} for isrc, v in catalog_streams_today.items()],
-            run_date,
+        result = pg.rpc(
+            "spotibase_apply_own_export",
+            {
+                "p_date": run_date.isoformat(),
+                "p_run_id": run_id,
+                "p_tracks": list(track_meta.values()),
+                "p_playlists": {key: sorted(isrcs) for key, isrcs in playlist_to_isrcs.items()},
+                "p_streams": catalog_streams_today,
+                "p_missing": [row["isrc"] for row in missing_prev_nonzero],
+            },
         )
-
-        # memberships (skip derived)
-        prev_active_by_playlist: Dict[str, Set[str]] = {}
-        for pl_key, todays_isrcs in playlist_to_isrcs.items():
-            pl_cfg = playlist_lookup.get(pl_key)
-            if not todays_isrcs and not (pl_cfg and pl_cfg.allow_empty):
-                continue
-            active_rows = pg.select_all("playlist_memberships", "id,isrc", f"playlist_key=eq.{pl_key}&valid_to=is.null&order=id")
-            active_set = {r["isrc"] for r in active_rows}
-            active_id = {r["isrc"]: r["id"] for r in active_rows}
-            prev_active_by_playlist[pl_key] = active_set
-            to_add = sorted(todays_isrcs - active_set)
-            to_remove = sorted(active_set - todays_isrcs)
-            if to_add:
-                # Upsert for idempotency (re-runs) and to avoid partial paging edge cases.
-                add_rows = [{"playlist_key": pl_key, "isrc": isrc, "valid_from": run_date.isoformat()} for isrc in to_add]
-                try:
-                    pg.upsert(
-                        "playlist_memberships",
-                        add_rows,
-                        on_conflict="playlist_key,isrc,valid_from",
-                    )
-                except RuntimeError as e:
-                    if "23P01" not in str(e):
-                        raise
-                    # Exclusion constraint violation: a track we're trying to add already has
-                    # an active (overlapping) membership that the pagination missed. Fall back
-                    # to one-by-one inserts, closing the conflicting membership first.
-                    print(f"  ⚠ Exclusion constraint hit for {pl_key}; falling back to row-by-row membership inserts")
-                    for row in add_rows:
-                        isrc = row["isrc"]
-                        try:
-                            # Close any existing active membership for this ISRC first.
-                            conflicting = pg.select(
-                                "playlist_memberships", "id",
-                                f"playlist_key=eq.{pl_key}&isrc=eq.{isrc}&valid_to=is.null&limit=1",
-                            )
-                            if conflicting:
-                                pg.patch(
-                                    "playlist_memberships",
-                                    {"valid_to": prev_date.isoformat()},
-                                    f"id=eq.{conflicting[0]['id']}&valid_to=is.null",
-                                )
-                            pg.upsert(
-                                "playlist_memberships",
-                                [row],
-                                on_conflict="playlist_key,isrc,valid_from",
-                            )
-                        except Exception as inner_e:
-                            print(f"  ⚠ Membership fallback failed for {pl_key}/{isrc}: {inner_e}")
-            for isrc in to_remove:
-                rid = active_id.get(isrc)
-                if rid:
-                    pg.patch("playlist_memberships", {"valid_to": prev_date.isoformat()}, f"id=eq.{rid}&valid_to=is.null")
+        if not isinstance(result, dict):
+            raise RuntimeError("Own export application returned an invalid response")
+        removed_by_playlist = result
 
         # derived all catalog set
         releases_set = playlist_to_isrcs.get("releases") or set()
@@ -1222,8 +1090,7 @@ def main():
                 decreased_tracks.sort(key=lambda t: t["delta"])
 
                 # Detect tracks removed from this playlist that had streams yesterday.
-                prev_active = prev_active_by_playlist.get(pl_key, set())
-                removed_isrcs = sorted(prev_active - todays_isrcs)
+                removed_isrcs = removed_by_playlist.get(pl_key, [])
                 removed_tracks = []
                 removed_streams_total = 0
                 for isrc in removed_isrcs:
@@ -1546,16 +1413,13 @@ def main():
         pg.upsert("playlist_daily_stats", stats_rows, on_conflict="date,playlist_key")
         # The SQL recompute is the canonical writer and also fills daily_streams_organic
         # (growth of tracks in the playlist on both days; ignores membership moves).
-        try:
-            pg.rpc("spotibase_recompute_playlist_daily_stats", {"p_date": run_date.isoformat()})
-        except Exception as recompute_err:
-            print(f"  WARN playlist_daily_stats recompute (organic) failed: {recompute_err}")
+        pg.rpc("spotibase_recompute_playlist_daily_stats", {"p_date": run_date.isoformat()})
         if warn_rows:
             pg.insert("ingestion_warnings", warn_rows)
 
-        # Automatic catch-up smoothing (SpotOnTrack lag then a catch-up day). Warn-and-
-        # continue; runs after today's stats exist so the cascade covers the run date.
-        catchup = smooth_own_catalog(pg, run_date, run_id=run_id)
+        catchup = smooth_own_catalog(pg, run_date, run_id=run_id, atomic=True)
+        if catchup["error"]:
+            raise RuntimeError(catchup["error"])
         catchup_needs_review_count = len(catchup["review_rows"])
 
         pg.patch("ingestion_runs", {"status": "success", "finished_at": datetime.now(timezone.utc).isoformat()}, f"id=eq.{run_id}")
