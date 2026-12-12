@@ -142,6 +142,12 @@ def test_list_error_marks_whole_universe_errored():
     assert res["errored"] == UNIVERSE and res["checked"] == 0
 
 
+def test_spotify_error_object_in_batch_slot_is_not_a_missing_track(monkeypatch):
+    sp = m.Spotify("id", "secret")
+    monkeypatch.setattr(sp, "get", lambda _path: (200, {"tracks": [{"error": {"status": 500}}]}))
+    assert sp.tracks([TID]) == [(m.ENTRY_ERROR, None)]
+
+
 # --- B. resolve pass ---------------------------------------------------------
 
 def test_stale_id_resolved_via_us_and_unions_copy_markets():
@@ -176,6 +182,49 @@ def test_unresolved_track_is_not_found_everywhere_without_per_market_calls():
     res = scan_catalog(sp, [cand()])["QZ0000000001"]
     assert res["unavailable"] == {mk: "not_found" for mk in UNIVERSE}
     assert sp.markets_called() == [None, "US", "GB", "DE"]  # no verify calls
+
+
+def test_resolution_api_errors_carry_prior_state_instead_of_confirming_a_loss():
+    class FailedSearch(FakeSpotify):
+        def tracks(self, ids, market=None):
+            self.requests += 1
+            self.calls.append((tuple(ids), market))
+            if market is None:
+                return [(m.ENTRY_OK, None)] * len(ids)
+            return [(m.ENTRY_ERROR, None)] * len(ids)
+
+        def search_isrc(self, _isrc):
+            self.requests += 1
+            return 200, {"malformed": True}
+
+    previous = prev_row(["BR"], {"BR": "market"})
+    result = scan_catalog(FailedSearch(), [cand()])["QZ0000000001"]
+    assert result["errored"] == UNIVERSE and result["unavailable"] == {}
+    assert m.effective_unavailable(previous, result) == {"BR": "market"}
+
+
+def test_malformed_exact_search_hit_carries_prior_state():
+    class MalformedSearch(FakeSpotify):
+        def search_isrc(self, isrc):
+            self.requests += 1
+            return 200, {"tracks": {"items": [{"external_ids": {"isrc": isrc}}]}}
+
+    previous = prev_row(["BR"], {"BR": "market"})
+    sp = MalformedSearch(lists={TID: []}, blocked={(TID, market) for market in m.PROBE_MARKETS})
+    result = scan_catalog(sp, [cand()])["QZ0000000001"]
+    assert result["unverified"] == UNIVERSE
+    assert m.effective_unavailable(previous, result) == {"BR": "market"}
+
+
+def test_conclusive_isrc_absence_still_records_real_market_losses():
+    sp = FakeSpotify(
+        lists={TID: []},
+        blocked={(TID, market) for market in m.PROBE_MARKETS},
+    )
+    result = scan_catalog(sp, [cand()])["QZ0000000001"]
+    assert m.diff_events(prev_row([]), result["unavailable"]) == [
+        {"market": market, "event": "lost", "reason": "not_found"} for market in UNIVERSE
+    ]
 
 
 def test_null_list_entry_is_resolved_or_not_found():
@@ -349,6 +398,18 @@ def test_errored_market_inherits_previous_state():
     assert m.diff_events(prev, m.effective_unavailable(prev, s), s["errored"]) == []
 
 
+def test_markets_missing_from_reference_universe_are_not_restored():
+    prev = prev_row(["MX", "BR"], {"MX": "market", "BR": "market"})
+    result = scan({})
+    after = m.effective_unavailable(prev, result, ["BR", "US"])
+    assert after == {"MX": "market"}
+    row = m.build_row(cand(), result, prev, 2, "NOW", ["BR", "US"])
+    assert row["unavailable_markets"] == ["MX"] and row["available_count"] == 2
+    assert m.diff_events(prev, after) == [{"market": "BR", "event": "gained", "reason": None}]
+    confirmed = m.effective_unavailable(prev, result, ["MX", "US"])
+    assert m.diff_events(prev, confirmed) == [{"market": "MX", "event": "gained", "reason": None}]
+
+
 # --- safety valve -----------------------------------------------------------
 
 def test_valve_trips_on_missing_share():
@@ -469,6 +530,8 @@ class FakePg:
     def __init__(self, candidates, prev_rows):
         self.candidates, self.prev_rows = candidates, prev_rows
         self.inserted, self.upserted, self.patched = [], [], []
+        self.rpc_calls = []
+        self.fail_commit = False
 
     def rpc_all(self, name, params, order):
         return self.candidates
@@ -497,6 +560,13 @@ class FakePg:
 
     def patch(self, table, obj, filters):
         self.patched.append((table, obj, filters))
+
+    def rpc(self, name, params):
+        self.rpc_calls.append((name, params))
+        if self.fail_commit:
+            raise RuntimeError("commit failed")
+        self.upserted.extend(params["p_availability"])
+        self.inserted.extend(params["p_events"])
 
 
 def args(**kw):
@@ -539,6 +609,17 @@ def test_run_second_scan_inserts_events_and_emails(tmp_path, monkeypatch):
     assert next(e for e in pg.inserted if e["event"] == "gained")["notified_at"] is None  # emailed now, acked after
     assert next(e for e in pg.inserted if e["event"] == "lost")["notified_at"] is None
     assert out.exists()
+
+
+def test_market_state_and_change_events_use_one_atomic_commit(monkeypatch):
+    pg = FakePg([cand()], [prev_row(["IN"]) | {"isrc": "QZ0000000001"}])
+    pg.fail_commit = True
+    sp = UniverseSpotify(lists={TID: ["IN", "US"]}, blocked={(TID, "BR")})
+    with pytest.raises(RuntimeError, match="commit failed"):
+        m.run(pg, sp, args())
+    assert len(pg.rpc_calls) == 1
+    assert pg.rpc_calls[0][0] == "commit_spotify_market_scan"
+    assert pg.upserted == [] and pg.inserted == []
 
 
 def test_run_dry_run_writes_nothing():
