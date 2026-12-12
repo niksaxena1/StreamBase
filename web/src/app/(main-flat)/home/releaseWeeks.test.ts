@@ -78,3 +78,25 @@ describe("competitor grouping", () => {
     expect(out.get("week:2026-10-23")!.medianPct).toBeCloseTo(1);
   });
 });
+
+describe("incomplete release-week comparisons", () => {
+  it("leaves tracks without a full comparison out of the totals", () => {
+    const date = "2026-10-16";
+    const result = groupReleaseWeeks([track("gap", date, null, null), track("steady", date, 50, 60)], "2026-11-03");
+    expect(result.buckets[0]).toMatchObject({ incomplete: false, leftOut: 1, prev: 50, cur: 60, trackCount: 2 });
+    const none = groupReleaseWeeks([track("gap", date, null, null)], "2026-11-03");
+    expect(none.buckets[0]).toMatchObject({ incomplete: true, pct: null });
+    const complete = groupReleaseWeeks([track("new", date, null, 0), track("steady", date, 50, 50)], "2026-11-03");
+    expect(complete.buckets[0]).toMatchObject({ incomplete: false, pct: 0, trackCount: 2 });
+  });
+
+  it("keeps a label with no usable comparison out of the median", () => {
+    const rows = [
+      { label_key: "gap", release_date: "2026-10-16", tracks: 1, prev_streams: null, cur_streams: null },
+      { label_key: "steady", release_date: "2026-10-16", tracks: 1, prev_streams: 100, cur_streams: 100 },
+    ];
+    const bucket = groupCompetitorReleaseWeeks(rows, "2026-11-03").get("week:2026-10-16");
+    expect(bucket).toMatchObject({ medianPct: 0, withPct: 1 });
+    expect(bucket?.labels).toContainEqual(expect.objectContaining({ labelKey: "gap", incomplete: true, pct: null }));
+  });
+});

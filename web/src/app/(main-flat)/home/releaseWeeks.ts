@@ -9,7 +9,7 @@ export type ReleaseBucket = {
   key: string; label: string; kind: "week" | "month" | "year" | "unknown"; sortDate: string;
   /** Inclusive release-date range this bucket covers (null for "unknown"), used for competitor drill-downs. */
   from: string | null; to: string | null;
-  trackCount: number; prev: number; cur: number; change: number; pct: number | null; tracks: ReleaseWeekTrack[];
+  trackCount: number; leftOut: number; incomplete: boolean; prev: number; cur: number; change: number; pct: number | null; tracks: ReleaseWeekTrack[];
 };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -69,18 +69,25 @@ export function releaseBucketer(dataDate: string): (date: string | null) => Buck
   };
 }
 
+/** No usable two-week comparison. Such rows stay listed but are left out of the totals. */
+export function releaseWeekIncomplete(row: Pick<ReleaseWeekTrack, "prev_streams" | "cur_streams">): boolean {
+  return row.prev_streams == null && row.cur_streams == null;
+}
+
 export function groupReleaseWeeks(tracks: ReleaseWeekTrack[], dataDate: string) {
   const bucketFor = releaseBucketer(dataDate);
   const groups = new Map<string, ReleaseBucket>();
   for (const track of tracks) {
     const { key, label, kind, sortDate, from, to } = bucketFor(track.release_date);
     let bucket = groups.get(key);
-    if (!bucket) { bucket = { key, label, kind, sortDate, from, to, trackCount: 0, prev: 0, cur: 0, change: 0, pct: null, tracks: [] }; groups.set(key, bucket); }
+    if (!bucket) { bucket = { key, label, kind, sortDate, from, to, trackCount: 0, leftOut: 0, incomplete: false, prev: 0, cur: 0, change: 0, pct: null, tracks: [] }; groups.set(key, bucket); }
+    if (releaseWeekIncomplete(track)) bucket.leftOut++;
     bucket.tracks.push(track); bucket.trackCount++; bucket.prev += Number(track.prev_streams ?? 0); bucket.cur += Number(track.cur_streams ?? 0);
   }
   const buckets = [...groups.values()];
   for (const b of buckets) {
-    b.change = b.cur - b.prev; b.pct = b.prev === 0 ? null : b.change / b.prev;
+    b.incomplete = b.leftOut === b.trackCount;
+    b.change = b.cur - b.prev; b.pct = b.incomplete || b.prev === 0 ? null : b.change / b.prev;
     b.tracks.sort ( (a, c) => (Number(a.cur_streams ?? 0) - Number(a.prev_streams ?? 0)) - (Number(c.cur_streams ?? 0) - Number(c.prev_streams ?? 0)) || a.isrc.localeCompare(c.isrc));
   }
   buckets.sort((a, b) => b.sortDate.localeCompare(a.sortDate) || a.key.localeCompare(b.key));
@@ -88,8 +95,8 @@ export function groupReleaseWeeks(tracks: ReleaseWeekTrack[], dataDate: string) 
   return { buckets, resets };
 }
 
-export type CompetitorSummaryRow = { label_key: string; release_date: string | null; tracks: number; prev_streams: number; cur_streams: number };
-export type CompetitorBucketLabel = { labelKey: string; tracks: number; prev: number; cur: number; change: number; pct: number | null };
+export type CompetitorSummaryRow = { label_key: string; release_date: string | null; tracks: number; prev_streams: number | null; cur_streams: number | null };
+export type CompetitorBucketLabel = { labelKey: string; tracks: number; incomplete: boolean; prev: number; cur: number; change: number; pct: number | null };
 export type CompetitorBucket = { labels: CompetitorBucketLabel[]; medianPct: number | null; withPct: number };
 
 function median(values: number[]): number | null {
@@ -112,13 +119,14 @@ export function groupCompetitorReleaseWeeks(rows: CompetitorSummaryRow[], dataDa
     let labels = acc.get(key);
     if (!labels) { labels = new Map(); acc.set(key, labels); }
     let l = labels.get(r.label_key);
-    if (!l) { l = { labelKey: r.label_key, tracks: 0, prev: 0, cur: 0, change: 0, pct: null }; labels.set(r.label_key, l); }
+    if (!l) { l = { labelKey: r.label_key, tracks: 0, incomplete: true, prev: 0, cur: 0, change: 0, pct: null }; labels.set(r.label_key, l); }
+    l.incomplete &&= releaseWeekIncomplete(r);
     l.tracks += Number(r.tracks ?? 0); l.prev += Number(r.prev_streams ?? 0); l.cur += Number(r.cur_streams ?? 0);
   }
   const out = new Map<string, CompetitorBucket>();
   for (const [key, labels] of acc) {
     const list = [...labels.values()];
-    for (const l of list) { l.change = l.cur - l.prev; l.pct = l.prev > 0 ? l.change / l.prev : null; }
+    for (const l of list) { l.change = l.cur - l.prev; l.pct = !l.incomplete && l.prev > 0 ? l.change / l.prev : null; }
     list.sort((a, b) => (a.pct ?? Infinity) - (b.pct ?? Infinity) || a.change - b.change || a.labelKey.localeCompare(b.labelKey));
     const pcts = list.flatMap((l) => (l.pct == null ? [] : [l.pct]));
     out.set(key, { labels: list, medianPct: median(pcts), withPct: pcts.length });

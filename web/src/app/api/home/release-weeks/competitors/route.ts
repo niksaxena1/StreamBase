@@ -1,11 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
 import { apiJsonErr, apiJsonOk } from "@/lib/api/server";
-import { CACHE_TTL_24H } from "@/lib/constants";
 import { loadCompetitorLabelsWithImages } from "@/lib/competitorContext.server";
 import { logError } from "@/lib/logger";
 import { getRequestAppContext } from "@/lib/requestAppContext.server";
-import { cachedQuery } from "@/lib/supabase/cache";
+import { requireData } from "@/lib/supabase/requireData";
 import { canCompareCompetitorReleaseWeeks, type CompetitorReleaseSummaryRow } from "./shared";
 
 export const runtime = "nodejs";
@@ -14,7 +13,7 @@ export const dynamic = "force-dynamic";
 /**
  * Competitor side of Home "Change by release week": per competitor + release date totals for the
  * same 7-day windows as the own-catalog section. Read-only, competitor schema only, admin/competitor
- * access only. Reads rows precomputed hourly in competitor.release_week_summary_cache; also cached per run date.
+ * access only. Only compares dates for which the own-catalog run has finished.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -24,25 +23,16 @@ export async function GET(request: NextRequest) {
     const runDate = request.nextUrl.searchParams.get("run_date");
     if (!runDate || !/^\d{4}-\d{2}-\d{2}$/.test(runDate)) return apiJsonErr("invalid_run_date", 400);
 
-    // The generated database types predate this RPC.
+    const ownRun = requireData(await svc.from("ingestion_runs").select("finished_at")
+      .eq("run_date", runDate).eq("status", "success").maybeSingle(), "own catalog run");
+    if (!ownRun?.finished_at) return apiJsonOk({ runDate, rows: null, labels: [] });
+
+    // Rows precomputed hourly in competitor.release_week_summary_cache; computed live when that date is not cached.
     const comp = (svc as SupabaseClient).schema("competitor");
-    const [labels, summary] = await Promise.all([
-      loadCompetitorLabelsWithImages(),
-      cachedQuery<CompetitorReleaseSummaryRow[]>(
-        async () => {
-          // One call: rows precomputed hourly by pg_cron (competitor.release_week_summary_cache),
-          // computed live only when that run date is not cached. Paging the live RPC re-ran its ~5 s
-          // query per 1,000-row page and hit PostgREST's 8 s statement timeout.
-          const { data, error } = await comp.rpc("release_week_summary_json", { p_run_date: runDate });
-          if (error) return { data: null, error };
-          return { data: (Array.isArray(data) ? data : []) as CompetitorReleaseSummaryRow[], error: null };
-        },
-        `home-release-weeks-competitors|date:${runDate}`,
-        CACHE_TTL_24H,
-      ),
-    ]);
-    if (summary.error) throw summary.error;
-    return apiJsonOk({ runDate, labels, rows: summary.data ?? [] });
+    const rows = requireData(await comp.rpc("release_week_summary_json", { p_run_date: runDate }), "competitor release weeks") as CompetitorReleaseSummaryRow[] | null;
+    if (rows === null) return apiJsonOk({ runDate, rows: null, labels: [] });
+    const labels = await loadCompetitorLabelsWithImages({ strict: true });
+    return apiJsonOk({ runDate, labels, rows });
   } catch (error) {
     logError("[home-release-weeks-competitors] error", error);
     return apiJsonErr("Failed to load competitor release weeks", 500);

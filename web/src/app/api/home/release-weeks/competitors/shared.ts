@@ -4,8 +4,8 @@ export type CompetitorReleaseSummaryRow = {
   label_key: string;
   release_date: string | null;
   tracks: number;
-  prev_streams: number;
-  cur_streams: number;
+  prev_streams: number | null;
+  cur_streams: number | null;
   run_date: string;
 };
 

@@ -3,6 +3,7 @@ import { applyResolvedLabelAccents } from "@/lib/competitorLabelAccents";
 import { CACHE_TTL_1H } from "@/lib/constants";
 import { normalizeDatasetMode, type DatasetMode } from "@/lib/datasetMode";
 import { cachedQuery } from "@/lib/supabase/cache";
+import { requireData } from "@/lib/supabase/requireData";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 
@@ -39,9 +40,9 @@ type CompetitorShellRows = {
   playlists: CompetitorPlaylistImageRow[];
 };
 
-export async function loadCompetitorLabelsWithImages(): Promise<CompetitorLabelWithImage[]> {
+export async function loadCompetitorLabelsWithImages({ strict = false } = {}): Promise<CompetitorLabelWithImage[]> {
   const svc = supabaseService();
-  const { data: rows } = await cachedQuery<CompetitorShellRows>(
+  const result = await cachedQuery<CompetitorShellRows>(
     async () => {
       const comp = svc.schema("competitor");
       const [labelsResult, playlistsResult] = await Promise.all([
@@ -72,6 +73,7 @@ export async function loadCompetitorLabelsWithImages(): Promise<CompetitorLabelW
     CACHE_TTL_1H,
   );
 
+  const rows = strict ? requireData(result, "competitor labels") : result.data;
   const imageByLabel = new Map<string, string | null>();
   for (const playlist of rows?.playlists ?? []) {
     const lk = String(playlist.label_key ?? "");

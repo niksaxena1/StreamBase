@@ -6,8 +6,8 @@ import Link from "@/components/shell/RouteLink";
 import { CopyableIsrc } from "@/components/ui/CopyableIsrc";
 import { TableCell, TableRow } from "@/components/ui/GlassTable";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
-import { formatInt } from "@/lib/format";
-import { prettyDate, type ReleaseWeekTrack } from "./releaseWeeks";
+import { formatDateISO, formatInt } from "@/lib/format";
+import { releaseWeekIncomplete, type ReleaseWeekTrack } from "./releaseWeeks";
 
 export const num = "tabular-nums";
 export const childRowClass = "bg-black/[0.02] dark:bg-white/[0.025]";
@@ -68,7 +68,8 @@ export function TrackRow({
 }: { track: TrackLike; indent?: number; linkToCatalog: boolean; accent?: string; padCells?: number }) {
   const prev = Number(t.prev_streams ?? 0);
   const cur = Number(t.cur_streams ?? 0);
-  const pct = t.prev_streams == null || prev === 0 ? null : (cur - prev) / prev;
+  const incomplete = releaseWeekIncomplete(t);
+  const pct = t.prev_streams == null || t.cur_streams == null || prev === 0 ? null : (cur - prev) / prev;
   const title: ReactNode = linkToCatalog ? (
     <Link href={`/catalog?isrc=${encodeURIComponent(t.isrc)}`} className="block truncate font-medium transition-colors sb-link-hover">
       {t.name ?? t.isrc}
@@ -88,7 +89,7 @@ export function TrackRow({
             {title}
             <div className="truncate text-[11px] opacity-60">{t.artist_names?.join(", ") || "—"}</div>
             <div className="truncate text-[10px] opacity-40">
-              {t.release_date ? prettyDate(t.release_date, { weekday: true }) : "No release date"}
+              {t.release_date ? formatDateISO(t.release_date) : "No release date"}
               {" · "}
               <CopyableIsrc inline isrc={t.isrc} className="font-mono" />
             </div>
@@ -98,7 +99,7 @@ export function TrackRow({
       <TableCell numeric><Blank /></TableCell>
       <TableCell numeric className={`opacity-70 ${num}`}>{t.prev_streams == null ? "—" : formatInt(prev)}</TableCell>
       <TableCell numeric className={`font-medium ${num}`}>{t.cur_streams == null ? "—" : formatInt(cur)}</TableCell>
-      <TableCell numeric className={`font-semibold ${num}`} style={{ color: tone(pct) }}>{changeText(cur - prev)}</TableCell>
+      <TableCell numeric className={`font-semibold ${num}`} style={{ color: tone(pct) }}>{incomplete ? "Incomplete data" : changeText(cur - prev)}</TableCell>
       <TableCell numeric><PctPill pct={pct} /></TableCell>
       <PadCells count={padCells} />
     </TableRow>
