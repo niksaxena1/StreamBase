@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEFAULT_ADMIN_APP_ACCESS } from "@/lib/appAccess";
 import { DEFAULT_NETWORK_SCOPE, type NetworkScopeState } from "@/app/(main-flat)/network/networkScope";
 import type { CollaborationGraph } from "@/app/(main-flat)/network/networkTypes";
+import { collaborationAppearanceDay, collaborationVisible, DAY_MS } from "@/app/(main-flat)/network/networkInsights";
+import { readNetworkSnapshotDates, readNetworkTrackStreams } from "./effectiveNetworkStreams";
 import { loadNetworkInsights, networkIdentifierBatches } from "./loadNetworkInsights";
 import type { NetworkPageShell } from "./loadNetworkPage";
 type Row = Record<string, unknown>;
@@ -172,4 +174,86 @@ describe("network insight enrichment", () => {
       spy.mockRestore();
     }
   });
+});
+
+describe("effective Network snapshots", () => {
+  it("uses corrected and override-only competitor snapshots", async () => {
+    const { client } = fixtureClient(false, {
+      track_daily_streams: [
+        { isrc: "corrected", date: "2026-10-10", streams_cumulative: 1000 },
+        { isrc: "corrected", date: "2026-10-11", streams_cumulative: 1000 },
+      ],
+      track_daily_streams_effective_public: [
+        { isrc: "corrected", date: "2026-10-10", streams_cumulative: 1000 },
+        { isrc: "corrected", date: "2026-10-11", streams_cumulative: 1100 },
+        { isrc: "only-override", date: "2026-10-11", streams_cumulative: 20 },
+        { isrc: "zero", date: "2026-10-10", streams_cumulative: 0 },
+        { isrc: "zero", date: "2026-10-11", streams_cumulative: 0 },
+      ],
+    });
+    const db = client.schema("competitor");
+    const dates = await readNetworkSnapshotDates(db);
+    const details = await readNetworkTrackStreams(db, ["corrected", "only-override", "zero"], dates);
+    expect(details.get("corrected")).toEqual({ total: 1100, daily: 100 });
+    expect(details.get("only-override")).toEqual({ total: 20, daily: null });
+    expect(details.get("zero")).toEqual({ total: 0, daily: 0 });
+  });
+
+  it.each(["public", "competitor"] as const)("finds the previous date behind 25,000 latest rows in %s", async (schema) => {
+    const { client, requests } = fixtureClient(false, {
+      track_daily_streams_effective_public: [
+        ...Array.from({ length: 25000 }, (_, index) => ({
+          isrc: String(index), date: "2026-10-11", streams_cumulative: 200,
+        })),
+        { isrc: "1", date: "2026-10-10", streams_cumulative: 100 },
+      ],
+    });
+    const db = client.schema(schema);
+    const dates = await readNetworkSnapshotDates(db);
+    expect(dates).toEqual({ latest: "2026-10-11", previous: "2026-10-10" });
+    const details = await readNetworkTrackStreams(db, ["1"], dates);
+    expect(details.get("1")).toEqual({ total: 200, daily: 100 });
+    expect(requests).toHaveLength(3);
+  });
+
+  it("keeps first-run totals and rejects failed stream reads", async () => {
+    const { client } = fixtureClient(false, {
+      track_daily_streams_effective_public: [{ isrc: "first", date: "2026-10-11", streams_cumulative: 25 }],
+    });
+    const db = client.schema("public");
+    const dates = await readNetworkSnapshotDates(db);
+    expect(dates.previous).toBeNull();
+    expect((await readNetworkTrackStreams(db, ["first"], dates)).get("first")).toEqual({ total: 25, daily: null });
+    const failed = fixtureClient(true).client.schema("public");
+    await expect(readNetworkSnapshotDates(failed)).rejects.toThrow("Unavailable");
+    await expect(readNetworkTrackStreams(failed, ["first"], dates)).rejects.toThrow("Unavailable");
+  });
+});
+
+it("uses tracks outside the overlap preview for daily streams and the time cutoff", async () => {
+  const tracks = Array.from({ length: 51 }, (_, i) => ({
+    isrc: String(i), release_date: i === 50 ? "2025-01-01" : "2026-01-01", first_seen: null,
+  }));
+  const { client } = fixtureClient(false, {
+    tracks,
+    playlist_memberships: tracks.flatMap(({ isrc }) => ["main", "other"].map((playlist_key) => ({
+      isrc, playlist_key, valid_from: "2026-01-01", valid_to: null,
+    }))),
+    track_daily_streams_effective_public: tracks.flatMap(({ isrc }, i) => [
+      { isrc, date: "2026-10-10", streams_cumulative: 100 },
+      { isrc, date: "2026-10-11", streams_cumulative: i === 50 ? 1100 : 101 },
+    ]),
+  });
+  const input: CollaborationGraph = {
+    nodes: ["label", "other-label"].map((id) => ({ id, name: id, image_url: null, track_count: 51 })),
+    edges: [{ source: "label", target: "other-label", weight: 51,
+      shared_tracks: tracks.slice(0, 50).map(({ isrc }) => ({ isrc, name: isrc })) }],
+  };
+  const result = await loadNetworkInsights(client, input, shell("competitor", true), DEFAULT_NETWORK_SCOPE, []);
+  expect(result.nodes[0].daily_streams).toBe(1050);
+  expect(result.edges[0].daily_streams).toBe(1050);
+  expect(result.edges[0].shared_tracks).toHaveLength(50);
+  const day = collaborationAppearanceDay(result.edges[0]);
+  expect(day).toBe(Date.parse("2025-01-01") / DAY_MS);
+  expect(collaborationVisible(day, Date.parse("2025-12-31") / DAY_MS)).toBe(true);
 });

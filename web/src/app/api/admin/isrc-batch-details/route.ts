@@ -1,4 +1,6 @@
-import { recentStreamFloor } from "@/lib/streamHistoryBounds";
+import { readNetworkSnapshotDates, readNetworkTrackStreams } from "@/lib/network/effectiveNetworkStreams";
+import { requireData } from "@/lib/supabase/requireData";
+import { fetchAllPages } from "@/lib/library/paging";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, readJsonBody, requireAdmin } from "@/lib/api/server";
@@ -30,81 +32,15 @@ function joinArtistsForSpreadsheet(names: string[] | null | undefined): string {
     .join(", ");
 }
 
-async function getLatestTwoStreamDatesOwn(
-  svc: ReturnType<typeof supabaseService>,
-): Promise<{ latest: string | null; previous: string | null }> {
-  const dates: string[] = [];
-  const seen = new Set<string>();
-  let offset = 0;
-  const pageSize = 1000;
-  const maxScan = 25000;
-
-  while (dates.length < 2 && offset < maxScan) {
-    const { data, error } = await svc
-      .from("track_daily_streams_effective_public")
-      .select("date")
-      .gte("date", recentStreamFloor())
-      .order("date", { ascending: false })
-      .range(offset, offset + pageSize - 1);
-
-    if (error) {
-      console.error("isrc-batch-details: stream dates", error);
-      break;
+async function readBatchStreams(db: Parameters<typeof readNetworkSnapshotDates>[0], isrcs: string[]) {
+  const dates = await readNetworkSnapshotDates(db);
+  const streams = new Map<string, { total: number | null; daily: number | null }>();
+  for (const part of chunk(isrcs, 150)) {
+    for (const [isrc, metrics] of await readNetworkTrackStreams(db, part, dates)) {
+      streams.set(isrc, metrics);
     }
-    const rows = data ?? [];
-    if (!rows.length) break;
-
-    for (const r of rows) {
-      const d = r.date as string;
-      if (!seen.has(d)) {
-        seen.add(d);
-        dates.push(d);
-        if (dates.length >= 2) break;
-      }
-    }
-    if (rows.length < pageSize) break;
-    offset += pageSize;
   }
-
-  return { latest: dates[0] ?? null, previous: dates[1] ?? null };
-}
-
-async function getLatestTwoStreamDatesCompetitor(
-  comp: ReturnType<ReturnType<typeof supabaseService>["schema"]>,
-): Promise<{ latest: string | null; previous: string | null }> {
-  const dates: string[] = [];
-  const seen = new Set<string>();
-  let offset = 0;
-  const pageSize = 1000;
-  const maxScan = 25000;
-
-  while (dates.length < 2 && offset < maxScan) {
-    const { data, error } = await comp
-      .from("track_daily_streams")
-      .select("date")
-      .order("date", { ascending: false })
-      .range(offset, offset + pageSize - 1);
-
-    if (error) {
-      console.error("isrc-batch-details: competitor stream dates", error);
-      break;
-    }
-    const rows = data ?? [];
-    if (!rows.length) break;
-
-    for (const r of rows) {
-      const d = r.date as string;
-      if (!seen.has(d)) {
-        seen.add(d);
-        dates.push(d);
-        if (dates.length >= 2) break;
-      }
-    }
-    if (rows.length < pageSize) break;
-    offset += pageSize;
-  }
-
-  return { latest: dates[0] ?? null, previous: dates[1] ?? null };
+  return streams;
 }
 
 const MAX_ISRCS = 4000;
@@ -220,10 +156,9 @@ async function buildCompetitorIsrcBatchDetails(
     }
   }
 
-  const { data: competitorPlaylistRows } = await comp
-    .from("playlists")
+  const competitorPlaylistRows = await fetchAllPages((from, to) => comp.from("playlists")
     .select("playlist_key,display_name,spotify_playlist_image_url,label_key")
-    .eq("is_active", true);
+    .eq("is_active", true).order("playlist_key").range(from, to));
 
   const playlistRows = (competitorPlaylistRows ?? []) as Array<{
     playlist_key: string;
@@ -254,13 +189,12 @@ async function buildCompetitorIsrcBatchDetails(
           .select("isrc,playlist_key,valid_to")
           .in("playlist_key", playlistKeys)
           .in("isrc", isrcChunk)
+          .lte("valid_from", todayDate)
           .or(`valid_to.is.null,valid_to.gte.${todayDate}`)
+          .order("isrc").order("playlist_key").order("valid_from")
           .range(mFrom, mFrom + MEMBERSHIP_PAGE - 1);
 
-        if (memErr) {
-          console.error("isrc-batch-details: competitor memberships", memErr);
-          break;
-        }
+        if (memErr) throw new Error(memErr.message);
         const rows = (page ?? []) as Array<{ isrc: string; playlist_key: string }>;
         membershipRows.push(...rows);
         if (rows.length < MEMBERSHIP_PAGE) break;
@@ -283,42 +217,11 @@ async function buildCompetitorIsrcBatchDetails(
     }
   }
 
-  const { latest, previous } = await getLatestTwoStreamDatesCompetitor(comp);
-  const latestStreams = new Map<string, number>();
-  const previousStreams = new Map<string, number>();
-
-  if (latest && isrcs.length) {
-    const dates = previous ? [latest, previous] : [latest];
-    for (const isrcChunk of chunk(isrcs, 150)) {
-      const { data: streamPage, error: streamErr } = await comp
-        .from("track_daily_streams")
-        .select("date,isrc,streams_cumulative")
-        .in("isrc", isrcChunk)
-        .in("date", dates);
-
-      if (streamErr) {
-        console.error("isrc-batch-details: competitor streams", streamErr);
-        break;
-      }
-      for (const row of streamPage ?? []) {
-        const isrc = row.isrc as string;
-        const date = row.date as string;
-        const cum = row.streams_cumulative as number | null;
-        if (cum === null) continue;
-        if (date === latest) latestStreams.set(isrc, cum);
-        if (previous && date === previous) previousStreams.set(isrc, cum);
-      }
-    }
-  }
+  const streams = await readBatchStreams(comp, isrcs);
 
   return isrcs.map((isrc) => {
     const meta = metaByIsrc.get(isrc);
-    const total = latestStreams.get(isrc) ?? null;
-    const prev = previousStreams.get(isrc) ?? null;
-    let daily: number | null = null;
-    if (total !== null && prev !== null) {
-      daily = Math.max(0, total - prev);
-    }
+    const { total, daily } = streams.get(isrc) ?? { total: null, daily: null };
     const distroDetailList = distroDetailsByIsrc.get(isrc) ?? [];
     const distroNameList = distroDetailList.map((d) => d.name);
 
@@ -362,9 +265,9 @@ export async function POST(req: Request) {
 
   const parsed = await readJsonBody(req);
   if (!parsed.ok) return parsed.response;
-  const body = parsed.body;
+  const body = parsed.body as { isrcs?: unknown; datasetMode?: unknown; competitorLabelKey?: unknown };
 
-  const raw = (body as { isrcs?: unknown })?.isrcs;
+  const raw = body?.isrcs;
   const isrcsRaw = (
     Array.isArray(raw)
       ? raw.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((s) => s.trim())
@@ -377,18 +280,23 @@ export async function POST(req: Request) {
   }
 
   const svc = supabaseService();
-  const { datasetMode, competitorLabelKey } = await getAdminUserDatasetContext(svc, auth.user.id);
-
-  if (datasetMode === "competitor") {
-    try {
-      const tracks = await buildCompetitorIsrcBatchDetails(svc, isrcs, competitorLabelKey);
-      return apiJsonOk({ tracks });
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "competitor_isrc_details_failed";
-      return apiJsonErr(msg, 500);
+  try {
+    const { datasetMode, competitorLabelKey } = await getAdminUserDatasetContext(svc, auth.user.id, { requireReads: true });
+    if (body.datasetMode !== undefined && (body.datasetMode !== datasetMode ||
+      (datasetMode === "competitor" && body.competitorLabelKey !== competitorLabelKey))) {
+      return apiJsonErr("The Network scope changed. Reload the page.", 409);
     }
+    const tracks = datasetMode === "competitor"
+      ? await buildCompetitorIsrcBatchDetails(svc, isrcs, competitorLabelKey)
+      : await buildOwnIsrcBatchDetails(svc, isrcs);
+    return apiJsonOk({ tracks });
+  } catch (error) {
+    console.error("isrc-batch-details:", error);
+    return apiJsonErr("Could not load track details.", 500);
   }
+}
 
+async function buildOwnIsrcBatchDetails(svc: ReturnType<typeof supabaseService>, isrcs: string[]) {
   const wanted = new Set(isrcs);
   const todayDate = new Date().toISOString().slice(0, 10);
 
@@ -414,7 +322,7 @@ export async function POST(req: Request) {
 
     if (error) {
       console.error("isrc-batch-details: tracks", error);
-      return apiJsonErr(error.message, 500);
+      throw new Error(error.message);
     }
     for (const r of (data ?? []) as Array<{
       isrc: string;
@@ -466,10 +374,9 @@ export async function POST(req: Request) {
 
   const distroDetailsByIsrc = new Map<string, DistroPlaylistDetail[]>();
 
-  const { data: distroPlaylistRows } = await svc
-    .from("playlists")
+  const distroPlaylistRows = requireData(await svc.from("playlists")
     .select("playlist_key,display_name,spotify_playlist_image_url")
-    .eq("playlist_type", "Distro");
+    .eq("playlist_type", "Distro"), "distributor playlists");
 
   const distroPlaylists = ((distroPlaylistRows ?? []) as Array<{
     playlist_key: string;
@@ -494,13 +401,12 @@ export async function POST(req: Request) {
           .select("isrc,playlist_key,valid_to")
           .in("playlist_key", distroKeys)
           .in("isrc", isrcChunk)
+          .lte("valid_from", todayDate)
           .or(`valid_to.is.null,valid_to.gte.${todayDate}`)
+          .order("isrc").order("playlist_key").order("valid_from")
           .range(mFrom, mFrom + MEMBERSHIP_PAGE - 1);
 
-        if (memErr) {
-          console.error("isrc-batch-details: distro memberships", memErr);
-          break;
-        }
+        if (memErr) throw new Error(memErr.message);
         const rows = (page ?? []) as Array<{ isrc: string; playlist_key: string }>;
         membershipRows.push(...rows);
         if (rows.length < MEMBERSHIP_PAGE) break;
@@ -523,42 +429,11 @@ export async function POST(req: Request) {
     }
   }
 
-  const { latest, previous } = await getLatestTwoStreamDatesOwn(svc);
-  const latestStreams = new Map<string, number>();
-  const previousStreams = new Map<string, number>();
-
-  if (latest && isrcs.length) {
-    const dates = previous ? [latest, previous] : [latest];
-    for (const isrcChunk of chunk(isrcs, 150)) {
-      const { data: streamPage, error: streamErr } = await svc
-        .from("track_daily_streams_effective_public")
-        .select("date,isrc,streams_cumulative")
-        .in("isrc", isrcChunk)
-        .in("date", dates);
-
-      if (streamErr) {
-        console.error("isrc-batch-details: streams", streamErr);
-        break;
-      }
-      for (const row of streamPage ?? []) {
-        const isrc = row.isrc as string;
-        const date = row.date as string;
-        const cum = row.streams_cumulative as number | null;
-        if (cum === null) continue;
-        if (date === latest) latestStreams.set(isrc, cum);
-        if (previous && date === previous) previousStreams.set(isrc, cum);
-      }
-    }
-  }
+  const streams = await readBatchStreams(svc, isrcs);
 
   const tracks: IsrcBatchDetailRow[] = isrcs.map((isrc) => {
     const meta = metaByIsrc.get(isrc);
-    const total = latestStreams.get(isrc) ?? null;
-    const prev = previousStreams.get(isrc) ?? null;
-    let daily: number | null = null;
-    if (total !== null && prev !== null) {
-      daily = Math.max(0, total - prev);
-    }
+    const { total, daily } = streams.get(isrc) ?? { total: null, daily: null };
     const distroDetailList = distroDetailsByIsrc.get(isrc) ?? [];
     const distroNameList = distroDetailList.map((d) => d.name);
 
@@ -594,5 +469,5 @@ export async function POST(req: Request) {
     };
   });
 
-  return apiJsonOk({ tracks });
+  return tracks;
 }

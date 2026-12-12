@@ -68,6 +68,7 @@ export function FrozenEdgeTrackDetailModal({
   isrc,
   fallbackTitle,
   datasetMode = "own",
+  competitorLabelKey,
   onFocusArtistOnNetwork,
 }: {
   open: boolean;
@@ -75,6 +76,7 @@ export function FrozenEdgeTrackDetailModal({
   isrc: string | null;
   fallbackTitle: string;
   datasetMode?: DatasetMode;
+  competitorLabelKey: string | null;
   /** Plain click on an artist link: close modal and focus this artist on the network graph. */
   onFocusArtistOnNetwork?: (artistId: string) => void;
 }) {
@@ -97,7 +99,7 @@ export function FrozenEdgeTrackDetailModal({
     fetchApiJson<{ tracks?: IsrcDetailPayload[] }>("/api/admin/isrc-batch-details", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isrcs: [isrc] }),
+      body: JSON.stringify({ isrcs: [isrc], datasetMode, competitorLabelKey }),
     })
       .then((j) => {
         if (cancelled) return;
@@ -116,7 +118,7 @@ export function FrozenEdgeTrackDetailModal({
     return () => {
       cancelled = true;
     };
-  }, [open, isrc]);
+  }, [open, isrc, datasetMode, competitorLabelKey]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const displayTitle = ((detail?.name ?? fallbackTitle).trim() || isrc || "Track") as string;

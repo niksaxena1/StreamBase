@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { ForwardRefExoticComponent, RefAttributes } from "react";
@@ -14,13 +13,11 @@ import dynamic from "next/dynamic";
 import type { ForceGraphMethods, ForceGraphProps } from "react-force-graph-2d";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useNavigationRouter as useRouter } from "@/components/shell/useNavigationRouter";
-import { UserRound } from "lucide-react";
 import { fetchApiJson } from "@/lib/api";
 import { dispatchCompetitorLabelChange } from "@/lib/competitorAccentEvents";
 import type { DatasetMode } from "@/lib/datasetMode";
 import type { NetworkGraphMode } from "@/lib/network/loadNetworkPage";
 import type { NetworkArtistStreamExportRow } from "@/lib/networkViewXlsx";
-import { ChartCsvDownloadButton } from "@/components/charts/ChartCsvDownloadButton";
 import { ViewportAwareTooltip } from "@/components/charts/ViewportAwareTooltip";
 import { useThemeColors } from "@/components/charts/useThemeColors";
 import {
@@ -97,10 +94,10 @@ import {
 } from "./networkGraphUrl";
 import {
   ALL_CATALOG_PLAYLIST_KEY,
-  appendNetworkScopeToSearchParams,
   DEFAULT_NETWORK_SCOPE,
   formatNetworkScopeLabel,
   networkScopeIdentity,
+  networkSupportsArtistAnalytics,
   parseNetworkScope,
 } from "./networkScope";
 import type { GraphNode, GraphEdge, NetworkPlaylistOption, SharedTrack } from "./networkTypes";
@@ -108,7 +105,7 @@ import { runNetworkViewXlsxExport } from "./networkViewExport";
 import { useNetworkGraphPainters } from "./useNetworkGraphPainters";
 import { useNetworkNodeFilters } from "./useNetworkNodeFilters";
 import { useNetworkCommunities } from "./useNetworkCommunities";
-import { DAY_MS, buildClusterColors, collaborationAppearanceDay, collaborationVisible, timeConnectedNodeIds, visibleStreamNodeRadius } from "./networkInsights";
+import { DAY_MS, buildClusterColors, collaborationAppearanceDay, collaborationVisible, networkGraphDegrees, timeConnectedNodeIds, visibleStreamNodeRadius } from "./networkInsights";
 import { NetworkClustersPanel, NetworkTimeSlider, type NetworkCluster } from "./NetworkInsightsControls";
 // Force-graph uses Canvas/WebGL — must skip SSR.
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), {
@@ -128,6 +125,7 @@ interface Props {
   hideNonPrimary: boolean;
   mode?: NetworkGraphMode;
   datasetMode?: DatasetMode;
+  competitorLabelKey: string | null;
 }
 
 export function NetworkGraphClient({
@@ -137,6 +135,7 @@ export function NetworkGraphClient({
   hideNonPrimary,
   mode = "artists",
   datasetMode = "own",
+  competitorLabelKey,
 }: Props) {
   const isCrossLabelMode = mode === "cross-label";
   const isCompetitorDataset = datasetMode === "competitor";
@@ -159,8 +158,10 @@ export function NetworkGraphClient({
   }, [searchParams, validPlaylistKeys]);
   const scopeRef = useRef(networkScope);
   scopeRef.current = networkScope;
-  /** Single-playlist key when scope mode is playlist; null for catalog or custom (used by stream APIs that expect one key). */
-  const playlistKey = networkScope.mode === "playlist" ? networkScope.playlistKey : null;
+  const artistAnalytics = networkSupportsArtistAnalytics(mode);
+  const analyticsScope = useMemo(() => ({
+    datasetMode, competitorLabelKey, scope: networkScope, hideNonPrimary,
+  }), [datasetMode, competitorLabelKey, networkScope, hideNonPrimary]);
   const networkScopeIdentityStr = useMemo(() => networkScopeIdentity(networkScope), [networkScope]);
   const playlistNameByKey = useMemo(() => {
     const m = new Map<string, string>();
@@ -362,6 +363,7 @@ export function NetworkGraphClient({
     daily: number | null;
     trackCount: number | null;
     loading: boolean;
+    error?: string;
   }>({ total: null, daily: null, trackCount: null, loading: false });
 
   const [selectionCollabsModalOpen, setSelectionCollabsModalOpen] = useState(false);
@@ -460,8 +462,8 @@ export function NetworkGraphClient({
   }, [networkScope]);
 
   const networkExportScopeLabel = useMemo(
-    () => formatNetworkScopeLabel(networkScope, playlistNameByKey),
-    [networkScope, playlistNameByKey],
+    () => networkScope.mode === "catalog" ? catalogScopeLabel : formatNetworkScopeLabel(networkScope, playlistNameByKey),
+    [catalogScopeLabel, networkScope, playlistNameByKey],
   );
 
   const tableSort = useMemo(() => parseNetworkTableSort(searchParams), [searchParams]);
@@ -483,14 +485,12 @@ export function NetworkGraphClient({
   const {
     minTrackCount,
     maxTrackCount,
-    graphDegreeMap,
     trackCollabFilterMap,
     trackCountMinEffective,
     trackCountMaxEffective,
     filteredVisibleNodeIds,
   } = useNetworkNodeFilters({
     nodes,
-    edges,
     collabCountBasis,
     collabFilterMin,
     collabFilterMax,
@@ -499,7 +499,7 @@ export function NetworkGraphClient({
   });
 
   const networkAdvAllowedIds = useMemo(() => {
-    if (!networkAdvFilterApplied || !hasActiveConditions(networkAdvFilterApplied)) return null;
+    if (!artistAnalytics || !networkAdvFilterApplied || !hasActiveConditions(networkAdvFilterApplied)) return null;
     const needsStreams = networkFilterUsesStreamFields(networkAdvFilterApplied);
     if (needsStreams) {
       if (networkAdvStreamStatsLoading) return null;
@@ -512,6 +512,7 @@ export function NetworkGraphClient({
       needsStreams ? (networkAdvStreamStats ?? undefined) : undefined,
     );
   }, [
+    artistAnalytics,
     networkAdvFilterApplied,
     nodes,
     edges,
@@ -521,7 +522,7 @@ export function NetworkGraphClient({
   ]);
 
   useEffect(() => {
-    if (!networkAdvFilterApplied || !hasActiveConditions(networkAdvFilterApplied)) {
+    if (!artistAnalytics || !networkAdvFilterApplied || !hasActiveConditions(networkAdvFilterApplied)) {
       setNetworkAdvStreamStats(null);
       setNetworkAdvStreamStatsError(null);
       setNetworkAdvStreamStatsLoading(false);
@@ -543,6 +544,7 @@ export function NetworkGraphClient({
     }
 
     let cancelled = false;
+    setNetworkAdvStreamStats(null);
     setNetworkAdvStreamStatsLoading(true);
     setNetworkAdvStreamStatsError(null);
 
@@ -557,8 +559,7 @@ export function NetworkGraphClient({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         artistIds,
-        playlistKey: playlistKey ?? null,
-        hideNonPrimary,
+        ...analyticsScope,
       }),
     })
       .then((j) => {
@@ -583,7 +584,7 @@ export function NetworkGraphClient({
     return () => {
       cancelled = true;
     };
-  }, [networkAdvFilterApplied, playlistKey, hideNonPrimary, nodes]);
+  }, [artistAnalytics, networkAdvFilterApplied, analyticsScope, nodes]);
 
   /** Toolbar filters ∩ advanced modal filter (full graph used to evaluate advanced rules). */
   const combinedVisibleNodeIds = useMemo(() => {
@@ -694,6 +695,7 @@ export function NetworkGraphClient({
   // This view is for counts/export only. ForceGraph always receives the stable layout graphData.
   const visibleGraphData = useMemo(() => ({ nodes: graphData.nodes, links: graphData.links.filter((link) => linkVisible(link as FGLinkObj)) }), [graphData, linkVisible]);
   const visibleEdges = useMemo(() => edges.filter((edge) => combinedVisibleNodeIds.has(edge.source) && combinedVisibleNodeIds.has(edge.target) && linkVisible(edge as FGLinkObj)), [edges, combinedVisibleNodeIds, linkVisible]);
+  const graphDegreeMap = useMemo(() => networkGraphDegrees(visibleEdges), [visibleEdges]);
   const timeConnectedIds = useMemo(() => timeConnectedNodeIds(visibleEdges), [visibleEdges]);
   const clusters = useMemo(() => {
     if (!communities) return [];
@@ -757,7 +759,7 @@ export function NetworkGraphClient({
   );
 
   useEffect(() => {
-    if (!tableView) {
+    if (!artistAnalytics || !tableView) {
       setTableStreamStats(null);
       setTableStreamStatsLoading(false);
       setTableStreamStatsError(false);
@@ -771,6 +773,7 @@ export function NetworkGraphClient({
     }
     const artistIds = visibleTableArtistIdsKey.split("\0");
     let cancelled = false;
+    setTableStreamStats(null);
     setTableStreamStatsLoading(true);
     setTableStreamStatsError(false);
     fetchApiJson<{
@@ -787,8 +790,7 @@ export function NetworkGraphClient({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         artistIds,
-        playlistKey: playlistKey ?? null,
-        hideNonPrimary,
+        ...analyticsScope,
       }),
     })
       .then((js) => {
@@ -816,13 +818,10 @@ export function NetworkGraphClient({
     return () => {
       cancelled = true;
     };
-  }, [tableView, visibleTableArtistIdsKey, playlistKey, hideNonPrimary]);
+  }, [artistAnalytics, tableView, visibleTableArtistIdsKey, analyticsScope]);
 
   const handleExportViewXlsx = useCallback(async () => {
-    if (isCompetitorDataset) {
-      setXlsxExportAlert("Excel export is not available in Competitor Mode yet.");
-      return;
-    }
+    if (!artistAnalytics) return;
     setXlsxExporting(true);
     setXlsxExportAlert(null);
     setXlsxExportPhase("Preparing…");
@@ -836,7 +835,7 @@ export function NetworkGraphClient({
         nodes,
         edges,
         trackCollabFilterMap,
-        playlistKey,
+        analyticsScope,
         pathname,
         searchParams,
         setXlsxExportPhase,
@@ -853,18 +852,15 @@ export function NetworkGraphClient({
     networkExportScopeLabel,
     hideNonPrimary,
     collabFilterExportLabel,
-    graphData.nodes,
-    graphData.links,
     visibleGraphData,
     edges,
     nodes,
     trackCollabFilterMap,
     pathname,
     searchParams,
-    playlistKey,
-    networkScopeIdentityStr,
+    analyticsScope,
     collabCountBasisLabel,
-    isCompetitorDataset,
+    artistAnalytics,
   ]);
 
   const selectionHydrateKey = useMemo(
@@ -1037,9 +1033,9 @@ export function NetworkGraphClient({
   const rangeStats = useMemo(() => computeRangeSelectionStats(visibleEdges, rangeSelection), [visibleEdges, rangeSelection]);
 
   const selectionTotalsFetchKey = useMemo(() => {
-    if (rangeSelection.length === 0) return "";
+    if (!artistAnalytics || rangeSelection.length === 0) return "";
     return `${[...rangeSelection].sort().join("\0")}\0${networkScopeIdentityStr}\0${hideNonPrimary ? "1" : "0"}`;
-  }, [rangeSelection, networkScopeIdentityStr, hideNonPrimary]);
+  }, [artistAnalytics, rangeSelection, networkScopeIdentityStr, hideNonPrimary]);
 
   useEffect(() => {
     if (selectionTotalsFetchKey === "") {
@@ -1047,7 +1043,7 @@ export function NetworkGraphClient({
       return;
     }
     let cancelled = false;
-    setStreamTotals((s) => ({ ...s, loading: true }));
+    setStreamTotals({ total: null, daily: null, trackCount: null, loading: true });
     fetchApiJson<{
       trackCount?: unknown;
       totalStreams?: unknown;
@@ -1057,8 +1053,7 @@ export function NetworkGraphClient({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         artistIds: rangeSelection,
-        playlistKey: playlistKey ?? null,
-        hideNonPrimary,
+        ...analyticsScope,
       }),
     })
       .then((j) => {
@@ -1070,14 +1065,15 @@ export function NetworkGraphClient({
           loading: false,
         });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (cancelled) return;
-        setStreamTotals({ total: null, daily: null, trackCount: null, loading: false });
+        setStreamTotals({ total: null, daily: null, trackCount: null, loading: false,
+          error: error instanceof Error ? error.message : "Could not load selection totals." });
       });
     return () => {
       cancelled = true;
     };
-  }, [selectionTotalsFetchKey, rangeSelection, playlistKey, hideNonPrimary, networkScopeIdentityStr]);
+  }, [selectionTotalsFetchKey, rangeSelection, analyticsScope]);
 
   useEffect(() => {
     if (rangeSelection.length === 0) {
@@ -2066,7 +2062,7 @@ export function NetworkGraphClient({
   return (
     <div className="flex flex-col h-[calc(100vh-64px)]">
       <NetworkAdvancedFilterModal
-        open={networkAdvModalOpen}
+        open={artistAnalytics && networkAdvModalOpen}
         onClose={() => setNetworkAdvModalOpen(false)}
         nodes={nodes}
         appliedFilter={networkAdvFilterApplied}
@@ -2155,7 +2151,6 @@ export function NetworkGraphClient({
         <NetworkToolbarActions
           colors={colors}
           isCrossLabelMode={isCrossLabelMode}
-          isCompetitorDataset={isCompetitorDataset}
           scaleByTracks={scaleByTracks}
           sizeByStreams={sizeByStreams}
           colourByCluster={colourByCluster}
@@ -2236,6 +2231,7 @@ export function NetworkGraphClient({
         isrc={frozenTooltipTrackModal?.isrc ?? null}
         fallbackTitle={frozenTooltipTrackModal?.fallbackTitle ?? ""}
         datasetMode={datasetMode}
+        competitorLabelKey={competitorLabelKey}
         onFocusArtistOnNetwork={focusOnArtist}
       />
 
@@ -2251,11 +2247,12 @@ export function NetworkGraphClient({
       />
 
       <SelectionCollabsModal
-        open={selectionCollabsModalOpen}
+        open={artistAnalytics && selectionCollabsModalOpen}
         onClose={() => setSelectionCollabsModalOpen(false)}
         internalEdges={rangeStats.internalEdges}
+        analyticsScope={analyticsScope}
         nodes={nodes}
-        scopeLabel={formatNetworkScopeLabel(networkScope, playlistNameByKey)}
+        scopeLabel={networkExportScopeLabel}
         onNetworkSelectArtist={(artistId) => {
           setSelectedNodeId(null);
           setRangeSelection([artistId]);
@@ -2264,13 +2261,11 @@ export function NetworkGraphClient({
       />
 
       <SelectionScopedTracksModal
-        open={selectionScopedTracksOpen}
+        open={artistAnalytics && selectionScopedTracksOpen}
         onClose={() => setSelectionScopedTracksOpen(false)}
         artistIds={rangeSelection}
-        playlistKey={playlistKey}
-        scopeCacheKey={networkScopeIdentityStr}
-        hideNonPrimary={hideNonPrimary}
-        scopeLabel={formatNetworkScopeLabel(networkScope, playlistNameByKey)}
+        analyticsScope={analyticsScope}
+        scopeLabel={networkExportScopeLabel}
         expectedTrackCount={streamTotals.trackCount}
         onTrackRowPrimary={() => {
           setSelectionScopedTracksOpen(false);
@@ -2312,7 +2307,8 @@ export function NetworkGraphClient({
       {rangeSelection.length > 0 && (
         <SelectionStatsPanel
           artistCount={rangeSelection.length}
-          playlistScopeLabel={networkExportScopeLabel}
+          artistAnalytics={artistAnalytics}
+          playlistScopeLabel={artistAnalytics ? networkExportScopeLabel : "All competitors"}
           internalEdgeCount={rangeStats.internalEdges.length}
           weightSum={rangeStats.weightSum}
           uniqueCollabTracks={rangeStats.unionIsrcs.length}
@@ -2432,7 +2428,7 @@ export function NetworkGraphClient({
         {colourByCluster && <NetworkClustersPanel clusters={clusters} loading={communities == null} activeCluster={activeCluster}
           onSelect={selectCluster} colors={colors} clusterColors={clusterColors} isCrossLabelMode={isCrossLabelMode} />}
         </div>
-        {tableView ? (
+        {artistAnalytics && tableView ? (
           <NetworkArtistsTable
             nodes={graphData.nodes}
             trackCollabFilterMap={trackCollabFilterMap}

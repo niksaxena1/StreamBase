@@ -383,7 +383,6 @@ export function NetworkTrackCountFilter({
 export function NetworkToolbarActions({
   colors,
   isCrossLabelMode,
-  isCompetitorDataset,
   scaleByTracks,
   sizeByStreams,
   colourByCluster,
@@ -403,7 +402,6 @@ export function NetworkToolbarActions({
 }: {
   colors: ThemeColors;
   isCrossLabelMode: boolean;
-  isCompetitorDataset: boolean;
   scaleByTracks: boolean;
   sizeByStreams: boolean;
   colourByCluster: boolean;
@@ -471,34 +469,38 @@ export function NetworkToolbarActions({
         />
       ) : null}
 
-      <ToggleButton
-        active={tableView}
-        onClick={() => pushNetworkUrl({ tableView: !tableView })}
-        icon={<Table2 size={14} />}
-        title="Table view"
-        colors={colors}
-      />
+      {!isCrossLabelMode ? (
+        <>
+          <ToggleButton
+            active={tableView}
+            onClick={() => pushNetworkUrl({ tableView: !tableView })}
+            icon={<Table2 size={14} />}
+            title="Table view"
+            colors={colors}
+          />
 
-      <IconButton
-        type="button"
-        variant="ghost"
-        size="sm"
-        title="Advanced filters"
-        aria-label="Open advanced artist filters"
-        onClick={() => setNetworkAdvModalOpen(true)}
-        className="!h-8 !w-8 shrink-0 !rounded-lg"
-        style={{
-          color: networkAdvAppliedCount > 0 ? colors.accent : colors.muted,
-          backgroundColor:
-            networkAdvAppliedCount > 0
-              ? accentRgba(colors.accent, colors.isDark ? 0.12 : 0.15)
-              : colors.isDark
-                ? "rgba(255,255,255,0.06)"
-                : "rgba(0,0,0,0.04)",
-        }}
-      >
-        <Filter className="h-3.5 w-3.5" aria-hidden />
-      </IconButton>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            title="Advanced filters"
+            aria-label="Open advanced artist filters"
+            onClick={() => setNetworkAdvModalOpen(true)}
+            className="!h-8 !w-8 shrink-0 !rounded-lg"
+            style={{
+              color: networkAdvAppliedCount > 0 ? colors.accent : colors.muted,
+              backgroundColor:
+                networkAdvAppliedCount > 0
+                  ? accentRgba(colors.accent, colors.isDark ? 0.12 : 0.15)
+                  : colors.isDark
+                    ? "rgba(255,255,255,0.06)"
+                    : "rgba(0,0,0,0.04)",
+            }}
+          >
+            <Filter className="h-3.5 w-3.5" aria-hidden />
+          </IconButton>
+        </>
+      ) : null}
 
       <div className="w-px h-5 shrink-0 self-center" style={{ backgroundColor: colors.border }} />
 
@@ -511,17 +513,13 @@ export function NetworkToolbarActions({
         </span>
       ) : null}
 
-      <IconButton
+      {!isCrossLabelMode ? <IconButton
         type="button"
         variant="ghost"
         size="sm"
-        title={
-          isCompetitorDataset
-            ? "Excel export is not available in Competitor Mode yet"
-            : "Download Excel"
-        }
+        title="Download Excel"
         aria-label="Download Excel export of current network view"
-        disabled={xlsxExporting || isCompetitorDataset}
+        disabled={xlsxExporting}
         onClick={() => void handleExportViewXlsx()}
         className="!h-8 !w-8 shrink-0 !rounded-lg"
         style={{
@@ -534,7 +532,7 @@ export function NetworkToolbarActions({
         ) : (
           <Download className="h-3.5 w-3.5" aria-hidden />
         )}
-      </IconButton>
+      </IconButton> : null}
 
       <IconButton
         type="button"

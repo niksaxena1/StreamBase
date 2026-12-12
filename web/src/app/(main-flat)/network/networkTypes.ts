@@ -21,6 +21,7 @@ export type GraphEdge = {
   source: string;
   target: string;
   weight: number;
+  appearance_day?: number | null;
   shared_tracks: SharedTrack[];
   daily_streams?: number | null;
 };

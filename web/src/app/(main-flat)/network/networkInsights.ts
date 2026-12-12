@@ -30,6 +30,7 @@ export function trackAppearanceDay(track: SharedTrack): number | null {
   return null;
 }
 export function collaborationAppearanceDay(edge: GraphEdge): number | null {
+  if (edge.appearance_day !== undefined) return edge.appearance_day;
   let earliest = Infinity;
   for (const track of edge.shared_tracks ?? []) {
     const day = trackAppearanceDay(track);
@@ -165,4 +166,13 @@ export function timeConnectedNodeIds(edges: GraphEdge[]): Set<string> {
   const ids = new Set<string>();
   for (const edge of edges) { ids.add(edge.source); ids.add(edge.target); }
   return ids;
+}
+
+export function networkGraphDegrees(edges: GraphEdge[]): Map<string, number> {
+  const degrees = new Map<string, number>();
+  for (const { source, target } of edges) {
+    degrees.set(source, (degrees.get(source) ?? 0) + 1);
+    degrees.set(target, (degrees.get(target) ?? 0) + 1);
+  }
+  return degrees;
 }

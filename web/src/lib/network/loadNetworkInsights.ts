@@ -1,11 +1,12 @@
-import { recentStreamFloor } from "@/lib/streamHistoryBounds";
+import { trackAppearanceDay } from "@/app/(main-flat)/network/networkInsights";
+import { readNetworkSnapshotDates, readNetworkTrackStreams } from "./effectiveNetworkStreams";
+import { fetchAllPages } from "@/lib/library/paging";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CollaborationGraph, NetworkPlaylistOption } from "@/app/(main-flat)/network/networkTypes";
 import type { NetworkScopeState } from "@/app/(main-flat)/network/networkScope";
 import type { NetworkPageShell } from "./loadNetworkPage";
 
 type Track = { isrc: string; release_date: string | null; first_seen: string | null; spotify_artist_ids: string[] | null };
-type Snapshot = { isrc: string; date: string; streams_cumulative: number | null };
 const PAGE = 1000;
 const ARTIST_BATCH = 200;
 const ISRC_BATCH = 500;
@@ -52,6 +53,7 @@ function queryLimiter() {
 export async function loadNetworkInsights(
   svc: SupabaseClient, graph: CollaborationGraph, shell: NetworkPageShell,
   scope: NetworkScopeState, playlists: NetworkPlaylistOption[],
+  { failOnReadError = false, hideNonPrimary = false } = {},
 ): Promise<CollaborationGraph> {
   if (!graph.nodes.length) return graph;
   const db = svc.schema(shell.datasetMode === "competitor" ? "competitor" : "public");
@@ -61,21 +63,13 @@ export async function loadNetworkInsights(
   const tracks = new Map<string, Track>();
   const labelsByIsrc = new Map<string, Set<string>>();
 
-  async function readSnapshotDates(): Promise<[string, string] | null> {
+  async function readSnapshotDates() {
     try {
-      const latestResult = await query(() => db.from("track_daily_streams_effective_public")
-        .select("date").gte("date", recentStreamFloor()).order("date", { ascending: false }).limit(1));
-      if (latestResult.error) throw latestResult.error;
-      const latest = latestResult.data?.[0]?.date as string | undefined;
-      if (!latest) return null;
-      const previousResult = await query(() => db.from("track_daily_streams_effective_public")
-        .select("date").gte("date", recentStreamFloor()).lt("date", latest).order("date", { ascending: false }).limit(1));
-      if (previousResult.error) throw previousResult.error;
-      const previous = previousResult.data?.[0]?.date as string | undefined;
-      return previous ? [latest, previous] : null;
+      return await readNetworkSnapshotDates(db, query);
     } catch (error) {
+      if (failOnReadError) throw error;
       console.error("network insight stream snapshot dates failed:", error);
-      return null;
+      return { latest: null, previous: null };
     }
   }
 
@@ -84,16 +78,14 @@ export async function loadNetworkInsights(
     let excludedIsrcs: Set<string> | null = null;
     if (shell.datasetMode === "competitor" || scope.mode !== "catalog") {
       let playlistLabels = new Map(playlists.map((p) => [p.playlist_key, shell.competitorLabelKey ?? ""]));
-      if (crossLabel) {
-        playlistLabels = new Map();
-        for (let offset = 0; ; offset += PAGE) {
-          const { data, error } = await query(() => db.from("playlists")
-            .select("playlist_key,label_key").eq("is_active", true)
-            .order("playlist_key").range(offset, offset + PAGE - 1));
-          if (error) throw error;
-          for (const row of data ?? []) playlistLabels.set(row.playlist_key, row.label_key);
-          if ((data ?? []).length < PAGE) break;
-        }
+      if (crossLabel || (shell.datasetMode === "competitor" &&
+        (scope.mode === "catalog" || scope.customPlaylistMode === "none"))) {
+        const rows = await fetchAllPages((from, to) => query(() => {
+          const read = db.from("playlists").select("playlist_key,label_key");
+          return (crossLabel ? read.eq("is_active", true) : read.eq("label_key", shell.competitorLabelKey!))
+            .order("playlist_key").range(from, to);
+        }));
+        playlistLabels = new Map(rows.map((row) => [row.playlist_key, row.label_key]));
       }
       const keys = shell.datasetMode === "competitor" ? [...playlistLabels.keys()]
         : scope.mode === "playlist" ? [scope.playlistKey!] : scope.customPlaylistKeys;
@@ -104,7 +96,7 @@ export async function loadNetworkInsights(
           const { data, error } = await query(() => db.from("playlist_memberships")
             .select("isrc,playlist_key").in("playlist_key", part)
             .lte("valid_from", today).or(`valid_to.is.null,valid_to.gte.${today}`)
-            .order("isrc").order("playlist_key").range(offset, offset + PAGE - 1));
+            .order("isrc").order("playlist_key").order("valid_from").range(offset, offset + PAGE - 1));
           if (error) throw error;
           for (const row of data ?? []) {
             if (!membershipKeys.has(row.isrc)) membershipKeys.set(row.isrc, new Set());
@@ -160,40 +152,42 @@ export async function loadNetworkInsights(
   try {
     const [dates] = await Promise.all([readSnapshotDates(), readTrackMetadata()]);
     const dailyByIsrc = new Map<string, number>();
-    if (dates) {
+    if (dates.previous) {
       try {
-        const batchMetrics = await Promise.all(networkIdentifierBatches([...tracks.keys()]).map(async (part) => {
-          const { data, error } = await query(() => db.from("track_daily_streams_effective_public")
-            .select("isrc,date,streams_cumulative").in("isrc", part).in("date", dates));
-          if (error) throw error;
-          const snapshots = new Map<string, { latest?: number; previous?: number }>();
-          for (const row of (data ?? []) as Snapshot[]) {
-            if (row.streams_cumulative == null) continue;
-            if (!snapshots.has(row.isrc)) snapshots.set(row.isrc, {});
-            snapshots.get(row.isrc)![row.date === dates[0] ? "latest" : "previous"] = Number(row.streams_cumulative);
-          }
-          const metrics = new Map<string, number>();
-          for (const [isrc, pair] of snapshots) {
-            if (pair.latest != null && pair.previous != null) {
-              metrics.set(isrc, Math.max(0, pair.latest - pair.previous));
-            }
-          }
-          return metrics;
-        }));
+        const batchMetrics = await Promise.all(networkIdentifierBatches([...tracks.keys()]).map(
+          (part) => readNetworkTrackStreams(db, part, dates, query),
+        ));
         for (const metrics of batchMetrics) {
-          for (const [isrc, daily] of metrics) dailyByIsrc.set(isrc, daily);
+          for (const [isrc, { daily }] of metrics) {
+            if (daily != null) dailyByIsrc.set(isrc, daily);
+          }
         }
       } catch (error) {
-        dailyByIsrc.clear();
+        if (failOnReadError) throw error;
         console.error("network insight stream snapshots failed:", error);
       }
     }
     const dailyByNode = new Map<string, number>();
+    const overlapByPair = new Map<string, { daily: number | null; day: number | null }>();
+    const pairKey = (a: string, b: string) => JSON.stringify([a, b].sort());
     for (const [isrc, track] of tracks) {
       const daily = dailyByIsrc.get(isrc);
-      if (daily == null) continue;
-      const ids = crossLabel ? labelsByIsrc.get(isrc) ?? [] : new Set(track.spotify_artist_ids ?? []);
-      for (const id of ids) dailyByNode.set(id, (dailyByNode.get(id) ?? 0) + daily);
+      const credits = track.spotify_artist_ids ?? [];
+      const ids = crossLabel ? [...(labelsByIsrc.get(isrc) ?? [])] : [...new Set(hideNonPrimary ? credits.slice(0, 1) : credits)];
+      if (daily != null) {
+        for (const id of ids) dailyByNode.set(id, (dailyByNode.get(id) ?? 0) + daily);
+      }
+      if (!crossLabel || ids.length < 2) continue;
+      const day = trackAppearanceDay({ ...track, name: null });
+      for (const [index, source] of ids.entries()) {
+        for (const target of ids.slice(index + 1)) {
+          const key = pairKey(source, target);
+          const overlap = overlapByPair.get(key) ?? { daily: null, day: null };
+          if (daily != null) overlap.daily = (overlap.daily ?? 0) + daily;
+          if (day != null) overlap.day = Math.min(overlap.day ?? day, day);
+          overlapByPair.set(key, overlap);
+        }
+      }
     }
     return {
       nodes: graph.nodes.map((node) => ({ ...node, daily_streams: dailyByNode.get(node.id) ?? null })),
@@ -203,6 +197,10 @@ export async function loadNetworkInsights(
           first_seen: tracks.get(track.isrc)?.first_seen ?? null,
           daily_streams: dailyByIsrc.get(track.isrc) ?? null,
         }));
+        if (crossLabel) {
+          const overlap = overlapByPair.get(pairKey(edge.source, edge.target));
+          return { ...edge, shared_tracks: shared, daily_streams: overlap?.daily ?? null, appearance_day: overlap?.day ?? null };
+        }
         const known = [...new Map(shared.map((track) => [track.isrc, track])).values()]
           .filter((track) => track.daily_streams != null);
         return {
@@ -212,6 +210,7 @@ export async function loadNetworkInsights(
       }),
     };
   } catch (error) {
+    if (failOnReadError) throw error;
     console.error("network insight enrichment failed:", error);
     return graph;
   }

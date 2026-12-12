@@ -1,3 +1,5 @@
+import type { DatasetMode } from "@/lib/datasetMode";
+
 /**
  * URL + types for /network graph scope: single playlist, all catalog, or custom multi-playlist rules.
  */
@@ -155,4 +157,23 @@ export function networkScopeIdentity(scope: NetworkScopeState): string {
   if (scope.mode === "playlist") return `p:${scope.playlistKey ?? ""}`;
   const keys = [...scope.customPlaylistKeys].sort().join(",");
   return `u:${keys}:${scope.customPlaylistMode}`;
+}
+
+export type NetworkAnalyticsRequest = {
+  datasetMode: DatasetMode;
+  competitorLabelKey: string | null;
+  scope: NetworkScopeState;
+  hideNonPrimary: boolean;
+};
+
+export function networkSupportsArtistAnalytics(mode: "artists" | "cross-label"): boolean {
+  return mode === "artists";
+}
+
+export function networkScopeRpcArgs(scope: NetworkScopeState) {
+  return {
+    p_playlist_key: scope.mode === "playlist" ? scope.playlistKey : null,
+    p_scope_playlists: scope.mode === "custom" && scope.customPlaylistKeys.length ? scope.customPlaylistKeys : null,
+    p_scope_playlist_mode: scope.mode === "custom" ? scope.customPlaylistMode : "any",
+  };
 }

@@ -5,15 +5,14 @@ import { useMemo } from "react";
 import { trackScopedCoartistCount } from "./networkGraphPure";
 import type { CollabCountBasis } from "./networkGraphTypes";
 import { coartistCountInRange, collabRangeIsActive } from "./networkGraphUrl";
-import type { GraphEdge, GraphNode } from "./networkTypes";
+import type { GraphNode } from "./networkTypes";
 
 /**
- * Toolbar-filter derivations for the network graph: node size range, graph degree,
+ * Toolbar-filter derivations for the network graph: node size range,
  * track-scoped co-artist counts, and the node ids passing the co-artist / track-count bounds.
  */
 export function useNetworkNodeFilters({
   nodes,
-  edges,
   collabCountBasis,
   collabFilterMin,
   collabFilterMax,
@@ -21,7 +20,6 @@ export function useNetworkNodeFilters({
   trackCountMax,
 }: {
   nodes: GraphNode[];
-  edges: GraphEdge[];
   collabCountBasis: CollabCountBasis;
   collabFilterMin: number | null;
   collabFilterMax: number | null;
@@ -38,16 +36,6 @@ export function useNetworkNodeFilters({
     }
     return { minTrackCount: min, maxTrackCount: max };
   }, [nodes]);
-
-  /** Graph edge degree (co-primary links only when hide-non-primary — can undercount). */
-  const graphDegreeMap = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const e of edges) {
-      map.set(e.source, (map.get(e.source) ?? 0) + 1);
-      map.set(e.target, (map.get(e.target) ?? 0) + 1);
-    }
-    return map;
-  }, [edges]);
 
   /** Distinct co-credited artists — basis picks playlist-wide vs primary-row-only. */
   const trackCollabFilterMap = useMemo(() => {
@@ -97,7 +85,6 @@ export function useNetworkNodeFilters({
   return {
     minTrackCount,
     maxTrackCount,
-    graphDegreeMap,
     trackCollabFilterMap,
     trackCountMinEffective,
     trackCountMaxEffective,

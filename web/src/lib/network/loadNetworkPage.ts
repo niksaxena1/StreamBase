@@ -4,10 +4,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { CACHE_TTL_1H } from "@/lib/constants";
 import { streamBaseAccessRedirectPath, type AppAccess } from "@/lib/appAccess";
 import type { CollaborationGraph, NetworkPlaylistOption } from "@/app/(main-flat)/network/networkTypes";
-import { parseHideNonPrimary, parseNetworkScope } from "@/app/(main-flat)/network/networkScope";
+import { networkScopeRpcArgs, parseHideNonPrimary, parseNetworkScope } from "@/app/(main-flat)/network/networkScope";
 import { isAllCompetitorsKey } from "@/lib/competitorContext";
 import type { DatasetMode } from "@/lib/datasetMode";
 import { getRequestAppContext } from "@/lib/requestAppContext.server";
+import { requireData } from "@/lib/supabase/requireData";
 import { cachedQuery } from "@/lib/supabase/cache";
 import { getArtistsCached } from "@/lib/spotify";
 import { loadNetworkInsights } from "./loadNetworkInsights";
@@ -114,10 +115,7 @@ export async function loadNetworkPlaylists(shell: NetworkPageShell): Promise<Net
       CACHE_TTL_1H,
     );
 
-    if (cached.error) {
-      console.error("network competitor playlists load failed:", cached.error);
-    }
-    return (cached.data ?? []) as NetworkPlaylistOption[];
+    return requireData(cached, "Network playlists") ?? [];
   }
 
   const cached = await cachedQuery(
@@ -140,11 +138,7 @@ export async function loadNetworkPlaylists(shell: NetworkPageShell): Promise<Net
     CACHE_TTL_1H,
   );
 
-  if (cached.error) {
-    console.error("network playlists load failed:", cached.error);
-  }
-
-  return (cached.data ?? []) as NetworkPlaylistOption[];
+  return requireData(cached, "Network playlists") ?? [];
 }
 
 export async function loadNetworkGraph(args: {
@@ -158,7 +152,7 @@ export async function loadNetworkGraph(args: {
   const hideNonPrimary = parseHideNonPrimary(args.searchParams.hide_non_primary);
 
   if (args.shell.graphMode === "cross-label") {
-    const cacheKey = "network-graph-cross-label-insights-v3";
+    const cacheKey = "network-graph-cross-label-insights-v4";
     const cached = await cachedQuery(
       async () => {
         const { data, error } = await svc.schema("competitor").rpc("cross_label_overlap_graph", {
@@ -166,7 +160,7 @@ export async function loadNetworkGraph(args: {
         });
         if (error) return { data: null, error };
         return {
-          data: await loadNetworkInsights(svc, (data as CollaborationGraph) ?? { nodes: [], edges: [] }, args.shell, networkScope, args.playlists),
+          data: await loadNetworkInsights(svc, (data as CollaborationGraph) ?? { nodes: [], edges: [] }, args.shell, networkScope, args.playlists, { failOnReadError: true, hideNonPrimary }),
           error: null,
         };
       },
@@ -191,22 +185,17 @@ export async function loadNetworkGraph(args: {
       };
     }
 
-    const cacheKey = `network-graph-competitor-insights-v3-${labelKey}-${scopeCacheKey(networkScope, hideNonPrimary)}`;
+    const cacheKey = `network-graph-competitor-insights-v4-${labelKey}-${scopeCacheKey(networkScope, hideNonPrimary)}`;
     const cached = await cachedQuery(
       async () => {
         const { data, error } = await svc.schema("competitor").rpc("artist_collaboration_graph", {
           p_label_key: labelKey,
-          p_playlist_key: networkScope.mode === "playlist" ? networkScope.playlistKey : null,
+          ...networkScopeRpcArgs(networkScope),
           p_hide_non_primary: hideNonPrimary,
-          p_scope_playlists:
-            networkScope.mode === "custom" && networkScope.customPlaylistKeys.length > 0
-              ? networkScope.customPlaylistKeys
-              : null,
-          p_scope_playlist_mode: networkScope.mode === "custom" ? networkScope.customPlaylistMode : "any",
         });
         if (error) return { data: null, error };
         return {
-          data: await loadNetworkInsights(svc, (data as CollaborationGraph) ?? { nodes: [], edges: [] }, args.shell, networkScope, args.playlists),
+          data: await loadNetworkInsights(svc, (data as CollaborationGraph) ?? { nodes: [], edges: [] }, args.shell, networkScope, args.playlists, { failOnReadError: true, hideNonPrimary }),
           error: null,
         };
       },
@@ -221,21 +210,19 @@ export async function loadNetworkGraph(args: {
     };
   }
 
-  const cacheKey = `network-graph-insights-v3-${scopeCacheKey(networkScope, hideNonPrimary)}`;
+  const cacheKey = `network-graph-insights-v4-${scopeCacheKey(networkScope, hideNonPrimary)}`;
   const cached = await cachedQuery(
     async () => {
+      const scopeArgs = networkScopeRpcArgs(networkScope);
       const { data, error } = await svc.rpc("artist_collaboration_graph", {
-        p_playlist_key: networkScope.mode === "playlist" ? networkScope.playlistKey ?? undefined : undefined,
+        ...scopeArgs,
+        p_playlist_key: scopeArgs.p_playlist_key ?? undefined,
+        p_scope_playlists: scopeArgs.p_scope_playlists ?? undefined,
         p_hide_non_primary: hideNonPrimary,
-        p_scope_playlists:
-          networkScope.mode === "custom" && networkScope.customPlaylistKeys.length > 0
-            ? networkScope.customPlaylistKeys
-            : undefined,
-        p_scope_playlist_mode: networkScope.mode === "custom" ? networkScope.customPlaylistMode : "any",
       });
       if (error) return { data: null, error };
       return {
-        data: await loadNetworkInsights(svc, (data as CollaborationGraph) ?? { nodes: [], edges: [] }, args.shell, networkScope, args.playlists),
+        data: await loadNetworkInsights(svc, (data as CollaborationGraph) ?? { nodes: [], edges: [] }, args.shell, networkScope, args.playlists, { failOnReadError: true, hideNonPrimary }),
         error: null,
       };
     },

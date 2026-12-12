@@ -1,3 +1,4 @@
+import { requireData } from "@/lib/supabase/requireData";
 import { isAllCompetitorsKey, resolveCompetitorLabelKey } from "@/lib/competitorContext";
 import { normalizeDatasetMode, type DatasetMode } from "@/lib/datasetMode";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -11,13 +12,15 @@ export type AdminDatasetContext = {
 export async function getAdminUserDatasetContext(
   svc: SupabaseClient,
   userId: string,
+  { requireReads = false } = {},
 ): Promise<AdminDatasetContext> {
-  const { data: settings } = await svc
+  const settingsResult = await svc
     .from("user_settings")
     .select("dataset_mode,competitor_label_key")
     .eq("user_id", userId)
     .maybeSingle();
 
+  const settings = requireReads ? requireData(settingsResult, "dataset settings") : settingsResult.data;
   const datasetMode = normalizeDatasetMode(settings?.dataset_mode);
   let competitorLabelKey =
     typeof settings?.competitor_label_key === "string" && settings.competitor_label_key.trim()
@@ -25,12 +28,13 @@ export async function getAdminUserDatasetContext(
       : null;
 
   if (datasetMode === "competitor" && !competitorLabelKey) {
-    const { data: labels } = await svc
+    const labelsResult = await svc
       .schema("competitor")
       .from("labels")
       .select("label_key,display_name")
       .eq("is_active", true)
       .order("display_name", { ascending: true });
+    const labels = requireReads ? requireData(labelsResult, "competitor labels") : labelsResult.data;
     competitorLabelKey = resolveCompetitorLabelKey(
       null,
       (labels ?? []) as Array<{ label_key: string; display_name: string }>,
