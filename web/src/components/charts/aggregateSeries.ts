@@ -167,12 +167,13 @@ export function aggregateSeries(
   for (let start = bucketStartIso(from, granularity); start <= to; start = nextBucketStart(start, granularity)) {
     const endDate = bucketEndIso(start, granularity);
     const calendarDays = spanDays(start, endDate);
+    const bucketFrom = range && range.start > start ? range.start : start;
+    const bucketTo = range && range.end < endDate ? range.end : endDate;
     let coverageDays = 0;
     let total = 0;
     let last: number | null = null;
-    const first = dayNumber(start);
-    for (let offset = 0; offset < calendarDays; offset++) {
-      const value = byDay.get(isoFromDayNumber(first + offset));
+    for (let date = bucketFrom; date <= bucketTo; date = addDaysIso(date, 1)) {
+      const value = byDay.get(date);
       if (value == null) continue;
       coverageDays++;
       total += value;

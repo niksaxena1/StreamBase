@@ -130,4 +130,30 @@ describe("competitor catalog insights", () => {
     expect(output.cohorts).toHaveLength(1);
     expect(output.cohorts[0]).toMatchObject({ track_count: 1, median_daily_streams: 100 });
   });
+
+  it("excludes unknown track deltas from artist and cohort daily statistics", () => {
+    const points = [
+      { isrc: "X", release_date: "2026-07-01", artist_ids: ["artist-1"], artist_names: ["Artist"], album_image_url: null, total_streams_cumulative: 1000, daily_streams_delta: 100, label_key: "a" },
+      { isrc: "Y", release_date: "2026-07-02", artist_ids: ["artist-1"], artist_names: ["Artist"], album_image_url: null, total_streams_cumulative: 500, daily_streams_delta: null, label_key: "a" },
+    ];
+    const output = buildCatalogInsights(points, "2026-08-10");
+    expect(output.artists[0]).toMatchObject({ track_count: 2, daily_streams: 100, daily_per_track: 100 });
+    expect(output.cohorts[0]).toMatchObject({ track_count: 2, median_daily_streams: 100 });
+  });
+
+  it("keeps growth and index unavailable without a positive baseline or eligible peer", () => {
+    const own = [
+      { date: "2026-08-01", label_key: "own", daily_streams_net: 100, total_streams_cumulative: 1000, track_count: 10 },
+      { date: "2026-08-02", label_key: "own", daily_streams_net: 150, total_streams_cumulative: 1150, track_count: 10 },
+      { date: "2026-08-01", label_key: "zero", daily_streams_net: 0, total_streams_cumulative: 0, track_count: 1 },
+      { date: "2026-08-02", label_key: "zero", daily_streams_net: 0, total_streams_cumulative: 0, track_count: 1 },
+    ];
+    expect(buildBenchmarkRows(own, ["own"], "median_growth", [])[1].own).toBeNull();
+    expect(buildBenchmarkRows(own, ["zero"], "indexed")[1].zero).toBeNull();
+    expect(buildBenchmarkRows(own, ["zero"], "absolute")[1].zero).toBe(0);
+    expect(buildBenchmarkRows([
+      { date: "2026-08-01", label_key: "measured", daily_streams_net: 100, total_streams_cumulative: 100, track_count: 1 },
+      { date: "2026-08-02", label_key: "measured", daily_streams_net: 0, total_streams_cumulative: 100, track_count: 1 },
+    ], ["measured"], "indexed")[1].measured).toBe(0);
+  });
 });

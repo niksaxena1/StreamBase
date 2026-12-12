@@ -21,6 +21,7 @@ import {
   isSundayDate,
   isHighlightDayDateUtc,
   getSundayAccentColor,
+  formatTooltipDateDaily,
 } from "./chartUtils";
 
 // ============================================================================
@@ -47,6 +48,30 @@ describe("isIsoDateString", () => {
     expect(isIsoDateString("Jan 15, 2026")).toBe(false);
     expect(isIsoDateString("")).toBe(false);
     expect(isIsoDateString("2026-01")).toBe(false);
+  });
+});
+
+describe("formatTooltipDateDaily", () => {
+  it("formats ISO calendar dates in UTC independent of the host timezone", () => {
+    const previousTimezone = process.env.TZ;
+    process.env.TZ = "Pacific/Auckland";
+    try {
+      expect(formatTooltipDateDaily("2026-11-05")).toBe("Thursday, 05 Nov 2026");
+    } finally {
+      if (previousTimezone == null) delete process.env.TZ;
+      else process.env.TZ = previousTimezone;
+    }
+  });
+});
+
+describe("computeWeekendDipMap", () => {
+  it("ignores missing weekdays rather than counting them as zero", () => {
+    const result = computeWeekendDipMap([
+      { date: "2026-11-02", value: null }, { date: "2026-11-03", value: 100 },
+      { date: "2026-11-04", value: 100 }, { date: "2026-11-05", value: 100 },
+      { date: "2026-11-06", value: 100 }, { date: "2026-11-07", value: 100 },
+    ]);
+    expect(result.get("2026-11-07")).toBe(0);
   });
 });
 

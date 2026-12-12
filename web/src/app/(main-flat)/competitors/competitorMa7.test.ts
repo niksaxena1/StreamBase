@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildMa7WeekRows, smoothLabelSeriesMa7, trailingMean7 } from "./competitorMa7";
 import type { LabelDailyPoint } from "./competitorsTypes";
+import { addDaysISO } from "@/lib/sotDates";
 
 function pt(label_key: string, date: string, v: number): LabelDailyPoint {
   return { date, label_key, daily_streams_net: v, total_streams_cumulative: 0, track_count: 1 };
@@ -97,5 +98,22 @@ describe("bucketLabelSeriesWeekly edges", () => {
     // 2026-01-03 is a Saturday (W01 part), 05..11 = W02.
     const out = bucketLabelSeriesWeekly(run("a", 3, 11, () => 1));
     expect(out.map((r) => r.date)).toEqual(["2026-W02"]);
+  });
+
+  it("indexes each label from its first complete week even when another label starts earlier", async () => {
+    const { bucketLabelSeriesWeekly } = await import("./competitorMa7");
+    const seriesFor = (label: string, start: string, end: string) => {
+      const rows: LabelDailyPoint[] = [];
+      for (let date = start; date <= end; date = addDaysISO(date, 1)) rows.push({
+        date, label_key: label, daily_streams_net: 100, total_streams_cumulative: 0, track_count: 1,
+      });
+      return rows;
+    };
+    const a = seriesFor("a", "2026-11-02", "2026-11-22");
+    const b = seriesFor("b", "2026-11-06", "2026-11-22");
+    const rows = bucketLabelSeriesWeekly([...a, ...b]);
+    expect(rows.filter((row) => row.collector === "b").map((row) => [row.date, row.daily_streams_net])).toEqual([
+      ["2026-W46", 700], ["2026-W47", 700],
+    ]);
   });
 });

@@ -179,11 +179,11 @@ export function filterBucketedSeriesFromIsoDate<T extends { date: string }>(
 }
 
 export function formatTooltipDateDaily(dateString: string): string {
-  const date = isIsoDateString(dateString) ? isoDateToNoonUtc(dateString) : new Date(dateString);
-  const dayOfWeek = date.toLocaleDateString("en-US", { weekday: "long" });
-  const day = String(date.getDate()).padStart(2, "0");
-  const month = date.toLocaleDateString("en-US", { month: "short" });
-  const year = date.getFullYear();
+  const date = isIsoDateString(dateString) ? new Date(`${dateString}T00:00:00Z`) : new Date(dateString);
+  const dayOfWeek = date.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  const month = date.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  const year = date.getUTCFullYear();
   return `${dayOfWeek}, ${day} ${month} ${year}`;
 }
 
@@ -385,7 +385,9 @@ export function computeWeekendDipMap(
   // Build fast lookup: date → value (supports both `value` and `daily` fields)
   const valMap = new Map<string, number>();
   for (const d of data) {
-    const v = Number(d.value ?? d.daily);
+    const raw = d.value ?? d.daily;
+    if (raw == null) continue;
+    const v = Number(raw);
     if (Number.isFinite(v)) valMap.set(d.date, v);
   }
 

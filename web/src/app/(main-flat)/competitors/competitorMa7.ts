@@ -152,16 +152,21 @@ export function bucketLabelSeriesWeekly(series: LabelDailyPoint[]): CollectorDai
 export function buildWeeklyLabelBuckets(series: LabelStreamDay[]) {
   if (!series.length) return [];
   const sorted = [...series].sort((a, b) => a.date.localeCompare(b.date) || a.label_key.localeCompare(b.label_key));
-  const latest = sorted[sorted.length - 1].date;
-  const latestWeek = bucketStartIso(latest, "weekly");
-  const latestIsSunday = weekdayOf(latest) === 0;
-  const earliest = sorted[0].date;
-  const earliestWeek = bucketStartIso(earliest, "weekly");
   const buckets = new Map<string, { labelKey: string; date: string; streams: number | null; lastTracks: number; firstTracks: number }>();
   const lastTracksByLabel = new Map<string, number>();
+  const boundsByLabel = new Map<string, { first: string; last: string }>();
+  for (const point of sorted) {
+    const bounds = boundsByLabel.get(point.label_key);
+    boundsByLabel.set(point.label_key, {
+      first: bounds ? (point.date < bounds.first ? point.date : bounds.first) : point.date,
+      last: bounds ? (point.date > bounds.last ? point.date : bounds.last) : point.date,
+    });
+  }
   for (const p of sorted) {
     const week = bucketStartIso(p.date, "weekly");
-    if ((week === latestWeek && !latestIsSunday) || (week === earliestWeek && week !== earliest)) continue;
+    const bounds = boundsByLabel.get(p.label_key)!;
+    if (week === bucketStartIso(bounds.first, "weekly") && weekdayOf(bounds.first) !== 1) continue;
+    if (week === bucketStartIso(bounds.last, "weekly") && weekdayOf(bounds.last) !== 0) continue;
     const key = `${p.label_key}|${week}`;
     let b = buckets.get(key);
     if (!b) {
