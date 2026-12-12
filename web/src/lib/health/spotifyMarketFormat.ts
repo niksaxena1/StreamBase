@@ -293,17 +293,17 @@ export function formatEventDay(day: string): string {
 /** The nightly scan is overdue after this many hours without a successful run. */
 export const SCAN_STALE_HOURS = 36;
 
-/** "Last successful scan" status from max(last_checked_at). Never scanned is not "stale" (the section hides). */
+/** "Last successful full scan" status. Release-day checks do not refresh this clock. */
 export function scanStaleness(
-  lastCheckedAt: string | null | undefined,
+  lastFullScanAt: string | null | undefined,
   now: Date | number = Date.now(),
 ): { stale: boolean; message: string | null } {
-  if (!lastCheckedAt) return { stale: false, message: null };
-  const t = new Date(lastCheckedAt).getTime();
+  if (!lastFullScanAt) return { stale: false, message: null };
+  const t = new Date(lastFullScanAt).getTime();
   if (!Number.isFinite(t)) return { stale: false, message: null };
   const hours = (new Date(now).getTime() - t) / 3_600_000;
   if (hours <= SCAN_STALE_HOURS) return { stale: false, message: null };
-  return { stale: true, message: `The nightly territory scan hasn't succeeded since ${formatScanTime(lastCheckedAt)}.` };
+  return { stale: true, message: `The nightly territory scan hasn't succeeded since ${formatScanTime(lastFullScanAt)}.` };
 }
 
 /** "Checked 3,152 of 3,172 catalog tracks". */

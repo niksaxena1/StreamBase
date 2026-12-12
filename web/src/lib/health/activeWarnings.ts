@@ -12,6 +12,7 @@ import type {
   TotalStreamsDecreasedDetailsJson,
 } from "./types";
 import { hasUnverifiedWarningMembers } from "./repairRules";
+import { requireData, requireOk } from "@/lib/supabase/requireData";
 
 // Re-export for backward compatibility
 export { normalizeKey } from "./types";
@@ -40,28 +41,18 @@ async function computeActiveWarnings(
   try {
     svc = supabaseService();
   } catch {
-    // Service role key missing – return empty summary.
-    return {
-      runDate: null,
-      warnings: [],
-      totalCount: 0,
-      criticalCount: 0,
-      warnCount: 0,
-      hasCritical: false,
-      hasWarn: false,
-      infoOnly: false,
-    };
+    throw new Error("Could not load active Health warnings: service database is unavailable");
   }
 
   // 1. Resolve run_date -------------------------------------------------------
   let targetRunDate = runDate ?? null;
   if (!targetRunDate) {
-    const { data: latestRun } = await svc
+    const latestRun = requireData(await svc
       .from("ingestion_runs")
       .select("run_date")
       .order("run_date", { ascending: false })
       .limit(1)
-      .maybeSingle();
+      .maybeSingle(), "latest Health run");
     targetRunDate = (latestRun?.run_date as string) ?? null;
   }
 
@@ -79,12 +70,13 @@ async function computeActiveWarnings(
   }
 
   // 2. Fetch all warnings (raised limit from 200 → 2 000) --------------------
-  const { data: rawWarnings } = await svc
+  const rawWarnings = requireData(await svc
     .from("ingestion_warnings")
     .select("severity,code,playlist_key,message,run_date,details_json")
     .eq("run_date", targetRunDate)
     .order("playlist_key", { ascending: true })
-    .limit(2000);
+    .limit(2000), "ingestion warnings");
+  if (rawWarnings == null) throw new Error("Could not load ingestion warnings: no response data");
 
   const allWarnings: WarningRow[] = (rawWarnings ?? []).map((w: Record<string, unknown>) => ({
     severity: String(w.severity ?? ""),
@@ -460,7 +452,7 @@ export async function recomputeActiveWarningSnapshot(
   if (summary.runDate) {
     try {
       const svc = supabaseService();
-      await svc
+      const result = await svc
         .from("health_active_warning_snapshots")
         .upsert(
           {
@@ -470,8 +462,9 @@ export async function recomputeActiveWarningSnapshot(
           },
           { onConflict: "run_date" },
         );
+      requireOk(result, "save active Health warning snapshot");
     } catch {
-      // Snapshot table missing or write failed – summary is still valid.
+      throw new Error("Could not save active Health warning snapshot");
     }
   }
   return summary;

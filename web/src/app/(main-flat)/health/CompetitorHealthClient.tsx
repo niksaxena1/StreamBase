@@ -102,10 +102,10 @@ export function CompetitorHealthClient({ data }: { data: CompetitorHealthPageDat
                 style={{ color: "var(--sb-text)" }}
                 value={data.selectedLabelKey ?? ""}
                 onChange={(e) =>
-                  router.push(buildHref({ label: e.target.value || null, page: null, enrich_page: null }))
+                  router.push(buildHref({ label: e.target.value || ALL_COMPETITORS_KEY, page: null, enrich_page: null }))
                 }
               >
-                <option value="">All labels</option>
+                <option value={ALL_COMPETITORS_KEY}>All labels</option>
                 {data.labelOptions.map((l) => (
                   <option key={l.label_key} value={l.label_key}>
                     {l.display_name}

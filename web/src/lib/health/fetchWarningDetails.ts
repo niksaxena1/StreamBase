@@ -1,5 +1,6 @@
 import { hydrateSpotifyLookupStatus } from "./spotifyLookupStatus";
 import { supabaseService } from "@/lib/supabase/service";
+import { requireData } from "@/lib/supabase/requireData";
 import { getActiveWarningSummary } from "./activeWarnings";
 import type {
   TrackBase,
@@ -1066,7 +1067,7 @@ export async function fetchDisplayedWarnings(
   const { warnings: activeWarnings } = await getActiveWarningSummary(runDate);
   const excl = await loadExclusions(svc);
   const metaMap = new Map(Object.entries(playlistMeta));
-  const [{ data: rawRows }, overrideCountResult, { data: usageRows }] = await Promise.all([
+  const [rawRowsResult, overrideCountResult, usageResult] = await Promise.all([
     svc
       .from("ingestion_warnings")
       .select("severity,code,playlist_key,message,run_date,details_json")
@@ -1083,6 +1084,10 @@ export async function fetchDisplayedWarnings(
       .select("provider,calls")
       .eq("usage_date", runDate),
   ]);
+
+  const rawRows = requireData(rawRowsResult, "ingestion warnings");
+  const usageRows = requireData(usageResult, "stream lookup usage");
+  if (overrideCountResult.error) throw new Error("Could not load stream override count");
 
   const rawWarnings: WarningRow[] = ((rawRows ?? []) as Array<Record<string, unknown>>).map((w) => ({
     severity: String(w.severity ?? ""),

@@ -1,9 +1,11 @@
-import { logError } from "@/lib/logger";
 import { CACHE_TTL_1H } from "@/lib/constants";
 import { isAllCompetitorsKey } from "@/lib/competitorContext";
 import { addDaysISO, dataDateFromRunDate, runDateFromDataDate } from "@/lib/sotDates";
 import { cachedQuery } from "@/lib/supabase/cache";
 import { supabaseService } from "@/lib/supabase/service";
+import { requireData } from "@/lib/supabase/requireData";
+import { resolveCompetitorHealthLabel } from "./competitorHealthScope";
+import { selectRunForDate } from "../historyResolution";
 
 import { loadCompetitorConfigPlaylists } from "./loadCompetitorConfig";
 import type {
@@ -181,11 +183,21 @@ export async function loadCompetitorHealthPage(args: {
   const warningPage = Math.max(1, args.warningPage ?? 1);
   const unenrichedPage = Math.max(1, args.unenrichedPage ?? 1);
   const warningSeverity = args.warningSeverity ?? "all";
+  const svc = supabaseService();
+  const settings = requireData(await svc
+    .from("user_settings")
+    .select("competitor_label_key")
+    .eq("user_id", args.userId)
+    .maybeSingle(), "competitor Health label preference");
+  const preferredLabel = resolveCompetitorHealthLabel(
+    args.labelParam,
+    typeof settings?.competitor_label_key === "string" ? settings.competitor_label_key : null,
+  );
 
   const cacheKey = [
-    "health-competitor-v2",
+    "health-competitor-v3",
     args.dataDateParam ?? "latest",
-    args.labelParam ?? "all",
+    preferredLabel,
     kpiFilter,
     warningPage,
     warningSeverity,
@@ -195,26 +207,14 @@ export async function loadCompetitorHealthPage(args: {
 
   const cached = await cachedQuery(
     async () => {
-      const svc = supabaseService();
       const comp = svc.schema("competitor");
-
-      const { data: settings } = await svc
-        .from("user_settings")
-        .select("competitor_label_key")
-        .eq("user_id", args.userId)
-        .maybeSingle();
-
-      const preferredLabel =
-        args.labelParam?.trim() ||
-        (typeof settings?.competitor_label_key === "string" ? settings.competitor_label_key.trim() : "") ||
-        null;
 
       const [
         { data: runsRaw, error: runsErr },
-        { data: labelsRaw },
-        { data: playlistsRaw },
-        { count: unenrichedTotal },
-        { count: missingThumbCount },
+        labelsResult,
+        playlistsResult,
+        unenrichedCountResult,
+        missingThumbResult,
       ] = await Promise.all([
         comp
           .from("ingestion_runs")
@@ -230,7 +230,7 @@ export async function loadCompetitorHealthPage(args: {
         comp
           .from("tracks")
           .select("isrc", { count: "exact", head: true })
-          .or("spotify_artist_ids.is.null,spotify_album_image_url.is.null")
+          .or("spotify_artist_ids.is.null,spotify_artist_ids.eq.{},spotify_album_image_url.is.null")
           .is("spotify_not_found_since", null),
         comp
           .from("playlists")
@@ -239,7 +239,12 @@ export async function loadCompetitorHealthPage(args: {
           .is("spotify_playlist_image_url", null),
       ]);
 
-      if (runsErr) return { data: null, error: runsErr };
+      const initialReadError = runsErr || labelsResult.error || playlistsResult.error || unenrichedCountResult.error || missingThumbResult.error;
+      if (initialReadError) return { data: null, error: initialReadError };
+      const unenrichedTotal = unenrichedCountResult.count;
+      const missingThumbCount = missingThumbResult.count;
+      const labelsRaw = labelsResult.data;
+      const playlistsRaw = playlistsResult.data;
 
       const runs = (runsRaw ?? []) as Array<Record<string, unknown>>;
       const latestRunDate = String(runs[0]?.run_date ?? "").slice(0, 10) || null;
@@ -252,7 +257,17 @@ export async function loadCompetitorHealthPage(args: {
       const selectedDataDate = selectedRunDate ? dataDateFromRunDate(selectedRunDate) : null;
       const prevRunDate = selectedRunDate ? addDaysISO(selectedRunDate, -1) : null;
 
-      const selectedRun = runs.find((r) => String(r.run_date).slice(0, 10) === selectedRunDate);
+      let exactRunData: Record<string, unknown> | null = null;
+      if (!runs.some((r) => String(r.run_date).slice(0, 10) === selectedRunDate) && selectedRunDate) {
+        const exactRun = await comp
+          .from("ingestion_runs")
+          .select("id,run_date,status,started_at,finished_at,logs_url")
+          .eq("run_date", selectedRunDate)
+          .maybeSingle();
+        if (exactRun.error) return { data: null, error: exactRun.error };
+        if (exactRun.data) exactRunData = exactRun.data as Record<string, unknown>;
+      }
+      const selectedRun = selectRunForDate(runs, selectedRunDate, exactRunData);
       const selectedRunId = selectedRun?.id != null ? Number(selectedRun.id) : null;
       const runStatus = String(selectedRun?.status ?? "unknown");
 
@@ -339,6 +354,10 @@ export async function loadCompetitorHealthPage(args: {
           p_limit: UNENRICHED_PAGE_SIZE,
         }),
       ]);
+
+      const detailReadError = statsResult.error || exportsResult.error || distinctTracksResult.error ||
+        warningsCountResult.error || warningsRowsResult.error || unenrichedRowsResult.error;
+      if (detailReadError) return { data: null, error: detailReadError };
 
       const stats = (statsResult.data ?? []) as Array<{
         date: string;
@@ -499,24 +518,7 @@ export async function loadCompetitorHealthPage(args: {
       });
 
       const unenrichedCandidates = (unenrichedRowsResult.data ?? []) as Array<Record<string, unknown>>;
-      const notFoundIsrcs = new Set<string>();
-      if (unenrichedCandidates.length > 0) {
-        try {
-          const { data: notFound, error: notFoundError } = await comp.from("tracks")
-            .select("isrc")
-            .in("isrc", unenrichedCandidates.map((track) => String(track.isrc)))
-            .not("spotify_not_found_since", "is", null);
-          if (notFoundError) {
-            logError("Competitor Spotify status lookup failed", notFoundError);
-          } else {
-            for (const track of notFound ?? []) notFoundIsrcs.add(String(track.isrc));
-          }
-        } catch (error) {
-          logError("Competitor Spotify status lookup failed", error);
-        }
-      }
       const unenrichedRows: CompetitorUnenrichedTrack[] = unenrichedCandidates
-        .filter((track) => !notFoundIsrcs.has(String(track.isrc)))
         .map((t) => ({
           isrc: String(t.isrc ?? ""),
           name: String(t.name ?? t.isrc ?? ""),
@@ -539,7 +541,7 @@ export async function loadCompetitorHealthPage(args: {
         missingThumbnailCount: missingThumbCount ?? 0,
       });
 
-      const runOptions = runs
+      const runOptions = [...runs, ...(selectedRun && !runs.includes(selectedRun) ? [selectedRun] : [])]
         .map((r) => {
           const run_date = String(r.run_date ?? "").slice(0, 10);
           if (!/^\d{4}-\d{2}-\d{2}$/.test(run_date)) return null;
@@ -558,7 +560,7 @@ export async function loadCompetitorHealthPage(args: {
           latestRunDate,
           latestDataDate,
           runOptions,
-          selectedLabelKey: labelFilter,
+          selectedLabelKey: preferredLabel,
           labelOptions: labels
             .filter((l) => l.is_active !== false)
             .map((l) => ({ label_key: l.label_key, display_name: l.display_name })),

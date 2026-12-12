@@ -7,6 +7,7 @@ import { cacheTagForKey } from "@/lib/supabase/cache";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { recomputeActiveWarningSnapshot } from "@/lib/health/activeWarnings";
+import { logError } from "@/lib/logger";
 import { parseSpotifyPlaylistInput } from "../playlistConfigUtils";
 import { throwOnPlaylistReorderError } from "./playlistSettingsActionUtils";
 
@@ -118,7 +119,12 @@ export async function updatePlaylist(formData: FormData) {
     .eq("playlist_key", playlistKey);
 
   if (upErr) throw new Error(upErr.message);
-  await recomputeActiveWarningSnapshot();
+  try {
+    await recomputeActiveWarningSnapshot();
+  } catch (error) {
+    // The setting is already saved, so a failed warning refresh is not a failed save.
+    logError("[playlist settings] warning refresh failed after a saved change", error);
+  }
   revalidateTag("health", "max");
   revalidateTag("supabase", "max");
   revalidatePlaylistCaches();

@@ -19,7 +19,7 @@ flowchart LR
   WF -->|ingested| Ingest[(public / competitor ingestion_runs)]
   WF -->|own only: gh workflow run| Fix[RapidAPI Stale Track Fix]
   Fix -->|gh workflow run| Artist[Artist Tools Daily]
-  Tick -->|15:30 UTC deadline, not ingested| Alert[(ops.pipeline_alerts)] --> Mail[Edge Function pipeline-alert<br/>Gmail SMTP 465]
+  Tick -->|17:30 UTC deadline, not ingested| Alert[(ops.pipeline_alerts)] --> Mail[Edge Function pipeline-alert<br/>Gmail SMTP 465]
 ```
 
 ## How a day runs
@@ -28,7 +28,7 @@ flowchart LR
 | --- | --- | --- |
 | Refresh dispatched | 12:00 UTC (16:00 Dubai) | 12:16 UTC (16:16 Dubai) |
 | Sync + export dispatched | 10 min after refresh reports success | same |
-| Deadline alert | 15:30 UTC (19:30 Dubai) | 15:30 UTC |
+| Deadline alert | 17:30 UTC (21:30 Dubai) | 17:30 UTC |
 | GitHub fallback (`stage=full`) | 16:00 UTC cron | 16:30 UTC cron |
 
 The two universes share one SpotOnTrack login, so their starts stay 16 minutes apart.
@@ -177,7 +177,7 @@ These scheduled workflows run independently of the SpotOnTrack completion chains
 
 The own and competitor ingestion watchdog workflows are manual-only; they do not
 run on daily schedules. The Supabase database scheduler checks ingestion status
-and sends the 15:30 UTC deadline email when a successful run is missing. The
+and sends the 17:30 UTC deadline email when a successful run is missing. The
 manual workflows remain available for diagnosis. They normalize list, object,
 empty, malformed, and error responses before reporting ingestion status; unknown
 stale counts are informational.
@@ -207,6 +207,8 @@ or `select ops.dispatch_workflow('<file>.yml', '{"input":"value"}');`.
 ## Daily Spotify territory availability scan
 
 `spotify_market_availability_daily.yml` (own catalog only) records, per track, the Spotify territories (markets) where it is **not** playable. It is dispatched by pg_cron (`streambase-market-availability`, `0 21 * * *`, daily; rescheduled by `20261107090000_reschedule_market_availability_daily.sql` and re-pointed at this file name by `20261108100000_rename_market_availability_workflow_daily.sql`) through `ops.dispatch_workflow`, has its own concurrency group (`spotify-market-availability`) and a 45 minute timeout.
+
+Only a successful whole-catalog scan updates `public.spotify_market_scan_status.completed_at`. Release-day `--new-only` checks and manual subset scans do not refresh the nightly scan health clock.
 
 **Apply `supabase/migrations/20261106233500_add_spotify_market_availability.sql` before the first run.** It creates `public.spotify_track_market_availability` (latest result per ISRC) and `public.spotify_track_market_events` (`lost`/`gained` per market, with `notified_at`), both backend-only with RLS and service-role grants, and schedules the cron job. Candidates reuse `public.spotify_availability_candidates()`. Tracks the takedown watch currently marks unavailable (`public.spotify_track_availability.status = 'unavailable'`) are skipped; their existing rows stay untouched and they are scanned again once the watch sees them back. **Apply `supabase/migrations/20261108100000_rename_market_availability_workflow_daily.sql` in the same deploy as the workflow rename** (the cron job dispatches the file by name), and `20261108110000_add_territory_scan_coverage.sql` for the Health coverage numbers.
 
