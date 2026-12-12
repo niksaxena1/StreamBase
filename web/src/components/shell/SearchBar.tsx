@@ -336,7 +336,7 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
       type: r.type,
       id: r.id,
       name: r.name,
-      subtitle: r.subtitle,
+      subtitle: r.subtitle || r.artistNames?.join(", ") || undefined,
       imageUrl: r.imageUrl,
       trackCount: r.trackCount,
       firstArtistId: r.firstArtistId ?? null,
@@ -578,7 +578,7 @@ export function SearchBar({ datasetMode = "own" }: { datasetMode?: DatasetMode }
                           <div className="min-w-0 flex-1">
                             <div className="truncate font-medium">{r.name}</div>
                             <div className="truncate text-xs opacity-60">
-                              {r.type === "artist" ? "Artist" : r.type === "playlist" ? "Playlist" : "Track"}
+                              {r.type === "artist" ? "Artist" : r.type === "playlist" ? "Playlist" : r.subtitle || "Track"}
                             </div>
                           </div>
                         </button>
