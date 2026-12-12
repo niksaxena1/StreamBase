@@ -61,6 +61,11 @@ Review Supabase Security Advisor and Data API exposure/grants before broad
 schema changes. Keep competitor analytics in `competitor`, with separate jobs;
 own-catalog analytics stay in `public`.
 
+`anon` gets nothing by default since `20261212183525`. Postgres still lets
+`PUBLIC` execute every new function, so a migration that creates or recreates one
+must `revoke all on function ... from public, anon` and then grant execute to
+`service_role` (plus `authenticated` when a signed-in session calls it).
+
 ## Historical rollout order and fresh databases
 
 The 180 SQL files were moved from the former loose directory without SQL
