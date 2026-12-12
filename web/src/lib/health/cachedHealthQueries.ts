@@ -3,6 +3,7 @@ import { cachedQuery } from "@/lib/supabase/cache";
 
 import { fetchDisplayedWarnings, fetchMissingCatalogTracks, type WarningAuditView } from "./fetchWarningDetails";
 import type { DisplayedWarning, MissingCatalogTrack, PlaylistMeta } from "./types";
+import { healthWarningsCacheTag } from "./repairRules";
 
 export async function cachedDisplayedWarnings(
   runDate: string,
@@ -17,6 +18,7 @@ export async function cachedDisplayedWarnings(
     },
     `health-warnings-${runDate}-${view}-${page}`,
     CACHE_TTL_1H,
+    [healthWarningsCacheTag(runDate)],
   );
 }
 

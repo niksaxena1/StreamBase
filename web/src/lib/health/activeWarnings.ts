@@ -11,6 +11,7 @@ import type {
   PrevNonzeroDetailsJson,
   TotalStreamsDecreasedDetailsJson,
 } from "./types";
+import { hasUnverifiedWarningMembers } from "./repairRules";
 
 // Re-export for backward compatibility
 export { normalizeKey } from "./types";
@@ -369,6 +370,7 @@ async function computeActiveWarnings(
     if (w.code === "catalog_missing_stream_snapshots" && overriddenIsrcs.size > 0) {
       const details = w.details_json as CatalogMissingSnapshotsDetailsJson | null;
       const affected = details?.missing_isrcs_sample;
+      if (Array.isArray(affected) && hasUnverifiedWarningMembers(details, affected, "missing_stream_snapshots_count")) return true;
       if (Array.isArray(affected) && affected.length > 0) {
         const remaining = affected.filter(
           (isrc) => !overriddenIsrcs.has(normalizeIsrc(isrc)),

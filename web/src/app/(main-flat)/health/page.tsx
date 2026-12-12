@@ -85,7 +85,7 @@ export default async function HealthPage({ searchParams }: HealthPageProps) {
             ? `Recent ingestion runs and anomaly warnings. Last ingested: ${formatDateISO(dataDateFromRunDate(shell.latestRunDate))}`
             : "Recent ingestion runs and anomaly warnings."
         }
-        actions={<RefreshButton />}
+        actions={<RefreshButton runDate={shell.selectedRunDate ?? undefined} />}
       />
 
       {(shell.runsError || shell.exportsError) && (

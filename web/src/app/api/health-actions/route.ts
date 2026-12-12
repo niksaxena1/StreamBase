@@ -1,8 +1,12 @@
 import { NextRequest } from "next/server";
+import { revalidateTag } from "next/cache";
 
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { apiJsonErr, apiJsonOk, readJsonBodyOptional, requireAdmin } from "@/lib/api/server";
+import { recomputeTotalsFrom, saveStreamOverrides } from "@/lib/overrides/saveStreamOverrides";
+import { healthWarningsCacheTag, isTodayUtc, filterActionableIsrcs } from "@/lib/health/repairRules";
+import { recomputeActiveWarningSnapshot } from "@/lib/health/activeWarnings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +19,18 @@ export async function POST(request: NextRequest) {
 
   const body = await readJsonBodyOptional(request);
   const action = String(body.action ?? "");
+
+  if (action === "retry_recompute") {
+    const date = String(body.date ?? "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return apiJsonErr("Invalid date (YYYY-MM-DD)", 400);
+    const recomputeError = await recomputeTotalsFrom(supabaseService(), date);
+    if (!recomputeError) {
+      await recomputeActiveWarningSnapshot(date);
+      revalidateTag("health");
+      revalidateTag(healthWarningsCacheTag(date), "max");
+    }
+    return apiJsonOk({ ok: true as const, action, date, recomputeError });
+  }
 
   if (action === "exclude_stale") {
     const isrc = String(body.isrc ?? "").trim().toUpperCase();
@@ -71,33 +87,24 @@ export async function POST(request: NextRequest) {
 
     const svc = supabaseService();
 
-    const { data: track } = await svc.from("tracks").select("isrc").eq("isrc", isrc).maybeSingle();
+    const { data: track, error: trackError } = await svc.from("tracks").select("isrc").eq("isrc", isrc).maybeSingle();
+    if (trackError) return apiJsonErr("Could not verify the track", 503);
     if (!track) {
       return apiJsonErr(`Track ${isrc} not found`, 404);
     }
 
-    const { error: upsertErr } = await svc
-      .from("track_daily_stream_overrides")
-      .upsert(
-        [
-          {
-            date,
-            isrc,
-            streams_cumulative_override: streamsCumulative,
-            note,
-            created_by: user.id,
-          },
-        ],
-        { onConflict: "date,isrc" },
-      );
-
-    if (upsertErr) {
-      return apiJsonErr(upsertErr.message, 500);
-    }
-
-    await svc.rpc("spotibase_recompute_playlist_daily_stats_cascade", {
-      p_start_date: date,
-    });
+    const saved = await saveStreamOverrides(svc, date, [
+      {
+        date,
+        isrc,
+        streams_cumulative_override: streamsCumulative,
+        note,
+        created_by: user.id,
+      },
+    ], { recompute: true, keepExisting: true });
+    await recomputeActiveWarningSnapshot(date);
+    revalidateTag("health");
+    revalidateTag(healthWarningsCacheTag(date), "max");
 
     return apiJsonOk({
       ok: true as const,
@@ -105,6 +112,8 @@ export async function POST(request: NextRequest) {
       isrc,
       date,
       streams_cumulative: streamsCumulative,
+      kept: saved.keptIsrcs.includes(isrc),
+      recomputeError: saved.recomputeError,
     });
   }
 
@@ -113,6 +122,7 @@ export async function POST(request: NextRequest) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return apiJsonErr("Invalid date (YYYY-MM-DD)", 400);
     }
+    if (!isTodayUtc(date)) return apiJsonErr("Provider counts can only be applied to today's UTC snapshot", 400);
 
     const rawOverrides = body.overrides;
     if (!Array.isArray(rawOverrides) || rawOverrides.length === 0) {
@@ -153,6 +163,27 @@ export async function POST(request: NextRequest) {
 
     const svc = supabaseService();
 
+    const context = body.context === "missing_snapshot" || body.context === "prev_nonzero" ? body.context : "stale";
+    const warningCode = context === "missing_snapshot" ? "catalog_missing_stream_snapshots"
+      : context === "prev_nonzero" ? "catalog_streams_missing_prev_nonzero" : "individual_tracks_stale";
+    const { data: warningRows, error: warningError } = await svc.from("ingestion_warnings")
+      .select("details_json").eq("run_date", date).eq("code", warningCode);
+    if (warningError) return apiJsonErr("Could not verify the current warning tracks", 503);
+    const warningIsrcs = new Set<string>();
+    for (const row of (warningRows ?? []) as Array<{ details_json?: Record<string, unknown> | null }>) {
+      const details = row.details_json ?? {};
+      const candidates = context === "missing_snapshot" ? details.missing_isrcs_sample
+        : context === "prev_nonzero" ? details.affected_isrcs_with_prev_sample : details.affected_tracks;
+      if (Array.isArray(candidates)) for (const item of candidates) {
+        const rawIsrc = typeof item === "string" ? item : (item as { isrc?: unknown })?.isrc;
+        if (typeof rawIsrc === "string") warningIsrcs.add(rawIsrc.trim().toUpperCase());
+      }
+    }
+    const requestedIsrcs = validated.map((item) => item.isrc);
+    if (filterActionableIsrcs([...warningIsrcs].map((isrc) => ({ isrc })), requestedIsrcs).length !== requestedIsrcs.length) {
+      return apiJsonErr("One or more tracks are no longer in this warning", 409);
+    }
+
     const rows = validated.map((v) => ({
       date,
       isrc: v.isrc,
@@ -163,15 +194,10 @@ export async function POST(request: NextRequest) {
       created_by: user.id,
     }));
 
-    const { error: upsertErr } = await svc.from("track_daily_stream_overrides").upsert(rows, { onConflict: "date,isrc" });
-
-    if (upsertErr) {
-      return apiJsonErr(upsertErr.message, 500);
-    }
-
-    await svc.rpc("spotibase_recompute_playlist_daily_stats_cascade", {
-      p_start_date: date,
-    });
+    const saved = await saveStreamOverrides(svc, date, rows, { recompute: true, keepExisting: true });
+    await recomputeActiveWarningSnapshot(date);
+    revalidateTag("health");
+    revalidateTag(healthWarningsCacheTag(date), "max");
 
     return apiJsonOk({
       ok: true as const,
@@ -179,6 +205,8 @@ export async function POST(request: NextRequest) {
       date,
       count: validated.length,
       isrcs: validated.map((v) => v.isrc),
+      keptIsrcs: saved.keptIsrcs,
+      recomputeError: saved.recomputeError,
     });
   }
 

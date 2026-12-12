@@ -20,6 +20,7 @@ import {
 } from "@/lib/rapidapi";
 import { apiJsonErr, apiJsonOk, readJsonBodyOptional, requireAdmin } from "@/lib/api/server";
 import { fetchPagesUpTo } from "@/lib/library/paging";
+import { isTodayUtc, parseProviderCount } from "@/lib/health/repairRules";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,8 +72,13 @@ export async function GET(request: NextRequest) {
   const quota = await loadQuotaState();
   const lookupDate = request.nextUrl.searchParams.get("date") ?? todayKey();
   const context = normalizeLookupContext(request.nextUrl.searchParams.get("context"));
-  const results = await loadSavedLookupResults(lookupDate, context);
-  return apiJsonOk({ quota, results });
+  if (!isTodayUtc(lookupDate)) return apiJsonOk({ quota, results: [], unavailable: "Stream lookups are only available for today's UTC snapshot." });
+  try {
+    const { results, overriddenIsrcs } = await loadSavedLookupResults(lookupDate, context);
+    return apiJsonOk({ quota, results, overriddenIsrcs });
+  } catch {
+    return apiJsonErr("Could not load saved stream lookups", 503);
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -106,6 +112,7 @@ export async function POST(request: NextRequest) {
       503,
     );
   }
+  const today = todayKey();
 
   let isrcs: string[];
   let staleStreams: Record<string, number>;
@@ -150,6 +157,7 @@ export async function POST(request: NextRequest) {
     allowMusicMetricsOverage = body.allowMusicMetricsOverage === true;
     preferredProvider = normalizeProvider(body.preferredProvider);
     context = normalizeLookupContext(body.context);
+    if (!isTodayUtc(today)) throw new Error("Stream lookups are only available for today's UTC snapshot.");
   } catch (e) {
     return apiJsonErr(e instanceof Error ? e.message : "Invalid request body", 400);
   }
@@ -220,8 +228,7 @@ export async function POST(request: NextRequest) {
 async function loadSavedLookupResults(
   lookupDate: string,
   context: LookupContext,
-): Promise<StaleLookupResult[]> {
-  try {
+): Promise<{ results: StaleLookupResult[]; overriddenIsrcs: string[] }> {
     const svc = supabaseService();
     const overrideRows = await fetchPagesUpTo(5000, (from, to) => svc
       .from("track_daily_stream_overrides")
@@ -241,7 +248,7 @@ async function loadSavedLookupResults(
       .eq("context", context);
     if (error) throw error;
 
-    return ((data ?? []) as Array<{
+    return { overriddenIsrcs: [...overriddenIsrcs], results: ((data ?? []) as Array<{
       isrc?: string;
       provider?: StreamLookupProvider;
       streams?: number | null;
@@ -257,10 +264,7 @@ async function loadSavedLookupResults(
         provider: row.provider,
         providerLabel: row.provider ? STREAM_LOOKUP_PROVIDER_LABELS[row.provider] : undefined,
         error: row.error ?? undefined,
-      }));
-  } catch {
-    return [];
-  }
+      })) };
 }
 
 async function saveLookupResult(
@@ -669,12 +673,10 @@ async function lookupBeatAnalytics(
     },
     signal: AbortSignal.timeout(30000),
   });
-  const payload = (await res.json().catch(() => ({}))) as {
-    streamCount?: number;
-  };
-  const streams = Number(payload.streamCount);
+  const payload = (await res.json().catch(() => ({}))) as { streamCount?: unknown };
+  const streams = parseProviderCount(payload.streamCount);
   return {
-    streams: res.ok && Number.isFinite(streams) ? streams : null,
+    streams: res.ok ? streams : null,
     provider: "beat_analytics",
     error: res.ok ? "No stream count from Beat Analytics" : "Beat Analytics request failed",
   };
