@@ -42,7 +42,7 @@ class RapidApiStaleFixWorkflowTests(unittest.TestCase):
                     capture_output=True,
                     text=True,
                 )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        contents = output.read_text(encoding="utf-8")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            contents = output.read_text(encoding="utf-8")
         self.assertIn("should_notify=true", contents)
         self.assertIn("subject=[StreamBase] Auto-fix mock email preview", contents)
