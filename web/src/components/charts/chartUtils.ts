@@ -286,7 +286,7 @@ export function createAxisTickFormatter(ticks: readonly number[], scale = 1): (v
   // Narrow domains (e.g. cumulative totals 1.381B–1.389B) need extra decimals or every tick reads the same.
   const finite = ticks.filter(Number.isFinite);
   const span = finite.length > 1 ? (Math.max(...finite) - Math.min(...finite)) * scale / Number(divisor) : 0;
-  const spanDecimals = span > 0 ? Math.min(3, Math.max(0, Math.ceil(-Math.log10(span / 4)))) : 0;
+  const spanDecimals = span > 0 ? Math.min(8, Math.max(0, Math.ceil(-Math.log10(span / 4)))) : 0;
   return (value) => {
     if (!Number.isFinite(value)) return "";
     const scaled = value * scale / Number(divisor);

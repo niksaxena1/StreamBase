@@ -54,17 +54,22 @@ export async function GET(req: NextRequest) {
     playlistsByLabel.set(playlist.label_key, rows);
   }
 
-  const intel = await loadCompetitorsIntel({
-    svc,
-    latestRunDate: runDate,
-    latestDataDate,
-    weekAgoDataDate,
-    playlistKeys,
-    playlistsByLabel,
-    churnWindow,
-    rollbackSuffix,
-    scope,
-  });
+  let intel: Awaited<ReturnType<typeof loadCompetitorsIntel>>;
+  try {
+    intel = await loadCompetitorsIntel({
+      svc,
+      latestRunDate: runDate,
+      latestDataDate,
+      weekAgoDataDate,
+      playlistKeys,
+      playlistsByLabel,
+      churnWindow,
+      rollbackSuffix,
+      scope,
+    });
+  } catch (error) {
+    return apiJsonErr(error instanceof Error ? error.message : String(error), 500);
+  }
 
   if (scope === "churn") {
     return apiJsonOk({ churn: intel.churn });

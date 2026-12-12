@@ -69,4 +69,21 @@ describe("atomic competitor onboarding regressions", () => {
     expect(mocks.transaction.mock.calls[0]).toEqual(mocks.transaction.mock.calls[1]);
     expect(mocks.from).not.toHaveBeenCalled();
   });
+
+  it("returns a conflict when the database rejects an inactive playlist retry", async () => {
+    mocks.transaction.mockResolvedValueOnce({
+      data: null,
+      error: {
+        code: "23505",
+        details: "playlist.playlist_key",
+        message: "Playlist is inactive; reactivate it before onboarding again",
+      },
+    });
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      fields: { "playlist.playlist_key": "Playlist is inactive; reactivate it before onboarding again" },
+    });
+  });
 });

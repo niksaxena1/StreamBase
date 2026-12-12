@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";
 import { Alert } from "@/components/ui/Alert";
-import { normalizeAccentHex, slugifyKey } from "@/lib/competitors/onboardingParsers";
+import { addCompetitorLabelOption, normalizeAccentHex, slugifyKey } from "@/lib/competitors/onboardingParsers";
 
 type LabelOption = { value: string; label: string };
 type FieldErrors = Record<string, string>;
@@ -130,6 +130,9 @@ export function AddCompetitorButton() {
         return;
       }
       setCreated(json.data as Created);
+      if (body.label.mode === "new") {
+        setLabels((current) => addCompetitorLabelOption(current, derivedLabelKey, form.labelName.trim()));
+      }
       router.refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));

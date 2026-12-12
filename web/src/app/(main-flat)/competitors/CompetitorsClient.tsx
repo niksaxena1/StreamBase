@@ -57,6 +57,7 @@ import {
 import { isOwnCatalogLabelKey } from "@/lib/competitors/ownCatalog";
 
 import { labelColor } from "./competitorsUtils";
+import { competitorLabelRollback } from "./competitorLabelRollback";
 import { bucketLabelSeriesWeekly, smoothLabelSeriesMa7 } from "./competitorMa7";
 
 const CollectorComparisonChart = dynamic(
@@ -509,18 +510,17 @@ export function CompetitorsClient(props: {
           body: JSON.stringify({ competitor_label_key: labelKey }),
         });
         if (!res.ok) {
-          setActiveLabelKey(props.selectedCompetitorLabelKey);
-          dispatchCompetitorLabelChange({
-            labelKey: props.selectedCompetitorLabelKey,
-            accentHex:
-              labels.find((l) => l.label_key === props.selectedCompetitorLabelKey)?.accent_hex ?? null,
-          });
+          const rollback = competitorLabelRollback(props.selectedCompetitorLabelKey, labels);
+          setActiveLabelKey(rollback.labelKey);
+          dispatchCompetitorLabelChange(rollback);
         } else {
           broadcastUniverseChange();
           router.refresh();
         }
       } catch {
-        setActiveLabelKey(props.selectedCompetitorLabelKey);
+        const rollback = competitorLabelRollback(props.selectedCompetitorLabelKey, labels);
+        setActiveLabelKey(rollback.labelKey);
+        dispatchCompetitorLabelChange(rollback);
       } finally {
         selectLabelInFlight.current = false;
       }

@@ -104,6 +104,7 @@ export function CompetitorsIntelSections(props: {
   const [initialLoading, setInitialLoading] = useState(false);
   const [churnLoading, setChurnLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [churnRetryKey, setChurnRetryKey] = useState(0);
   const [intel, setIntel] = useState<CompetitorsIntelPayload | null>(null);
   const initialLoaded = useRef(false);
   const lastChurnWindow = useRef<7 | 30 | null>(null);
@@ -177,6 +178,7 @@ export function CompetitorsIntelSections(props: {
 
     let cancelled = false;
     setChurnLoading(true);
+    setError(null);
 
     void (async () => {
       try {
@@ -217,7 +219,7 @@ export function CompetitorsIntelSections(props: {
     return () => {
       cancelled = true;
     };
-  }, [churnWindow, props.latestDataDate, props.latestRunDate, shouldLoad, weekAgoDataDate]);
+  }, [churnWindow, churnRetryKey, props.latestDataDate, props.latestRunDate, shouldLoad, weekAgoDataDate]);
 
   const filteredGainers = useMemo(
     () => filterMovers(intel?.gainers ?? [], moverFilter, props.selectedCompetitorLabelKey),
@@ -264,7 +266,8 @@ export function CompetitorsIntelSections(props: {
   if (error && !intel) {
     return (
       <div ref={rootRef} className="sb-card p-4 text-sm" style={{ color: "var(--sb-muted)" }}>
-        Could not load competitive intel: {error}
+        <div>Could not load competitive intel: {error}</div>
+        <button type="button" className="mt-2 underline" onClick={() => void loadFullIntel()}>Retry</button>
       </div>
     );
   }
@@ -367,7 +370,7 @@ export function CompetitorsIntelSections(props: {
         </div>
       ) : null}
 
-      {showMovement && (churnRows.length > 0 || churnLoading) ? (
+      {showMovement && (churnRows.length > 0 || churnLoading || error) ? (
         <div className="sb-card p-4 space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
@@ -431,6 +434,21 @@ export function CompetitorsIntelSections(props: {
               })}
             </GlassTable>
           )}
+        </div>
+      ) : null}
+
+      {showMovement && error && intel ? (
+        <div className="sb-card flex items-center justify-between gap-3 p-3 text-xs" role="alert">
+          <span>Could not update catalog churn: {error}. Showing the last saved result.</span>
+          <button
+            type="button"
+            className="shrink-0 underline"
+            onClick={() => {
+              setError(null);
+              setChurnLoading(true);
+              setChurnRetryKey((value) => value + 1);
+            }}
+          >Retry</button>
         </div>
       ) : null}
 

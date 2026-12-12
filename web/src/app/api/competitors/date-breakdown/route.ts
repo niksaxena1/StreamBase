@@ -6,6 +6,7 @@ import { apiJsonErr, apiJsonOk, readJsonBodyOptional, requireAdmin } from "@/lib
 import { prior7DayAverageDaily } from "@/lib/dateBreakdownStats";
 import { addDaysISO, dataDateFromRunDate, runDateFromDataDate } from "@/lib/sotDates";
 import { isMissingPostgresFunctionError } from "@/lib/supabase/rpcErrors";
+import { rosterCounterAtDate, rosterCounterKey } from "./rosterCounter";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -246,12 +247,12 @@ export async function POST(req: NextRequest) {
       const chunk = isrcList.slice(i, i + 200);
       const { data: streamsRaw, error: streamsError } = await comp
         .from("track_daily_streams_all")
-        .select("isrc,streams_cumulative")
-        .eq("date", runDate)
+        .select("date,isrc,streams_cumulative")
+        .in("date", [runDate, prevRunDate])
         .in("isrc", chunk);
       if (streamsError) return apiJsonErr(streamsError.message, 500);
       for (const s of streamsRaw ?? []) {
-        cumulativeByIsrc.set(String(s.isrc), Number(s.streams_cumulative ?? 0));
+        cumulativeByIsrc.set(rosterCounterKey(String(s.date), String(s.isrc)), Number(s.streams_cumulative ?? 0));
       }
     }
   }
@@ -301,7 +302,7 @@ export async function POST(req: NextRequest) {
       for (const isrc of todayIsrcs) {
         if (yesterdayIsrcs.has(isrc)) continue;
         const meta = trackMeta.get(isrc);
-        const cumulative = cumulativeByIsrc.get(isrc) ?? 0;
+        const cumulative = rosterCounterAtDate(cumulativeByIsrc, runDate, isrc);
         rosterAdditions.push({
           isrc,
           name: meta?.name ?? isrc,
@@ -318,7 +319,7 @@ export async function POST(req: NextRequest) {
       for (const isrc of yesterdayIsrcs) {
         if (todayIsrcs.has(isrc)) continue;
         const meta = trackMeta.get(isrc);
-        const cumulative = cumulativeByIsrc.get(isrc) ?? 0;
+        const cumulative = rosterCounterAtDate(cumulativeByIsrc, prevRunDate, isrc);
         rosterRemovals.push({
           isrc,
           name: meta?.name ?? isrc,
