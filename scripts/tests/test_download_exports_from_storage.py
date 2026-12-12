@@ -49,3 +49,26 @@ class DownloadExportsTests(unittest.TestCase):
             }), patch("scripts.download_exports_from_storage.requests.get", return_value=Mock(status_code=404)):
                 main()
             self.assertEqual(output.read_text(), "restored=0\n")
+
+
+    def test_strict_restore_distinguishes_missing_objects_from_failed_reads(self):
+        for status in (404, 503):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as td:
+                output = Path(td) / "output"
+                ok = Mock(status_code=200, content=b"isrc,name\nA,Track\n")
+                missing_or_error = Mock(status_code=status)
+                if status == 503:
+                    missing_or_error.raise_for_status.side_effect = requests.HTTPError("unavailable")
+                argv = ["download", "--date", "2026-11-26", "--exports-dir", td,
+                        "--playlist-keys", "good,other", "--github-output", str(output),
+                        "--authenticated", "--strict"]
+                with patch("sys.argv", argv), patch.dict(os.environ, {
+                    "SUPABASE_URL": "https://example.invalid", "SUPABASE_SERVICE_ROLE_KEY": "test-key",
+                }), patch("scripts.download_exports_from_storage.requests.get", side_effect=[ok, missing_or_error]):
+                    if status == 404:
+                        main()
+                        self.assertEqual(output.read_text(), "restored=1\n")
+                    else:
+                        with self.assertRaisesRegex(SystemExit, "could not verify"):
+                            main()
+                        self.assertFalse(output.exists())

@@ -83,6 +83,28 @@ class ReuseExportTests(unittest.TestCase):
                     self.run_exports(td)
                 self.assertEqual(calls, ["bad", "bad"])
 
+    def test_mid_export_logout_reauthenticates_and_retries_same_dashboard(self):
+        with tempfile.TemporaryDirectory() as td:
+            attempts = []
+
+            def download(page, playlist, path):
+                attempts.append(playlist.key)
+                if len(attempts) == 1:
+                    return False, "logged_out"
+                path.write_text("isrc,name\nA,Track\n", encoding="utf-8")
+                return True, "downloaded"
+
+            with patch("scripts.sot_export_dashboards.sync_playwright") as browser, patch(
+                "scripts.sot_export_dashboards.is_logged_out", return_value=False
+            ), patch("scripts.sot_export_dashboards.download_one", side_effect=download), patch(
+                "scripts.sot_export_dashboards.ensure_logged_in", return_value=True
+            ) as login, patch("scripts.sot_export_dashboards.time.sleep"):
+                self.run_exports(td, skip_existing=False)
+            page = browser.return_value.__enter__.return_value.chromium.launch.return_value.new_context.return_value.new_page.return_value
+            self.assertEqual(attempts, ["good", "good", "bad"])
+            login.assert_called_once()
+            page.reload.assert_not_called()
+
     def test_default_downloads_every_playlist_even_when_files_exist(self):
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "2026/11/26"
@@ -96,6 +118,34 @@ class ReuseExportTests(unittest.TestCase):
             ):
                 self.run_exports(td, skip_existing=False)
             self.assertEqual([call.args[1].key for call in download.call_args_list], ["good", "bad"])
+
+
+class DatedExportTests(unittest.TestCase):
+    def test_historical_validation_reads_only_requested_date_without_browser(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            config = root / "config.csv"
+            config.write_text(
+                "playlist_key,display_name,dashboard_url,is_catalog,min_rows,allow_empty\n"
+                "a,A,https://example.com/a,false,1,false\n"
+                "b,B,https://example.com/b,false,,true\n", encoding="utf-8",
+            )
+            saved = root / "2026/11/25"
+            saved.mkdir(parents=True)
+            (saved / "a.csv").write_text("isrc,name\nA,Track\n", encoding="utf-8")
+            allowed_empty = saved / "b.csv"
+            allowed_empty.write_text("isrc,name\n", encoding="utf-8")
+            argv = ["export", "--config", str(config), "--out-dir", td,
+                    "--run-date", "2026-11-25", "--validate-existing"]
+            with patch("sys.argv", argv), patch(
+                "scripts.sot_export_dashboards.utc_date_parts", return_value=("2026", "11", "26")
+            ), patch("scripts.sot_export_dashboards.sync_playwright") as browser:
+                main()
+                allowed_empty.write_bytes(b"")
+                with self.assertRaisesRegex(SystemExit, "Invalid saved exports: b"):
+                    main()
+            browser.assert_not_called()
+            self.assertFalse((root / "2026/11/26").exists())
 
 
 class TargetedExportTests(unittest.TestCase):

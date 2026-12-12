@@ -59,6 +59,7 @@ jobs:
       stage: ${{ steps.resolve.outputs.stage }}
       run_date: ${{ steps.resolve.outputs.run_date }}
       skip: ${{ steps.precheck.outputs.skip }}
+      historical: ${{ steps.resolve.outputs.historical }}
     steps:
       - uses: actions/checkout@v7
 
@@ -81,8 +82,28 @@ jobs:
             echo "::error::run_date must be a valid YYYY-MM-DD date."
             exit 1
           fi
+          TODAY=$(date -u +%F)
+          HISTORICAL="false"
+          if [[ "$RUN_DATE" > "$TODAY" ]]; then
+            echo "::error::Run date is in the future."
+            exit 1
+          elif [[ "$RUN_DATE" < "$TODAY" ]]; then
+            if [ "$STAGE" = "refresh" ]; then
+              echo "::error::Historical runs require an export stage."
+              exit 1
+            fi
+            HISTORICAL="true"
+          fi
+          echo "historical=$HISTORICAL" >> "$GITHUB_OUTPUT"
           echo "stage=$STAGE" >> "$GITHUB_OUTPUT"
           echo "run_date=$RUN_DATE" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install precheck dependency
+        run: python -m pip install requests==2.32.3
 
       - name: "Pre-check: skip if already ingested"
         id: precheck
@@ -93,27 +114,25 @@ jobs:
           FORCE: ${{ inputs.force_reingest }}
           EVENT_NAME: ${{ github.event_name }}
           DRY_RUN: ${{ inputs.dry_run }}
+          HISTORICAL: ${{ steps.resolve.outputs.historical }}
         run: |
           SKIP="false"
-          if [ "$FORCE" = "true" ]; then
-            echo "Force re-ingest enabled. Skipping idempotency pre-check for $RUN_DATE."
-          elif [ "$EVENT_NAME" = "schedule" ] && [ "$(date -u +%-H)" -lt 16 ]; then
+          if [ "$FORCE" != "true" ] && [ "$EVENT_NAME" = "schedule" ] && [ "$(date -u +%-H)" -lt 16 ]; then
             # GitHub never fires a cron early, so a fallback run starting before 16:00 UTC is
             # yesterday's run delayed past midnight. Running it would ingest the new day hours
             # early (a short day, then a long one). Skip without recording a stage so the
             # database scheduler still runs today at the normal time.
             echo "::notice::Late fallback schedule (started $(date -u +%H:%M) UTC, due 16:00 UTC the day before). Skipping."
             SKIP="true"
-          elif [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            echo "Supabase secrets not set; cannot pre-check. Proceeding."
           else
-            URL="$SUPABASE_URL/rest/v1/ingestion_runs?select=status&run_date=eq.$RUN_DATE&status=eq.success&limit=1"
-            HIT=$(curl -sS -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" "$URL" || true)
-            if echo "$HIT" | grep -q "\"status\":\"success\""; then
+            ARGS=()
+            if [ "$FORCE" = "true" ]; then ARGS+=(--force); fi
+            HIT=$(python scripts/sot_ingestion_precheck.py --run-date "$RUN_DATE" "${ARGS[@]}")
+            if [ "$HIT" = "true" ]; then
               echo "Already ingested for $RUN_DATE. Skipping."
               SKIP="true"
               # Previews must never advance the database scheduler, even on a skip.
-              if [ "$DRY_RUN" != "true" ]; then
+              if [ "$DRY_RUN" != "true" ] && [ "$HISTORICAL" != "true" ]; then
                 bash scripts/pipeline_record_stage.sh own "$RUN_DATE" sync_export skipped "Already ingested"
                 if [ "$STAGE" = "full" ] || [ "$STAGE" = "refresh" ]; then
                   bash scripts/pipeline_record_stage.sh own "$RUN_DATE" refresh skipped "Already ingested"
@@ -137,7 +156,7 @@ jobs:
 
   refresh:
     needs: precheck
-    if: needs.precheck.outputs.skip != 'true' && (needs.precheck.outputs.stage == 'full' || needs.precheck.outputs.stage == 'refresh')
+    if: needs.precheck.outputs.skip != 'true' && needs.precheck.outputs.historical != 'true' && (needs.precheck.outputs.stage == 'full' || needs.precheck.outputs.stage == 'refresh')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -198,28 +217,49 @@ jobs:
       always() && !cancelled() && needs.precheck.result == 'success' &&
       needs.precheck.outputs.skip != 'true' &&
       (needs.precheck.outputs.stage == 'full' || needs.precheck.outputs.stage == 'sync_export') &&
-      (needs.refresh.result == 'success' || (needs.precheck.outputs.stage == 'sync_export' && needs.refresh.result == 'skipped'))
+      (needs.refresh.result == 'success' || (needs.refresh.result == 'skipped' &&
+        (needs.precheck.outputs.stage == 'sync_export' || needs.precheck.outputs.historical == 'true')))
     runs-on: ubuntu-latest
     timeout-minutes: 130
     env:
       RUN_DATE: ${{ needs.precheck.outputs.run_date }}
     steps:
       - name: Wait for SpotOnTrack to process playlist refresh
-        if: needs.precheck.outputs.stage == 'full'
+        if: needs.precheck.outputs.stage == 'full' && needs.precheck.outputs.historical != 'true'
         run: sleep 600
 
       - uses: actions/checkout@v7
 
       - name: Record sync/export started
-        if: inputs.dry_run != true
+        if: inputs.dry_run != true && needs.precheck.outputs.historical != 'true'
         run: bash scripts/pipeline_record_stage.sh own "$RUN_DATE" sync_export started
 
+      - uses: actions/setup-python@v7
+        if: needs.precheck.outputs.historical == 'true' && inputs.dry_run != true
+        with:
+          python-version: "3.12"
+
+      - name: Restore and validate historical exports
+        id: historical_exports
+        if: needs.precheck.outputs.historical == 'true' && inputs.dry_run != true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET }}
+          SUPABASE_STORAGE_PREFIX: ${{ secrets.SUPABASE_STORAGE_PREFIX }}
+        run: |
+          python -m pip install -r requirements.txt
+          python scripts/download_exports_from_storage.py --date "$RUN_DATE" --authenticated --require-complete
+          python scripts/sot_export_dashboards.py --config config/playlists.csv --run-date "$RUN_DATE" --validate-existing
+
       - uses: ./.github/actions/sot-setup
+        if: needs.precheck.outputs.historical != 'true'
         timeout-minutes: 12
         with:
           storage_state_b64: ${{ secrets.SOT_STORAGE_STATE_B64 }}
 
       - name: Restore dashboard sync state
+        if: needs.precheck.outputs.historical != 'true'
         uses: actions/cache/restore@v6
         with:
           path: .sync-state/own.json
@@ -229,8 +269,7 @@ jobs:
       - name: Restore today's exports from earlier attempts
         id: restore_exports
         # Not with skip_playlists: a restored file for a skipped playlist would still be ingested.
-        if: inputs.force_reingest != true && inputs.dry_run != true && inputs.skip_playlists == ''
-        continue-on-error: true
+        if: inputs.force_reingest != true && inputs.dry_run != true && inputs.skip_playlists == '' && needs.precheck.outputs.historical != 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -238,7 +277,6 @@ jobs:
           SUPABASE_STORAGE_PREFIX: ${{ secrets.SUPABASE_STORAGE_PREFIX }}
         run: |
           echo "restored=0" >> "$GITHUB_OUTPUT"
-          # The exporter always writes UTC today, even for a historical run_date.
           if [ "$RUN_DATE" != "$(date -u +%F)" ]; then
             echo "Skipping restore: run date is not UTC today."
             exit 0
@@ -247,11 +285,15 @@ jobs:
             echo "Supabase secrets not set; continuing with a full sync/export."
             exit 0
           fi
-          python scripts/download_exports_from_storage.py --date "$RUN_DATE" --exports-dir exports --authenticated --github-output "$GITHUB_OUTPUT" || echo "Restore unavailable; continuing with a full sync/export."
+          DAY_DIR="exports/${RUN_DATE//-//}"
+          if ! python scripts/download_exports_from_storage.py --date "$RUN_DATE" --exports-dir exports --authenticated --strict --github-output "$GITHUB_OUTPUT"; then
+            echo "Restore could not verify all objects; discarding restored CSVs and running a full sync/export."
+            rm -rf "$DAY_DIR"
+            exit 0
+          fi
           # Reuse only an incomplete set (the earlier attempt failed in the export step). A complete
           # set means the earlier attempt failed later, e.g. ingestion rejected a file, so those
           # files must not be trusted: drop them and run a normal full sync/export.
-          DAY_DIR="exports/${RUN_DATE//-//}"
           RESTORED=0
           if [ -d "$DAY_DIR" ]; then
             RESTORED=$(find "$DAY_DIR" -maxdepth 1 -name '*.csv' | wc -l)
@@ -265,7 +307,7 @@ jobs:
 
       - name: Sync dashboards to playlists
         id: sync_dashboards
-        if: steps.restore_exports.outputs.restored == '' || steps.restore_exports.outputs.restored == '0'
+        if: needs.precheck.outputs.historical != 'true' && (steps.restore_exports.outputs.restored == '' || steps.restore_exports.outputs.restored == '0')
         env:
           FULL_SYNC: ${{ inputs.full_sync }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -286,14 +328,14 @@ jobs:
           python scripts/sot_sync_dashboards.py --config config/playlists.csv --storage-state sot_state.json --state-file .sync-state/own.json $ARGS
 
       - name: Save dashboard sync state (including partial progress)
-        if: always()
+        if: always() && needs.precheck.outputs.historical != 'true' && inputs.dry_run != true
         uses: actions/cache/save@v6
         with:
           path: .sync-state/own.json
           key: sot-sync-state-own-${{ github.run_id }}
 
       - name: Upload sync log artifact
-        if: always()
+        if: always() && needs.precheck.outputs.historical != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: sot-dashboard-sync-${{ github.run_id }}
@@ -303,7 +345,7 @@ jobs:
 
       - name: Check sync results for notification
         id: sync_notify_check
-        if: always()
+        if: always() && needs.precheck.outputs.historical != 'true'
         shell: bash
         run: |
           if [ "${{ steps.sync_dashboards.outcome }}" = "skipped" ] && [ "${{ steps.restore_exports.outputs.restored }}" -gt 0 ]; then
@@ -363,25 +405,21 @@ jobs:
 
       - name: Export dashboards
         id: export_dashboards
-        if: inputs.dry_run != true
+        if: inputs.dry_run != true && needs.precheck.outputs.historical != 'true'
         env:
           SOT_EMAIL: ${{ secrets.SOT_EMAIL }}
           SOT_PASSWORD: ${{ secrets.SOT_PASSWORD }}
           SKIP_PLAYLIST_KEYS: ${{ inputs.skip_playlists }}
           RESTORED: ${{ steps.restore_exports.outputs.restored }}
         run: |
-          ARGS=""
-          if [ "${RESTORED:-0}" -gt 0 ]; then
-            # The exporter writes UTC today. If the day changed since the restore, the restored
-            # files sit in yesterday's folder and must not be ingested as a partial set.
-            if [ "$RUN_DATE" != "$(date -u +%F)" ]; then
-              echo "UTC day changed after restoring exports for $RUN_DATE; stopping so no partial set is ingested."
-              rm -rf "exports/${RUN_DATE//-//}"
-              exit 1
-            fi
-            ARGS="--skip-existing"
+          if [ "$RUN_DATE" != "$(date -u +%F)" ]; then
+            echo "::error::UTC date changed before live export for $RUN_DATE."
+            if [ "${RESTORED:-0}" -gt 0 ]; then rm -rf "exports/${RUN_DATE//-//}"; fi
+            exit 1
           fi
-          python scripts/sot_export_dashboards.py --config config/playlists.csv --storage-state sot_state.json --headless --fail-on-empty --auth-debug $ARGS
+          ARGS=()
+          if [ "${RESTORED:-0}" -gt 0 ]; then ARGS+=(--skip-existing); fi
+          python scripts/sot_export_dashboards.py --config config/playlists.csv --storage-state sot_state.json --headless --fail-on-empty --auth-debug --run-date "$RUN_DATE" "${ARGS[@]}"
 
       - name: Upload exports artifact
         if: always() && inputs.dry_run != true && hashFiles('exports/**/*.csv') != ''
@@ -392,7 +430,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload exports to Supabase Storage (optional)
-        if: always() && inputs.dry_run != true && hashFiles('exports/**/*.csv') != ''
+        if: always() && inputs.dry_run != true && needs.precheck.outputs.historical != 'true' && hashFiles('exports/**/*.csv') != ''
         continue-on-error: true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -404,12 +442,18 @@ jobs:
             echo "Supabase secrets not set (ok). Skipping Storage upload."
             exit 0
           fi
+          if [ "$RUN_DATE" != "$(date -u +%F)" ]; then
+            echo "::error::UTC date changed before live upload for $RUN_DATE."
+            exit 1
+          fi
           python scripts/supabase_upload_exports.py --exports-dir exports
 
       - name: Ingest exports into Supabase Postgres (optional)
         id: ingest
-        if: success() && inputs.dry_run != true && steps.export_dashboards.outcome == 'success'
+        if: success() && inputs.dry_run != true && (steps.export_dashboards.outcome == 'success' || steps.historical_exports.outcome == 'success')
         env:
+          FORCE: ${{ inputs.force_reingest }}
+          HISTORICAL: ${{ needs.precheck.outputs.historical }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET }}
@@ -418,11 +462,18 @@ jobs:
           STREAMBASE_REVALIDATE_URL: ${{ secrets.STREAMBASE_REVALIDATE_URL }}
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            echo "Supabase secrets not set (ok). Skipping DB ingestion."
+          if [ "$HISTORICAL" != "true" ] && [ "$RUN_DATE" != "$(date -u +%F)" ]; then
+            echo "::error::UTC date changed before live ingestion for $RUN_DATE."
+            exit 1
+          fi
+          ARGS=()
+          if [ "$FORCE" = "true" ]; then ARGS+=(--force); fi
+          if [ "$HISTORICAL" = "true" ]; then ARGS+=(--historical); fi
+          HIT=$(python scripts/sot_ingestion_precheck.py --run-date "$RUN_DATE" "${ARGS[@]}")
+          if [ "$HIT" = "true" ]; then
+            echo "Already ingested for $RUN_DATE. Skipping."
             exit 0
           fi
-          RUN_DATE="${{ needs.precheck.outputs.run_date }}"
           python scripts/ingest_exports_to_supabase.py --config config/playlists.csv --exports-dir exports --run-date "$RUN_DATE"
           echo "ingested=true" >> "$GITHUB_OUTPUT"
 
@@ -457,7 +508,7 @@ jobs:
           INGEST_OUTCOME="${{ steps.ingest.outcome }}"
 
           # Preserve export/ingestion alerts; the final email also includes sync issues.
-          if [ "$EXPORT_OUTCOME" = "failure" ]; then
+          if [ "$EXPORT_OUTCOME" = "failure" ] || [ "${{ steps.historical_exports.outcome }}" = "failure" ]; then
             SHOULD_NOTIFY="true"
             SUBJECT="[StreamBase] Daily Export FAILED (export step)"
           fi
@@ -599,7 +650,7 @@ jobs:
           body: ${{ steps.notification.outputs.body }}
 
       - name: Record sync/export result
-        if: always() && inputs.dry_run != true
+        if: always() && inputs.dry_run != true && needs.precheck.outputs.historical != 'true'
         env:
           STAGE_STATUS: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: bash scripts/pipeline_record_stage.sh own "$RUN_DATE" sync_export "$STAGE_STATUS"

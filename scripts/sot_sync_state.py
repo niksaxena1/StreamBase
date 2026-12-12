@@ -1,5 +1,6 @@
 """Best-effort Spotify change signals and atomic successful-sync checkpoints."""
 
+import hashlib
 import json
 import os
 import tempfile
@@ -66,7 +67,6 @@ class SpotifySnapshots:
             return self.exported_counts.get(playlist_key)
         except Exception as exc:
             warn(f"{playlist_key}: exported count lookup failed ({type(exc).__name__})")
-            self.exported_counts = {}
             return None
 
     def get(self, playlist_key: str) -> Optional[PlaylistSnapshot]:
@@ -166,22 +166,51 @@ class SyncState:
         return bool(
             not full and snapshot is not None and isinstance(entry, dict)
             and exported_count is not None and exported_count == snapshot.tracks_total
+            and not entry.get("pending")
             and entry.get("snapshot_id") == snapshot.snapshot_id
             and entry.get("dashboard_name") == task.dashboard_name
             and entry.get("sot_playlist_id") == task.sot_playlist_id
         )
 
-    def invalidate(self, playlist_key: str) -> None:
-        """Invalidate before browser work, so interruption cannot keep stale success."""
+    def invalidate(self, playlist_key: str) -> Optional[dict]:
+        """Disable skipping before browser work, retaining the last verified source."""
+        entry = self.entries.get(playlist_key)
         if not self.dry_run:
-            self.entries.pop(playlist_key, None)
+            if isinstance(entry, dict) and entry.get("source_digest"):
+                entry["pending"] = True
+            else:
+                self.entries.pop(playlist_key, None)
             self.persist()
+        return entry if isinstance(entry, dict) else None
 
-    def complete(self, task, snapshot: Optional[PlaylistSnapshot], *, successful: bool, track_count: int) -> None:
+    def complete(
+        self, task, snapshot: Optional[PlaylistSnapshot], *, successful: bool,
+        track_count: int, source_tracks: Optional[set[str]] = None,
+        legacy_checkpoint: Optional[dict] = None,
+    ) -> None:
         if self.dry_run:
             return
-        self.entries.pop(task.playlist_key, None)
+        previous = self.entries.pop(task.playlist_key, None)
+        if (
+            isinstance(previous, dict) and previous.get("source_digest")
+            and previous.get("dashboard_name") == task.dashboard_name
+            and previous.get("sot_playlist_id") == task.sot_playlist_id
+        ):
+            self.entries[task.playlist_key] = {**previous, "pending": True}
+
         if successful and snapshot is not None and track_count == snapshot.tracks_total:
+            digest = None
+            if source_tracks is not None:
+                digest = hashlib.sha256(json.dumps(sorted(source_tracks)).encode("utf-8")).hexdigest()
+            baseline = self.entries.get(task.playlist_key)
+            if (
+                snapshot.tracks_total > 0 and baseline
+                and baseline.get("source_snapshot_id", baseline.get("snapshot_id")) != snapshot.snapshot_id
+                and baseline["source_digest"] == digest
+            ):
+                warn(f"{task.playlist_key}: Spotify changed while the SOT track set stayed the same")
+                self.persist()
+                return
             self.entries[task.playlist_key] = {
                 "snapshot_id": snapshot.snapshot_id,
                 "tracks_total": snapshot.tracks_total,
@@ -189,6 +218,21 @@ class SyncState:
                 "sot_playlist_id": task.sot_playlist_id,
                 "synced_at": datetime.now(timezone.utc).isoformat(),
             }
+            entry = self.entries[task.playlist_key]
+            if digest is not None:
+                entry["source_digest"] = digest
+            if (
+                digest and track_count > 0 and legacy_checkpoint
+                and not legacy_checkpoint.get("source_digest")
+                and legacy_checkpoint.get("tracks_total") == track_count
+                and legacy_checkpoint.get("dashboard_name") == task.dashboard_name
+                and legacy_checkpoint.get("sot_playlist_id") == task.sot_playlist_id
+                and legacy_checkpoint.get("snapshot_id") != snapshot.snapshot_id
+            ):
+                # An older checkpoint recorded only the count. Establish a source
+                # baseline now and keep scanning until the changed snapshot is corroborated.
+                entry["pending"] = True
+                entry["source_snapshot_id"] = legacy_checkpoint.get("snapshot_id")
         elif successful and snapshot is not None:
             warn(f"{task.playlist_key}: SOT count {track_count} differs from Spotify count {snapshot.tracks_total}")
         self.persist()

@@ -43,6 +43,8 @@ def main():
     )
     ap.add_argument("--github-output", help="Append restored=<count> to this GitHub Actions output file")
     ap.add_argument("--authenticated", action="store_true", help="Use service-role downloads (also works for private buckets)")
+    ap.add_argument("--strict", action="store_true", help="Fail on any unverified download")
+    ap.add_argument("--require-complete", action="store_true", help="Fail unless every requested export is downloaded")
     args = ap.parse_args()
 
     supabase_url = os.environ.get("SUPABASE_URL", "").strip()
@@ -77,11 +79,12 @@ def main():
                         if key:
                             playlist_keys.append(key)
             else:
-                print("[!] config/playlists.csv not found, specify --playlist-keys")
-                return
-        except Exception as e:
-            print(f"[!] Error reading playlist config: {e}")
-            return
+                raise FileNotFoundError("config/playlists.csv not found, specify --playlist-keys")
+        except (OSError, UnicodeError) as e:
+            raise SystemExit(f"Error reading playlist config: {e}") from e
+
+    if not playlist_keys:
+        raise SystemExit("No playlist keys configured for restore")
     
     # Storage path for direct downloads
     storage_path = f"{storage_prefix}/{y}/{m}/{d_str}"
@@ -96,6 +99,7 @@ def main():
     print(f"[*] Saving to {local_dir}")
     
     downloaded_count = 0
+    download_errors = 0
     for pl_key in playlist_keys:
         file_name = f"{pl_key}.csv"
         local_file = local_dir / file_name
@@ -116,6 +120,8 @@ def main():
                 continue
             
             resp.raise_for_status()
+            if resp.status_code != 200:
+                raise RuntimeError(f"Unexpected Storage response: {resp.status_code}")
             
             # Write to local file
             with open(local_file, "wb") as f:
@@ -125,8 +131,13 @@ def main():
             print(f"  [+] Downloaded: {file_name} ({lines} lines)")
             downloaded_count += 1
         except Exception as e:
+            download_errors += 1
             print(f"  [-] Error downloading {file_name}: {e}")
-    
+
+    if (args.strict or args.require_complete) and download_errors:
+        raise SystemExit("Restore could not verify all requested exports")
+    if args.require_complete and downloaded_count != len(playlist_keys):
+        raise SystemExit("Historical export set is incomplete")
     print(f"[OK] Downloaded {downloaded_count} files to {local_dir}")
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as f:

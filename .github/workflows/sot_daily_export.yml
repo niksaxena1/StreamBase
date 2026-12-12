@@ -44,10 +44,21 @@ jobs:
         run: |
           RUN_DATE="$MANUAL_RUN_DATE"
           if [ -z "$RUN_DATE" ]; then RUN_DATE=$(date -u +'%Y-%m-%d'); fi
+          TODAY=$(date -u +%F)
+          if [[ ! "$RUN_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] ||
+             [ "$(date -u -d "$RUN_DATE" +%F)" != "$RUN_DATE" ] ||
+             [[ "$RUN_DATE" > "$TODAY" ]]; then
+            echo "::error::Run date must be a valid YYYY-MM-DD date on or before UTC today."
+            exit 1
+          fi
+          HISTORICAL="false"
+          if [[ "$RUN_DATE" < "$TODAY" ]]; then HISTORICAL="true"; fi
+          echo "historical=$HISTORICAL" >> "$GITHUB_OUTPUT"
           echo "run_date=$RUN_DATE" >> "$GITHUB_OUTPUT"
 
       - name: "Gate: require successful Dashboard Sync"
         id: sync_gate
+        if: steps.run_date.outputs.historical != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -82,6 +93,13 @@ jobs:
 
           echo "✅ Dashboard Sync succeeded for $RUN_DATE UTC. Proceeding."
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install precheck dependency
+        run: python -m pip install requests==2.32.3
+
       - name: "Pre-check: skip if already ingested"
         id: precheck
         shell: bash
@@ -89,49 +107,41 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          # Default: run the workflow.
-          SHOULD_RUN="true"
           RUN_DATE="${{ steps.run_date.outputs.run_date }}"
-          FORCE="${{ github.event.inputs.force_reingest }}"
-
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "$FORCE" = "true" ]; then
-            echo "⚠️ Force re-ingest enabled. Skipping idempotency pre-check for $RUN_DATE."
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            echo "Supabase secrets not set; cannot pre-check. Proceeding."
+          FORCE="${{ inputs.force_reingest }}"
+          ARGS=()
+          if [ "$FORCE" = "true" ]; then ARGS+=(--force); fi
+          HIT=$(python scripts/sot_ingestion_precheck.py --run-date "$RUN_DATE" "${ARGS[@]}")
+          if [ "$HIT" = "true" ]; then
+            echo "Already ingested for $RUN_DATE. Skipping."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
           else
-            # Query PostgREST for a successful ingestion run on this date.
-            # If it exists, exit early to keep daily schedules effectively-once.
-            URL="$SUPABASE_URL/rest/v1/ingestion_runs?select=status&run_date=eq.$RUN_DATE&status=eq.success&limit=1"
-            HIT=$(curl -sS -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" "$URL" || true)
-            if echo "$HIT" | grep -q "\"status\":\"success\""; then
-              echo "✅ Already ingested for $RUN_DATE. Skipping."
-              SHOULD_RUN="false"
-            else
-              echo "No successful ingestion found for $RUN_DATE. Proceeding."
-            fi
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
           fi
 
-          echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-python@v7
-        if: steps.precheck.outputs.should_run == 'true'
-        with:
-          python-version: "3.12"
-          cache: "pip"
+      - name: Restore and validate historical exports
+        id: historical_exports
+        if: steps.precheck.outputs.should_run == 'true' && steps.run_date.outputs.historical == 'true'
+        env:
+          RUN_DATE: ${{ steps.run_date.outputs.run_date }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET }}
+          SUPABASE_STORAGE_PREFIX: ${{ secrets.SUPABASE_STORAGE_PREFIX }}
+        run: |
+          python -m pip install -r requirements.txt
+          python scripts/download_exports_from_storage.py --date "$RUN_DATE" --authenticated --require-complete
+          python scripts/sot_export_dashboards.py --config config/playlists.csv --run-date "$RUN_DATE" --validate-existing
 
       - name: Cache Playwright browsers
-        if: steps.precheck.outputs.should_run == 'true'
+        if: steps.precheck.outputs.should_run == 'true' && steps.run_date.outputs.historical != 'true'
         id: playwright_cache
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
       - name: Install dependencies
-        if: steps.precheck.outputs.should_run == 'true'
+        if: steps.precheck.outputs.should_run == 'true' && steps.run_date.outputs.historical != 'true'
         timeout-minutes: 12
         run: |
           python -m pip install --upgrade pip
@@ -157,7 +167,7 @@ jobs:
           exit 1
 
       - name: Write storage state from secret
-        if: steps.precheck.outputs.should_run == 'true'
+        if: steps.precheck.outputs.should_run == 'true' && steps.run_date.outputs.historical != 'true'
         env:
           SOT_STORAGE_STATE_B64: ${{ secrets.SOT_STORAGE_STATE_B64 }}
         run: |
@@ -169,12 +179,13 @@ jobs:
 
       - name: Export dashboards
         id: export_dashboards
-        if: steps.precheck.outputs.should_run == 'true'
+        if: steps.precheck.outputs.should_run == 'true' && steps.run_date.outputs.historical != 'true'
         env:
+          RUN_DATE: ${{ steps.run_date.outputs.run_date }}
           SOT_EMAIL: ${{ secrets.SOT_EMAIL }}
           SOT_PASSWORD: ${{ secrets.SOT_PASSWORD }}
         run: |
-          python scripts/sot_export_dashboards.py --config config/playlists.csv --storage-state sot_state.json --headless --fail-on-empty --auth-debug
+          python scripts/sot_export_dashboards.py --config config/playlists.csv --storage-state sot_state.json --headless --fail-on-empty --auth-debug --run-date "$RUN_DATE"
 
       - name: Upload exports artifact
         if: steps.precheck.outputs.should_run == 'true'
@@ -185,9 +196,10 @@ jobs:
           if-no-files-found: error
 
       - name: Upload exports to Supabase Storage (optional)
-        if: steps.precheck.outputs.should_run == 'true'
+        if: steps.precheck.outputs.should_run == 'true' && steps.run_date.outputs.historical != 'true'
         continue-on-error: true
         env:
+          RUN_DATE: ${{ steps.run_date.outputs.run_date }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET }}
@@ -197,12 +209,19 @@ jobs:
             echo "Supabase secrets not set (ok). Skipping Storage upload."
             exit 0
           fi
+          if [ "$RUN_DATE" != "$(date -u +%F)" ]; then
+            echo "::error::UTC date changed before live upload for $RUN_DATE."
+            exit 1
+          fi
           python scripts/supabase_upload_exports.py --exports-dir exports
 
       - name: Ingest exports into Supabase Postgres (optional)
         id: ingest
-        if: steps.precheck.outputs.should_run == 'true'
+        if: steps.precheck.outputs.should_run == 'true' && (steps.export_dashboards.outcome == 'success' || steps.historical_exports.outcome == 'success')
         env:
+          RUN_DATE: ${{ steps.run_date.outputs.run_date }}
+          FORCE: ${{ inputs.force_reingest }}
+          HISTORICAL: ${{ steps.run_date.outputs.historical }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET }}
@@ -211,12 +230,20 @@ jobs:
           STREAMBASE_REVALIDATE_URL: ${{ secrets.STREAMBASE_REVALIDATE_URL }}
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            echo "Supabase secrets not set (ok). Skipping DB ingestion."
+          if [ "$HISTORICAL" != "true" ] && [ "$RUN_DATE" != "$(date -u +%F)" ]; then
+            echo "::error::UTC date changed before live ingestion for $RUN_DATE."
+            exit 1
+          fi
+          ARGS=()
+          if [ "$FORCE" = "true" ]; then ARGS+=(--force); fi
+          if [ "$HISTORICAL" = "true" ]; then ARGS+=(--historical); fi
+          HIT=$(python scripts/sot_ingestion_precheck.py --run-date "$RUN_DATE" "${ARGS[@]}")
+          if [ "$HIT" = "true" ]; then
+            echo "Already ingested for $RUN_DATE. Skipping."
             exit 0
           fi
-          RUN_DATE="${{ steps.run_date.outputs.run_date }}"
           python scripts/ingest_exports_to_supabase.py --config config/playlists.csv --exports-dir exports --run-date "$RUN_DATE"
+          echo "ingested=true" >> "$GITHUB_OUTPUT"
 
       - name: Check export results for notification
         id: notify_check
@@ -231,7 +258,7 @@ jobs:
           INGEST_OUTCOME="${{ steps.ingest.outcome }}"
 
           # Notify if export or ingestion failed (but not if gate blocked — sync notification covers that).
-          if [ "$EXPORT_OUTCOME" = "failure" ]; then
+          if [ "$EXPORT_OUTCOME" = "failure" ] || [ "${{ steps.historical_exports.outcome }}" = "failure" ] || [ "${{ steps.precheck.outcome }}" = "failure" ]; then
             SHOULD_NOTIFY="true"
             SUBJECT="[StreamBase] Daily Export FAILED (export step)"
           fi
@@ -322,7 +349,7 @@ jobs:
       # workflow_run chains stop at three levels (refresh -> sync -> export), so
       # hand off to the stale fix with a dispatch instead (allowed for GITHUB_TOKEN).
       - name: Start stale-track fix
-        if: success() && steps.ingest.outcome == 'success'
+        if: success() && steps.ingest.outputs.ingested == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           EXPORT_RUN_DATE: ${{ steps.run_date.outputs.run_date }}
