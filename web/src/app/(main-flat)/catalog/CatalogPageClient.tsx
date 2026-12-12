@@ -391,7 +391,7 @@ export function CatalogPageClient(props: {
               </>
             )}
             <GranularitySelect value={granularity} onChange={handleGranularityChange} />
-            <IconButton
+            {!isCompetitorMode ? <IconButton
               variant="secondary"
               aria-label="Catalog config"
               title={configPending ? "Opening catalog config" : "Catalog config"}
@@ -409,7 +409,7 @@ export function CatalogPageClient(props: {
                   <List className="h-4 w-4" style={{ color: "var(--sb-text)" }} />
                 )}
               </Link>
-            </IconButton>
+            </IconButton> : null}
           </>
         }
       />

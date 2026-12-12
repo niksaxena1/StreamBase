@@ -146,6 +146,7 @@ export function TracksConfigClient({ tracks, totalCount, loading = false }: Trac
         </div>
         <div className="flex items-center gap-2">
           <SearchBox
+            queryKey="track_q"
             onSearchChange={setSearchQuery}
             placeholder="Search tracks…"
             className="min-w-[260px]"

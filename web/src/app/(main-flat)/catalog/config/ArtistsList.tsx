@@ -51,6 +51,7 @@ type ArtistsListProps = {
   inHouseFilter?: InHouseFilter;
   allTracks?: TrackRow[];
   savingArtistId?: string | null;
+  savingArtistIds?: Set<string>;
   onToggleInHouse?: (artistId: string, nextInHouse: boolean) => void;
 };
 
@@ -65,6 +66,7 @@ export function ArtistsList({
   inHouseFilter = "all",
   allTracks = [],
   savingArtistId = null,
+  savingArtistIds,
   onToggleInHouse,
 }: ArtistsListProps) {
   const { metric } = useMetric();
@@ -236,7 +238,7 @@ export function ArtistsList({
               <button
                 type="button"
                 onClick={() => onToggleInHouse?.(artist.id, !artist.inHouse)}
-                disabled={!onToggleInHouse || savingArtistId === artist.id}
+                disabled={!onToggleInHouse || savingArtistId === artist.id || savingArtistIds?.has(artist.id)}
                 className={[
                   "sb-ring rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide transition",
                   artist.inHouse

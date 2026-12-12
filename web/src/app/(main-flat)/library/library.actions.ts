@@ -131,12 +131,17 @@ export async function createLibraryTrack(input: unknown): Promise<LibraryCreateR
 }
 
 /** Daily cumulative streams for one release (loaded when the panel's chart asks for a range). */
-export async function fetchLibraryStreamSeries(catalogId: string, days: number): Promise<LibraryStreamSeriesResult> {
+export async function fetchLibraryStreamSeries(catalogId: string, days: number, expectedIsrc?: string): Promise<LibraryStreamSeriesResult> {
   const gate = await requireLibraryAdmin();
   if (!gate.ok) return gate;
   if (!CATALOG_ID_RE.test(catalogId)) return { ok: false, error: "Unknown catalog ID" };
   if (!isStreamRange(days)) return { ok: false, error: "Unsupported range" };
+  if (expectedIsrc && !/^[A-Z0-9]{12}$/.test(expectedIsrc)) return { ok: false, error: "Unknown ISRC" };
   try {
+    if (expectedIsrc) {
+      const row = await loadLibraryOverviewRow(catalogId);
+      if (row?.isrc?.trim().toUpperCase() !== expectedIsrc) return { ok: false, error: "The release changed. Reload the chart." };
+    }
     return { ok: true, points: await loadLibraryStreamSeries(catalogId, days) };
   } catch (error) {
     logError("Library stream series load failed", error);

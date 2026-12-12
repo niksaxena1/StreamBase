@@ -529,7 +529,7 @@ async function CatalogPageContent({
               run_date: latestRunDate,
               limit_rows: Math.max(isrcs.length, 100000),
             }, { count: "exact" }).range(from, to)), error: null }),
-          `catalog-artist-top-total-v3-${artistId}-${latestRunDate}-ov${overrideBuster}`,
+          `catalog-artist-top-total-v4-${artistId}-${latestRunDate}-ov${overrideBuster}`,
           CACHE_TTL_1H,
         )
       : Promise.resolve({ data: [] as CatalogTopTrackRow[], error: null }),
@@ -540,7 +540,7 @@ async function CatalogPageContent({
               run_date: latestRunDate,
               limit_rows: Math.max(isrcs.length, 100000),
             }, { count: "exact" }).range(from, to)), error: null }),
-          `catalog-artist-top-daily-v3-${artistId}-${latestRunDate}-ov${overrideBuster}`,
+          `catalog-artist-top-daily-v4-${artistId}-${latestRunDate}-ov${overrideBuster}`,
           CACHE_TTL_1H,
         )
       : Promise.resolve({ data: [] as CatalogTopTrackRow[], error: null }),

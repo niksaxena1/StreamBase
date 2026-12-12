@@ -4,6 +4,7 @@ import { apiJsonErr, apiJsonOk, readJsonBody, requireAdmin } from "@/lib/api/ser
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseService } from "@/lib/supabase/service";
 import { isSchemaMissing } from "@/lib/supabase/schemaMissing";
+import { invalidateCatalogConfigArtistsCache } from "@/lib/catalog/catalogConfigCache";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -82,6 +83,7 @@ export async function PATCH(request: NextRequest) {
       return apiJsonErr(error.message, 500);
     }
 
+    invalidateCatalogConfigArtistsCache();
     return apiJsonOk({ artist: data, in_house: true });
   }
 
@@ -100,5 +102,6 @@ export async function PATCH(request: NextRequest) {
     return apiJsonErr(error.message, 500);
   }
 
+  invalidateCatalogConfigArtistsCache();
   return apiJsonOk({ artist_id: artistId, in_house: false });
 }

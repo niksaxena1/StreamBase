@@ -355,7 +355,7 @@ export async function renderCompetitorCatalogContent({
                 .gte("date", maPaddedStartRunDate)
                 .lte("date", chartEndRunDate!)
                 .order("date", { ascending: false }).range(from, to)), error: null }),
-            `catalog-comp-track-series-v2-${selectedIsrc}-${maPaddedStartRunDate}-${latestRunDate}-ov${competitorOverrideVersion}`,
+            `catalog-comp-track-series-v3-${selectedIsrc}-${maPaddedStartRunDate}-${chartEndRunDate}-ov${competitorOverrideVersion}`,
             CACHE_TTL_1H,
           )
       : { data: [], error: null };

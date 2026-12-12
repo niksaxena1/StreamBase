@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "@/components/shell/RouteLink";
 import { PreviewableArtwork } from "@/components/ui/PreviewableArtwork";
 import { ArrowLeft, Download } from "lucide-react";
@@ -14,6 +14,7 @@ import { foldForSearch } from "@/lib/searchFold";
 import { showToast } from "@/lib/toast";
 import { usePayoutRate } from "@/components/payout/PayoutRateContext";
 import { useMetric } from "@/components/metrics/MetricContext";
+import { restoreArtistStatusIfCurrent } from "@/lib/catalog/artistStatusUpdates";
 
 type DistroPlaylist = { key: string; name: string; imageUrl: string | null };
 
@@ -58,7 +59,8 @@ export function ArtistsConfigClient({ artists, totalCount, allTracks, tracksLoad
   const [sortAsc, setSortAsc] = useState(true);
   const [distroFilter, setDistroFilter] = useState<string | null>(null);
   const [inHouseFilter, setInHouseFilter] = useState<InHouseFilter>("all");
-  const [savingArtistId, setSavingArtistId] = useState<string | null>(null);
+  const [savingArtistIds, setSavingArtistIds] = useState<Set<string>>(() => new Set());
+  const editVersions = useRef(new Map<string, number>());
   const { streamPayoutPerStreamUsd } = usePayoutRate();
   const { metric } = useMetric();
   const sortValue = `${sortBy}-${sortAsc ? "asc" : "desc"}` as const;
@@ -138,8 +140,9 @@ export function ArtistsConfigClient({ artists, totalCount, allTracks, tracksLoad
     const artist = artistRows.find((a) => a.id === artistId);
     if (!artist) return;
 
-    const previousRows = artistRows;
-    setSavingArtistId(artistId);
+    const version = (editVersions.current.get(artistId) ?? 0) + 1;
+    editVersions.current.set(artistId, version);
+    setSavingArtistIds((ids) => new Set(ids).add(artistId));
     setArtistRows((rows) =>
       rows.map((row) => (row.id === artistId ? { ...row, inHouse: nextInHouse } : row)),
     );
@@ -156,10 +159,14 @@ export function ArtistsConfigClient({ artists, totalCount, allTracks, tracksLoad
       });
       showToast(nextInHouse ? "Marked In-House" : "Marked NIH", "success");
     } catch (err) {
-      setArtistRows(previousRows);
+      if (editVersions.current.get(artistId) === version) {
+        setArtistRows((rows) => restoreArtistStatusIfCurrent(rows, artistId, artist.inHouse, true));
+      }
       showToast(err instanceof Error ? err.message : "Could not save artist status", "error");
     } finally {
-      setSavingArtistId(null);
+      if (editVersions.current.get(artistId) === version) {
+        setSavingArtistIds((ids) => { const next = new Set(ids); next.delete(artistId); return next; });
+      }
     }
   }
 
@@ -270,6 +277,7 @@ export function ArtistsConfigClient({ artists, totalCount, allTracks, tracksLoad
             ]}
           />
           <SearchBox
+            queryKey="artist_q"
             onSearchChange={setSearchQuery}
             placeholder="Search artists…"
             className="min-w-[260px]"
@@ -305,7 +313,7 @@ export function ArtistsConfigClient({ artists, totalCount, allTracks, tracksLoad
         distroFilter={distroFilter}
         inHouseFilter={inHouseFilter}
         allTracks={allTracks}
-        savingArtistId={savingArtistId}
+        savingArtistIds={savingArtistIds}
         onToggleInHouse={handleToggleInHouse}
       />
     </>
