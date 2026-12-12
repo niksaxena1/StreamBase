@@ -49,7 +49,7 @@ export async function POST(req: Request) {
 
   const conversationId = String(body.conversationId ?? "").trim();
   const message = String(body.message ?? "").trim();
-  const envelope = (body.envelope ?? {}) as SaiEnvelope;
+  let envelope = (body.envelope ?? {}) as SaiEnvelope;
   const modelOverride = typeof body.model === "string" ? body.model.trim() : undefined;
 
   if (!conversationId) return apiJsonErr("missing conversationId", 400);
@@ -70,6 +70,20 @@ export async function POST(req: Request) {
   if (convoErr || !convo?.id) return apiJsonErr("conversation not found", 404);
   if (String((convo as { user_id?: string }).user_id) !== user.id) return apiJsonErr("forbidden", 403);
   if ((convo as { deleted_at?: unknown }).deleted_at) return apiJsonErr("conversation deleted", 410);
+
+  const { data: settings, error: settingsError } = await svc
+    .from("user_settings")
+    .select("dataset_mode,competitor_label_key")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (settingsError) return apiJsonErr("Could not load the active dataset. Please retry.", 503);
+  envelope = {
+    ...envelope,
+    dataset: {
+      mode: settings?.dataset_mode === "competitor" ? "competitor" : "own",
+      labelKey: settings?.dataset_mode === "competitor" ? String(settings.competitor_label_key ?? "") || null : null,
+    },
+  };
 
   const { data: priorRows } = await svc
     .from("sai_messages")

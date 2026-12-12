@@ -143,6 +143,7 @@ export function baselineFor(row: UploadTrackRow, window: GrowthWindow, refFriday
 
 /** Latest playcount minus the window baseline; null when either side is missing. */
 export function growthFor(row: UploadTrackRow, window: GrowthWindow, refFriday: string | null = null): number | null {
+  if (window === "fri" && row.removedDate && refFriday && row.latestDate && row.latestDate <= refFriday) return null;
   const baseline = baselineFor(row, window, refFriday);
   if (row.latestPlaycount === null || baseline === null) return null;
   return row.latestPlaycount - baseline;
@@ -253,23 +254,28 @@ export function parseTrackFilter(value: string | null | undefined): TrackFilter 
 
 export type UploadSummary = {
   trackCount: number;
-  totalStreams: number;
+  totalStreams: number | null;
+  streamsMeasured: number;
   windowGrowth: number | null;
   topGainer: { row: UploadTrackRow; growth: number } | null;
 };
 
 export function summarize(current: UploadTrackRow[], window: GrowthWindow, refFriday: string | null = null): UploadSummary {
   let totalStreams = 0;
+  let streamsMeasured = 0;
   let windowGrowth: number | null = null;
   let topGainer: UploadSummary["topGainer"] = null;
   for (const row of current) {
-    totalStreams += row.latestPlaycount ?? 0;
+    if (row.latestPlaycount !== null) {
+      totalStreams += row.latestPlaycount;
+      streamsMeasured += 1;
+    }
     const g = growthFor(row, window, refFriday);
     if (g === null) continue;
     windowGrowth = (windowGrowth ?? 0) + g;
     if (g > 0 && (topGainer === null || g > topGainer.growth)) topGainer = { row, growth: g };
   }
-  return { trackCount: current.length, totalStreams, windowGrowth, topGainer };
+  return { trackCount: current.length, totalStreams: streamsMeasured ? totalStreams : null, streamsMeasured, windowGrowth, topGainer };
 }
 
 export function parseWindow(value: string | null | undefined): GrowthWindow {

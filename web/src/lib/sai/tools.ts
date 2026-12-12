@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { SaiToolCall } from "./types";
+import type { SaiEnvelope, SaiToolCall } from "./types";
 
 /** Whitelisted data templates (safe RPCs only). */
 export const DATA_QUERY_TEMPLATE_IDS = [
@@ -28,8 +28,14 @@ export type DataQueryResult = {
   payload: unknown;
 };
 
+export function unsupportedCompetitorToolMessage(dataset: SaiEnvelope["dataset"]): string | null {
+  return dataset?.mode === "competitor"
+    ? `SAI data tools are unavailable for competitor label ${dataset.labelKey ?? "(unselected)"}. No own-catalog data was queried.`
+    : null;
+}
+
 async function latestRunDate(sb: SupabaseClient): Promise<string | null> {
-  const { data } = await sb
+  const { data, error } = await sb
     .from("playlist_daily_stats")
     .select("date")
     .eq("playlist_key", "all_catalog")
@@ -37,6 +43,7 @@ async function latestRunDate(sb: SupabaseClient): Promise<string | null> {
     .limit(1)
     .maybeSingle();
 
+  if (error) throw new Error(`Could not load latest run date: ${error.message}`);
   return (data as { date?: string } | null)?.date ?? null;
 }
 

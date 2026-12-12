@@ -1,6 +1,7 @@
 export type SaiRole = "user" | "assistant" | "system" | "tool";
 
 export type SaiEnvelope = {
+  dataset?: { mode: "own" | "competitor"; labelKey: string | null };
   route?: {
     pathname?: string;
     search?: Record<string, string>;

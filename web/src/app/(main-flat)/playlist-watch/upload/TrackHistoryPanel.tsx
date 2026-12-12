@@ -9,6 +9,7 @@ import {
   addedDateOf,
   buildChartData,
   computeStats,
+  historyStatsLabel,
   HISTORY_RANGES,
   isoDay,
   snapMarkerDate,
@@ -125,8 +126,8 @@ function ReadyPanel({ history, latestPlaycount }: { history: TrackHistory; lates
 
       {stats ? (
         <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
-          <Stat label="Streams since added" value={formatInt(stats.streamsSinceAdded)} />
-          <Stat label="Avg / day since added" value={stats.avgPerDay === null ? "-" : formatInt(Math.round(stats.avgPerDay))} />
+          <Stat label={historyStatsLabel(membership)} value={formatInt(stats.streamsSinceAdded)} />
+          <Stat label={membership ? "Avg / day since added" : "Avg / day since tracking"} value={stats.avgPerDay === null ? "-" : formatInt(Math.round(stats.avgPerDay))} />
           <Stat label="Best day" value={stats.bestDay ? `${formatInt(stats.bestDay.value)} (${stats.bestDay.date})` : "-"} />
           <Stat label="Days tracked" value={formatInt(stats.daysTracked)} />
         </div>
