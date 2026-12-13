@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/supabase/cache", () => ({ cachedQuery: async (fn: () => Promise<unknown>) => fn() }));
 import { fetchCatalogArtistSeries, fetchCompetitorArtistSeries, fetchOlderCatalogArtistSeries } from "./catalogPageQueries";
 
+import { artistSeriesPointsAsc } from "./catalogPageUtils";
+import { dailyFromCumulativeAsc } from "@/components/charts/chartUtils";
+
 type Row = { date: string; streams_cumulative: number | null };
 function client(handlers: Record<string, { data: Row[] | string | null; error?: { message: string; code?: string }; count?: number }>) {
   const calls: Array<{ name: string; args: Record<string, string>; range?: number[] }> = [];
@@ -49,10 +52,31 @@ describe("catalog artist HTTP paging", () => {
   it("uses the selected competitor label on every page, with no broad fallback", async () => {
     const { sb, calls } = client({ catalog_artist_series_for_label: { data: rows } });
     expect((await fetchCompetitorArtistSeries(sb, { ...bounds, labelKey: "label-a" })).data).toEqual(rows);
-    expect(calls.every((call) => call.name === "catalog_artist_series_for_label" && call.args.label_key === "label-a")).toBe(true);
+    expect(new Set(calls.map((call) => call.name))).toEqual(new Set(["catalog_artist_series_for_label", "catalog_artist_series_breaks_for_label"]));
+    expect(calls.every((call) => call.args.label_key === "label-a")).toBe(true);
     const missing = client({ catalog_artist_series_for_label: { data: null, error: { message: "missing", code: "PGRST202" } } });
     expect((await fetchCompetitorArtistSeries(missing.sb, { ...bounds, labelKey: "label-a" })).error?.code).toBe("PGRST202");
-    expect(missing.calls).toHaveLength(1);
+    expect(missing.calls.filter((call) => call.name === "catalog_artist_series_for_label")).toHaveLength(1);
+  });
+  it("marks days where tracks joined tracking, and fails instead of showing joins as gains", async () => {
+    const series = [
+      { date: "2026-01-28", streams_cumulative: 1000 },
+      { date: "2026-01-29", streams_cumulative: 1450 },
+    ];
+    const breaks = [{ date: "2026-01-29", delta: 440 }] as unknown as Row[];
+    const range = { artistId: "artist", startDate: "2026-01-28", endDate: "2026-01-29" };
+    const own = client({ catalog_artist_series_fast: { data: series }, catalog_artist_series_breaks: { data: breaks } });
+    const ownRows = (await fetchCatalogArtistSeries(own.sb, range)).data ?? [];
+    expect(ownRows).toEqual([series[0], { ...series[1], break_delta: 440 }]);
+    expect(dailyFromCumulativeAsc(artistSeriesPointsAsc(ownRows)).map((p) => p.daily)).toEqual([null, 10]);
+
+    const older = client({ catalog_artist_series_precomputed: { data: series }, catalog_artist_series_breaks: { data: breaks } });
+    expect((await fetchOlderCatalogArtistSeries(older.sb, { ...range, todayIso: "2026-12-13" })).data).toEqual(ownRows);
+    const comp = client({ catalog_artist_series_for_label: { data: series }, catalog_artist_series_breaks_for_label: { data: breaks } });
+    expect((await fetchCompetitorArtistSeries(comp.sb, { ...range, labelKey: "a" })).data).toEqual(ownRows);
+
+    const failed = client({ catalog_artist_series_fast: { data: series }, catalog_artist_series_breaks: { data: null, error: { message: "breaks down" } } });
+    expect(await fetchCatalogArtistSeries(failed.sb, range)).toMatchObject({ data: null, error: { message: "breaks down" } });
   });
   it("deduplicates warm/cold dates and surfaces failed or incomplete cold loads", async () => {
     const warm = rows.slice(1000);

@@ -6,9 +6,9 @@ import { computeDailyRollingAvg7, dailyFromCumulativeAsc } from "@/components/ch
 import { fetchApiJson } from "@/lib/api";
 
 export type OlderArtistHistoryTarget = { artistId: string; startRunDate: string; endRunDate: string };
-type CumPoint = { date: string; value: number };
+type CumPoint = { date: string; value: number; breakDelta?: number };
 type DailyPoint = { date: string; daily: number | null; ma7?: number | null };
-type OlderRow = { date: string; streams_cumulative: number | null };
+type OlderRow = { date: string; streams_cumulative: number | null; break_delta?: number };
 
 /**
  * Join the older (progressively loaded) artist cumulative rows onto the recent ones and recompute daily values and
@@ -25,7 +25,7 @@ export function mergeOlderArtistSeries(args: {
   const firstRecent = recentCumAsc.length ? recentCumAsc[0].date : null;
   const older = olderRows
     .filter((r) => (firstRecent ? r.date < firstRecent : true))
-    .map((r) => ({ date: r.date, value: Number(r.streams_cumulative ?? 0) }))
+    .map((r) => ({ date: r.date, value: Number(r.streams_cumulative ?? 0), breakDelta: r.break_delta }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const fullAsc = [...older, ...recentCumAsc];
   const dailyDescFull = [...dailyFromCumulativeAsc(fullAsc)].reverse();

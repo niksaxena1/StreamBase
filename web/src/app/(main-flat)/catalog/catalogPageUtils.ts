@@ -33,7 +33,24 @@ export type ManualOverrideAnnotation = {
 };
 
 export type PlaylistDailyStatsRow = { date: string };
-export type CatalogArtistSeriesRow = { date: string; streams_cumulative: number | null };
+export type CatalogArtistSeriesRow = {
+  date: string;
+  streams_cumulative: number | null;
+  /** Part of the change since the day before that came from tracks not measured on both days. */
+  break_delta?: number;
+};
+
+/** Chart points for `dailyFromCumulativeAsc`, oldest first; rows without a total are left out. */
+export function artistSeriesPointsAsc(rows: CatalogArtistSeriesRow[]) {
+  return rows
+    .filter((r) => r.streams_cumulative != null && Number.isFinite(Number(r.streams_cumulative)))
+    .map((r) => ({
+      date: r.date,
+      value: Number(r.streams_cumulative),
+      ...(r.break_delta ? { breakDelta: Number(r.break_delta) } : {}),
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
 export type CatalogTopTrackRow = {
   isrc: string;
   name: string | null;

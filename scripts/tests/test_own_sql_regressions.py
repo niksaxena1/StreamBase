@@ -229,6 +229,45 @@ def test_archived_corrections_survive_and_later_edits_invalidate_artist_cache(po
     """)
 
 
+def test_artist_days_leave_out_tracks_that_join_or_leave_tracking(postgres):
+    # Totals are the pre-existing ones: archived days carry a missing track forward for 7 days, newer days do not.
+    sql = migration("artist_series_like_for_like_days")
+    own = sql[:sql.index("-- Competitor totals")]
+    postgres("""
+        create table tracks (isrc text, spotify_artist_ids text[]);
+        insert into tracks values ('A', array['artist']), ('B', array['artist']), ('C', array['artist']);
+        create table points (date date, isrc text, streams_cumulative bigint);
+        create table track_daily_stream_overrides_all (date date, isrc text, streams_cumulative_override bigint);
+        create function public.stream_compact_from() returns date language sql stable as $$ select date '2026-01-01' $$;
+        create function public.stream_cold_range(date, date, text[])
+        returns table(date date, isrc text, streams_cumulative bigint) language sql stable as $$
+          select p.* from public.points p where p.date between $1 and $2 and p.date < '2026-01-01' and p.isrc = any ($3) $$;
+        create function public.track_daily_streams_range_isrcs(date, date, text[])
+        returns table(date date, isrc text, streams_cumulative bigint) language sql stable as $$
+          select p.* from public.points p where p.date between $1 and $2 and p.date >= '2026-01-01' and p.isrc = any ($3) $$;
+        create function public.track_daily_streams_range(date, date)
+        returns table(date date, isrc text, streams_cumulative bigint) language sql stable as $$
+          select p.* from public.points p where p.date between $1 and $2 and p.date >= '2026-01-01' $$;
+        insert into points select d, 'A', 1000 + 10 * (d - date '2025-12-01') from generate_series(date '2025-12-01', date '2026-01-10', interval '1 day') g(x), lateral (select x::date as d) y;
+        -- B joins late with a lifetime count, misses two archived days, then one newer day.
+        insert into points select d, 'B', 5000 + 10 * (d - date '2025-12-05') from generate_series(date '2025-12-05', date '2026-01-10', interval '1 day') g(x), lateral (select x::date as d) y
+          where d not in ('2025-12-20', '2025-12-21', '2026-01-05');
+        -- C leaves for good in the archive, and an override restores it on one newer day.
+        insert into points values ('2025-12-10', 'C', 300), ('2025-12-11', 'C', 310);
+        insert into track_daily_stream_overrides_all values ('2026-01-08', 'C', 400);
+    """, own, """
+        select refresh_track_series_breaks();
+        create temp table got as select * from catalog_artist_series_breaks('artist', '2025-12-01', '2026-01-10');
+        select pg_temp.check_result(
+          (select jsonb_object_agg(date, delta) from got) = jsonb_build_object(
+            '2025-12-01', 1000, '2025-12-05', 5000, '2025-12-10', 300, '2025-12-19', -310, '2025-12-22', 30,
+            '2026-01-05', -5300, '2026-01-06', 5320, '2026-01-08', 400, '2026-01-09', -400),
+          'unexpected breaks: ' || (select jsonb_object_agg(date, delta)::text from got));
+        select pg_temp.check_result(count(*) = 1 and min(delta) = -400, 'the day before the range was not read')
+        from catalog_artist_series_breaks('artist', '2026-01-09', '2026-01-10');
+    """)
+
+
 def test_empty_archive_boundary_passes_but_row_loss_fails(postgres):
     verify = function(migration("stream_archive_selftest_windows"), "ops.archive_selftest_verify", "$f$")
     # Isolate data equality from foreign scan instrumentation. Both readers use local tables.

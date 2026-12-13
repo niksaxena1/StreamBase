@@ -603,6 +603,17 @@ describe("getSundayAccentColor", () => {
 });
 
 describe("dailyFromCumulativeAsc", () => {
+  it("takes out tracks that joined or left, and leaves a gap when they are most of the total", async () => {
+    const { dailyFromCumulativeAsc } = await import("./chartUtils");
+    const out = dailyFromCumulativeAsc([
+      { date: "2026-01-27", value: 1000 },
+      { date: "2026-01-28", value: 1460, breakDelta: 450 },
+      { date: "2026-01-29", value: 1170, breakDelta: -300 },
+      { date: "2026-01-30", value: 9000, breakDelta: 7800 },
+    ]);
+    expect(out.map((p) => p.daily)).toEqual([null, 10, 10, null]);
+  });
+
   it("returns null for the first point and for points after a gap of more than one day", async () => {
     const { dailyFromCumulativeAsc } = await import("./chartUtils");
     const out = dailyFromCumulativeAsc([

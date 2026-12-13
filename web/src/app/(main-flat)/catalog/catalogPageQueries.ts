@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { cachedQuery } from "@/lib/supabase/cache";
 import { fetchCompleteCatalogPages } from "./catalogPaging";
 import { fetchOrderedPages } from "@/lib/supabase/orderedPages";
-import { dataDateFromRunDate } from "@/lib/sotDates";
+import { addDaysISO, dataDateFromRunDate } from "@/lib/sotDates";
 import { CACHE_TTL_1H, API_LOOKUP_PAGE_SIZE, API_LOOKUP_TRACK_MAX, API_LOOKUP_LIMIT_500 } from "@/lib/constants";
 import { logWarn } from "@/lib/logger";
 import { recentStreamFloor } from "@/lib/streamHistoryBounds";
@@ -14,6 +14,7 @@ import type { RequestAppContext } from "@/lib/requestAppContext.server";
 
 import {
   chunk,
+  type CatalogArtistSeriesRow,
   type ManualOverrideAnnotation,
   type PlaylistMembershipRow,
   type PlaylistMetaRow,
@@ -97,9 +98,9 @@ export function fetchCatalogTopTrackRanking<T>(
 }
 
 /** Every RPC keeps its original date predicates; HTTP pages never exceed 1,000 dates. */
-async function fetchArtistRpcSeries(sb: SupabaseClient, name: string, args: Record<string, string>) {
+async function fetchCompleteRpcRows<T extends { date: string }>(sb: SupabaseClient, name: string, args: Record<string, string>) {
   try {
-    const data = await fetchCompleteCatalogPages<{ date: string; streams_cumulative: number | null }>((from, to) =>
+    const data = await fetchCompleteCatalogPages<T>((from, to) =>
       sb.rpc(name, args, { count: "exact" }).order("date", { ascending: true }).range(from, to));
     const dates = new Set(data.map((r) => r.date));
     if (dates.size !== data.length) throw new Error("Duplicate dates in artist history; please retry.");
@@ -109,19 +110,60 @@ async function fetchArtistRpcSeries(sb: SupabaseClient, name: string, args: Reco
   }
 }
 
+function fetchArtistRpcSeries(sb: SupabaseClient, name: string, args: Record<string, string>): Promise<ArtistSeriesResult> {
+  return fetchCompleteRpcRows<CatalogArtistSeriesRow>(sb, name, args);
+}
+
+type ArtistSeriesResult = { data: CatalogArtistSeriesRow[] | null; error: { message: string; code?: string } | null };
+
+/**
+ * Attach how much of each day's change came from tracks not measured on both days (joined or left tracking), so the
+ * daily series can leave it out. A failed lookup fails the series: without it, joins read as huge false gains.
+ */
+async function withSeriesBreaks(
+  sb: SupabaseClient,
+  rpc: string,
+  args: Record<string, string>,
+  loadSeries: Promise<ArtistSeriesResult>,
+): Promise<ArtistSeriesResult> {
+  const [series, breaks] = await Promise.all([loadSeries, fetchCompleteRpcRows<{ date: string; delta: number }>(sb, rpc, args)]);
+  if (series.error || !series.data) return series;
+  if (breaks.error) return { data: null, error: breaks.error };
+  const deltaByDate = new Map((breaks.data ?? []).map((row) => [row.date, Number(row.delta)]));
+  if (deltaByDate.size === 0) return series;
+  return {
+    data: series.data.map((row) => {
+      const delta = deltaByDate.get(row.date);
+      return delta ? { ...row, break_delta: delta } : row;
+    }),
+    error: null,
+  };
+}
+
 export async function fetchCompetitorArtistSeries(
   sb: SupabaseClient,
   args: { artistId: string; labelKey: string; startDate: string; endDate: string },
 ) {
-  return fetchArtistRpcSeries(sb, "catalog_artist_series_for_label", {
-    artist_id: args.artistId, label_key: args.labelKey, start_date: args.startDate, end_date: args.endDate,
-  });
+  const rpcArgs = { artist_id: args.artistId, label_key: args.labelKey, start_date: args.startDate, end_date: args.endDate };
+  return withSeriesBreaks(sb, "catalog_artist_series_breaks_for_label", rpcArgs, fetchArtistRpcSeries(sb, "catalog_artist_series_for_label", rpcArgs));
 }
 
-export async function fetchCatalogArtistSeries(
-  sb: SupabaseClient,
-  args: { artistId: string; startDate: string; endDate: string },
-) {
+type ArtistSeriesArgs = { artistId: string; startDate: string; endDate: string };
+
+function withOwnSeriesBreaks(sb: SupabaseClient, args: ArtistSeriesArgs, loadSeries: Promise<ArtistSeriesResult>) {
+  return withSeriesBreaks(sb, "catalog_artist_series_breaks", {
+    artist_id: args.artistId, start_date: args.startDate, end_date: args.endDate,
+  }, loadSeries);
+}
+
+export async function fetchCatalogArtistSeries(sb: SupabaseClient, args: ArtistSeriesArgs) {
+  return withOwnSeriesBreaks(sb, args, fetchCatalogArtistTotals(sb, args));
+}
+
+/** Archived totals carry a missing track forward for 7 days, so the read starts 8 days early to have its last value. */
+const COLD_CARRY_LOOKBACK_DAYS = 8;
+
+async function fetchCatalogArtistTotals(sb: SupabaseClient, args: ArtistSeriesArgs): Promise<ArtistSeriesResult> {
   const compactFrom = await fetchCompactFrom(sb);
   const needsCold = !!compactFrom && args.startDate < compactFrom;
   const baseStart = needsCold && compactFrom ? compactFrom : args.startDate;
@@ -133,10 +175,10 @@ export async function fetchCatalogArtistSeries(
   });
   if (!needsCold || base.error) return base;
   const cold = await fetchArtistRpcSeries(sb, "catalog_artist_series_cold", {
-    artist_id: args.artistId, start_date: args.startDate, end_date: args.endDate,
+    artist_id: args.artistId, start_date: addDaysISO(args.startDate, -COLD_CARRY_LOOKBACK_DAYS), end_date: args.endDate,
   });
   if (cold.error) return cold; // Never present a partial warm result as complete older history.
-  const byDate = new Map([...(cold.data ?? []), ...(base.data ?? [])].map((r) => [r.date, r]));
+  const byDate = new Map([...(cold.data ?? []).filter((r) => r.date >= args.startDate), ...(base.data ?? [])].map((r) => [r.date, r]));
   return { data: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)), error: null };
 }
 
@@ -150,8 +192,15 @@ export const PRECOMPUTED_ARTIST_SERIES_STABLE_DAYS = 45;
  */
 export async function fetchOlderCatalogArtistSeries(
   sb: SupabaseClient,
-  args: { artistId: string; startDate: string; endDate: string; todayIso?: string },
+  args: ArtistSeriesArgs & { todayIso?: string },
 ) {
+  return withOwnSeriesBreaks(sb, args, fetchOlderCatalogArtistTotals(sb, args));
+}
+
+async function fetchOlderCatalogArtistTotals(
+  sb: SupabaseClient,
+  args: ArtistSeriesArgs & { todayIso?: string },
+): Promise<ArtistSeriesResult> {
   const today = args.todayIso ?? new Date().toISOString().slice(0, 10);
   const stableUntil = new Date(Date.parse(`${today}T00:00:00Z`) - PRECOMPUTED_ARTIST_SERIES_STABLE_DAYS * 86_400_000)
     .toISOString()
@@ -167,7 +216,7 @@ export async function fetchOlderCatalogArtistSeries(
       logWarn("catalog.artist_series.precomputed_failed", { message: pre.error.message });
     }
   }
-  return await fetchCatalogArtistSeries(sb, args);
+  return await fetchCatalogArtistTotals(sb, args);
 }
 
 /** Batch-fetch the distro playlist (playlist_type = 'Distro') for every top-track ISRC. */

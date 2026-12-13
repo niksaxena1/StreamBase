@@ -27,7 +27,7 @@ import {
   sumLastNDays,
   catalogRunBounds,
   exactDayValue,
-  type CatalogArtistSeriesRow,
+  artistSeriesPointsAsc,
   type CatalogSearchParams,
   type TrackRow,
 } from "./catalogPageUtils";
@@ -285,7 +285,7 @@ export async function renderCompetitorCatalogContent({
   const { startRunDate, endRunDate: chartEndRunDate } = catalogRunBounds(latestRunDate, rangeDays, sp.start, sp.end);
   const maPaddedStartRunDate = startRunDate ? addDays(startRunDate, -MA7_LOOKBACK_DAYS) : null;
   const artistIsrcs = artistTracks.map((t) => t.isrc);
-  const compArtistCacheKey = `catalog-comp-artist-v3-${competitorLabelKey ?? "none"}-${effectiveArtistId}-${startRunDate ?? "none"}-${chartEndRunDate ?? "none"}-ov${competitorOverrideVersion}`;
+  const compArtistCacheKey = `catalog-comp-artist-v4-${competitorLabelKey ?? "none"}-${effectiveArtistId}-${startRunDate ?? "none"}-${chartEndRunDate ?? "none"}-ov${competitorOverrideVersion}`;
   const [{ data: artistSeriesRaw, error: artistSeriesError }, { data: todayRowsRaw, error: todayError }, { data: prevRowsRaw, error: prevError }] = await Promise.all([
     latestRunDate && maPaddedStartRunDate && artistIsrcs.length
       ? cachedQuery(
@@ -337,10 +337,7 @@ export async function renderCompetitorCatalogContent({
   }));
   const topTotalRows = [...topRows].sort((a, b) => Number(b.total ?? -Infinity) - Number(a.total ?? -Infinity));
   const topDailyRows = [...topRows].sort((a, b) => Number(b.daily ?? -Infinity) - Number(a.daily ?? -Infinity));
-  const cumSeriesAscRunFull = ((seriesRows ?? []) as CatalogArtistSeriesRow[])
-    .filter((r) => r.streams_cumulative != null && Number.isFinite(r.streams_cumulative))
-    .map((r) => ({ date: r.date, value: r.streams_cumulative! }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const cumSeriesAscRunFull = artistSeriesPointsAsc(seriesRows);
   const cumSeriesAscRun = startRunDate ? cumSeriesAscRunFull.filter((p) => p.date >= startRunDate && p.date <= (chartEndRunDate ?? p.date)) : cumSeriesAscRunFull;
   const dailyArtistAscRunFull = dailyFromCumulativeAsc(cumSeriesAscRunFull);
   const dailyArtistDesc = computeDailyRollingAvg7([...dailyArtistAscRunFull].reverse())

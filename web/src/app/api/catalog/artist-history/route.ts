@@ -42,14 +42,15 @@ export async function GET(request: NextRequest) {
 
   const { data, error } = await cachedQuery(
     async () => await fetchOlderCatalogArtistSeries(svc, { artistId, startDate: start, endDate: end }),
-    `catalog-artist-series-older-v2-${artistId}-${start}-${end}-ov${overrideBuster}`,
+    `catalog-artist-series-older-v3-${artistId}-${start}-${end}-ov${overrideBuster}`,
     CACHE_TTL_1H,
   );
   if (error) return apiJsonErr(error.message, 500);
 
-  const rows = ((data ?? []) as Array<{ date: string; streams_cumulative: number | null }>).map((r) => ({
+  const rows = (data ?? []).map((r) => ({
     date: r.date,
     streams_cumulative: r.streams_cumulative,
+    break_delta: r.break_delta,
   }));
   return apiJsonOk({ rows }, { headers: { "Cache-Control": "private, max-age=300" } });
 }

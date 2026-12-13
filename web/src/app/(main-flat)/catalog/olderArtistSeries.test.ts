@@ -14,7 +14,7 @@ function fakeClient(handlers: Record<string, (args: Record<string, unknown>) => 
     rpc: (name: string, args: Record<string, unknown>) => {
       calls.push({ name, args });
       const handler = handlers[name];
-      const result = handler ? handler(args) : { data: null, error: null };
+      const result = handler ? handler(args) : { data: name === "catalog_artist_series_breaks" ? [] : null, error: null };
       const query = Object.assign(Promise.resolve({ ...result, count: Array.isArray(result.data) ? result.data.length : null }), {
         order: () => query,
         range: () => query,
@@ -37,8 +37,8 @@ describe("fetchOlderCatalogArtistSeries", () => {
       artistId: "a1", startDate: "2023-07-01", endDate: "2025-10-14", todayIso: "2026-10-15",
     });
     expect(out.data).toEqual(pre);
-    expect(calls.map((c) => c.name)).toEqual(["catalog_artist_series_precomputed"]);
-    expect(calls[0].args).toEqual({ p_artist: "a1", p_start: "2023-07-01", p_end: "2025-10-14" });
+    expect(calls.map((c) => c.name).sort()).toEqual(["catalog_artist_series_breaks", "catalog_artist_series_precomputed"]);
+    expect(calls.find((c) => c.name === "catalog_artist_series_precomputed")?.args).toEqual({ p_artist: "a1", p_start: "2023-07-01", p_end: "2025-10-14" });
   });
 
   it("falls back to the on-demand readers when the table has no rows for the artist", async () => {

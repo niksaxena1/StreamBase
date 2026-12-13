@@ -45,6 +45,7 @@ import {
   sumLastNDays,
   catalogRunBounds,
   exactDayValue,
+  artistSeriesPointsAsc,
   type CatalogArtistSeriesRow,
   type CatalogSearchParams,
   type CatalogTopTrackRow,
@@ -508,7 +509,7 @@ async function CatalogPageContent({
               startDate: artistMaPaddedStartRunDate,
               endDate: latestRunDate,
             }),
-          `catalog-artist-series-paged-v4-${artistId}-${artistMaPaddedStartRunDate}-${latestRunDate}-ov${overrideBuster}`,
+          `catalog-artist-series-paged-v5-${artistId}-${artistMaPaddedStartRunDate}-${latestRunDate}-ov${overrideBuster}`,
           CACHE_TTL_1H,
         )
       : Promise.resolve({ data: [] as CatalogArtistSeriesRow[], error: null }),
@@ -539,10 +540,7 @@ async function CatalogPageContent({
   if (artistHistoryError) throw new Error(`Artist history unavailable: ${artistHistoryError.message}`);
   if (topTotalError || topDailyError) throw new Error(`Artist track rankings unavailable: ${(topTotalError ?? topDailyError)?.message}`);
 
-  const cumSeriesAscRunFull = ((seriesRows ?? []) as CatalogArtistSeriesRow[])
-    .filter((r) => r.streams_cumulative != null && Number.isFinite(r.streams_cumulative))
-    .map((r) => ({ date: r.date, value: Number(r.streams_cumulative ?? 0) }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const cumSeriesAscRunFull = artistSeriesPointsAsc(seriesRows ?? []);
 
   const cumSeriesAscRun = artistStartRunDate
     ? cumSeriesAscRunFull.filter((p) => p.date >= artistStartRunDate)

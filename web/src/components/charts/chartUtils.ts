@@ -539,15 +539,21 @@ function isoDayNumber(iso: string): number {
  * The first point has no predecessor, and a predecessor more than one calendar day earlier means the points span
  * missing data (e.g. the 22 Dec 2025 .. 24 Jan 2026 gap): that difference is several days of streams, so it is
  * returned as null (a gap) instead of being drawn as one day.
+ *
+ * `breakDelta` is the part of a total's change that came from tracks not measured on both days (a track joining with
+ * its lifetime count, or leaving). It is not streams of that day, so it is taken out. When it is most of the total,
+ * too little was measured on both days to state a figure, so the day is a gap.
  */
 export function dailyFromCumulativeAsc(
-  asc: Array<{ date: string; value: number }>,
+  asc: Array<{ date: string; value: number; breakDelta?: number }>,
 ): Array<{ date: string; daily: number | null }> {
   return asc.map((p, idx) => {
     if (idx === 0) return { date: p.date, daily: null };
     const prev = asc[idx - 1];
     if (isoDayNumber(p.date) - isoDayNumber(prev.date) !== 1) return { date: p.date, daily: null };
-    return { date: p.date, daily: p.value - prev.value };
+    const breakDelta = p.breakDelta ?? 0;
+    if (Math.abs(breakDelta) > Math.max(p.value, prev.value) / 2) return { date: p.date, daily: null };
+    return { date: p.date, daily: p.value - prev.value - breakDelta };
   });
 }
 

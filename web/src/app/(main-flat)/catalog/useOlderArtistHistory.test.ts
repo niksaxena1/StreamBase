@@ -38,6 +38,20 @@ describe("mergeOlderArtistSeries", () => {
     ]);
   });
 
+  it("leaves tracks that joined tracking out of the daily value on both sides of the seam", () => {
+    const out = mergeOlderArtistSeries({
+      recentCumAsc: [{ date: "2026-01-05", value: 150, breakDelta: 45 }, { date: "2026-01-06", value: 170 }],
+      recentDailyDesc,
+      olderRows: [
+        { date: "2026-01-03", streams_cumulative: 60 },
+        { date: "2026-01-04", streams_cumulative: 100, break_delta: 30 },
+      ],
+      startRunDate: "2026-01-04",
+    });
+    expect(out.dailyDesc.map((p) => p.daily)).toEqual([20, 5, 10]);
+    expect(out.cumAsc.map((p) => p.value)).toEqual([100, 150, 170]);
+  });
+
   it("ignores older rows that overlap the recent range", () => {
     const out = mergeOlderArtistSeries({
       recentCumAsc,
