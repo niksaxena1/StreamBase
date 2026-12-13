@@ -30,10 +30,16 @@ _GATEWAY_STATUSES = (429, 502, 503, 504)
 
 
 def fetch_all_keyset(fetch_page, key_of, page_size: int = 1000, limit: Optional[int] = None) -> List[dict]:
-    """Fetch stable, strictly ascending keyset pages until exhaustion or an explicit row limit."""
+    """Fetch keyset pages until exhaustion or an explicit row limit.
+
+    The database orders keys by its own collation, which differs from Python's string order
+    (mixed-case Spotify IDs, 13 Dec 2026), so the guard rejects a repeated key rather than
+    comparing keys: a cursor that fails to advance returns rows already seen.
+    """
     if page_size < 1 or (limit is not None and limit < 0):
         raise ValueError("Keyset page size and limit must be non-negative")
     rows: List[dict] = []
+    seen = set()
     cursor = None
     while limit is None or len(rows) < limit:
         size = page_size if limit is None else min(page_size, limit - len(rows))
@@ -42,8 +48,9 @@ def fetch_all_keyset(fetch_page, key_of, page_size: int = 1000, limit: Optional[
             return rows
         for row in batch:
             key = key_of(row)
-            if cursor is not None and key <= cursor:
+            if key in seen:
                 raise RuntimeError("Keyset cursor did not advance")
+            seen.add(key)
             cursor = key
         rows.extend(batch)
     return rows

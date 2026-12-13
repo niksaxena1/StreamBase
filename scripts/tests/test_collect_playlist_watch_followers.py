@@ -74,5 +74,20 @@ class PlaylistWatchCollectorTests(unittest.TestCase):
         self.assertEqual(len(rows), 1001)
         self.assertEqual(calls, [(1000, None), (1000, "0999"), (1000, "1000")])
 
+    def test_database_collation_order_is_accepted(self):
+        # 13 Dec 2026: Postgres sorts mixed-case IDs differently from Python ("a..." before "B...").
+        pg = Postgrest("https://example.supabase.co", "secret")
+        pages = {None: [{"spotify_playlist_id": "abc"}, {"spotify_playlist_id": "Bcd"}], "Bcd": []}
+        with patch.object(pg, "select_active_playlists", side_effect=lambda limit, cursor=None: pages[cursor]):
+            rows = pg.select_active_playlists_all(10)
+        self.assertEqual([r["spotify_playlist_id"] for r in rows], ["abc", "Bcd"])
+
+    def test_cursor_that_repeats_rows_fails(self):
+        pg = Postgrest("https://example.supabase.co", "secret")
+        same = [{"spotify_playlist_id": "abc"}]
+        with patch.object(pg, "select_active_playlists", side_effect=lambda limit, cursor=None: same):
+            with self.assertRaisesRegex(RuntimeError, "did not advance"):
+                pg.select_active_playlists_all(10)
+
 if __name__ == "__main__":
     unittest.main()
