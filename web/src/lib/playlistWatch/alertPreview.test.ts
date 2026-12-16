@@ -57,4 +57,18 @@ describe("buildAlertPreview", () => {
     expect(preview(200).triggerCount).toBe(0);
     expect(preview(201).latestTrigger?.baseline).toBe(101);
   });
+
+  it("requires consecutive calendar days", () => {
+    const gap = buildAlertPreview({
+      comparisonWindowDays: 1,
+      minAbsoluteJump: 100,
+      minPercentJump: null,
+      history: [
+        { date: "2026-11-01", followers: 100, dailyDelta: null },
+        { date: "2026-11-03", followers: 300, dailyDelta: 200 },
+      ],
+    });
+    expect(gap.checkedDays).toBe(0);
+    expect(gap.triggerCount).toBe(0);
+  });
 });

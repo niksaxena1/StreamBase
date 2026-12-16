@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 /**
  * Competitor side of Home "Change by release week": per competitor + release date totals for the
  * same 7-day windows as the own-catalog section. Read-only, competitor schema only, admin/competitor
- * access only. Only compares dates for which the own-catalog run has finished.
+ * access only. Only compares dates for which both ingestion runs have finished.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
       .eq("run_date", runDate).eq("status", "success").maybeSingle(), "own catalog run");
     if (!ownRun?.finished_at) return apiJsonOk({ runDate, rows: null, labels: [] });
 
-    // Rows precomputed hourly in competitor.release_week_summary_cache; computed live when that date is not cached.
+    // Null until the competitor run of that date finishes; precomputed hourly, computed live when not cached.
     const comp = (svc as SupabaseClient).schema("competitor");
     const rows = requireData(await comp.rpc("release_week_summary_json", { p_run_date: runDate }), "competitor release weeks") as CompetitorReleaseSummaryRow[] | null;
     if (rows === null) return apiJsonOk({ runDate, rows: null, labels: [] });

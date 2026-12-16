@@ -30,13 +30,17 @@ Deno.serve(async () => {
   const password = Deno.env.get("NOTIFY_SMTP_PASSWORD");
   const alerts = ((await rpc("pipeline_claim_alerts", {})) ?? []) as Array<{
     id: number;
+    claim_token: string;
     subject: string;
     body: string;
   }>;
   if (alerts.length === 0) return Response.json({ sent: 0 });
 
+  const mark = (alert: (typeof alerts)[number], error?: string) =>
+    rpc("pipeline_mark_alert", { p_id: alert.id, p_claim_token: alert.claim_token, p_error: error });
+
   if (!password) {
-    for (const a of alerts) await rpc("pipeline_mark_alert", { p_id: a.id, p_error: "NOTIFY_SMTP_PASSWORD not set" });
+    for (const alert of alerts) await mark(alert, "NOTIFY_SMTP_PASSWORD not set");
     return Response.json({ sent: 0, error: "NOTIFY_SMTP_PASSWORD not set" }, { status: 500 });
   }
 
@@ -44,6 +48,9 @@ Deno.serve(async () => {
     host: "smtp.gmail.com",
     port: 465,
     secure: true,
+    connectionTimeout: 30_000,
+    greetingTimeout: 30_000,
+    socketTimeout: 30_000,
     auth: { user: SMTP_USER, pass: password },
   });
 
@@ -56,11 +63,12 @@ Deno.serve(async () => {
         subject: a.subject,
         text: a.body,
       });
-      await rpc("pipeline_mark_alert", { p_id: a.id });
-      sent++;
     } catch (err) {
-      await rpc("pipeline_mark_alert", { p_id: a.id, p_error: String(err).slice(0, 500) });
+      await mark(a, String(err).slice(0, 500));
+      continue;
     }
+    await mark(a);
+    sent++;
   }
   return Response.json({ sent, total: alerts.length });
 });

@@ -54,13 +54,17 @@ Expanded history uses the selected snapshot date as its end boundary, so histori
 inspectable regardless of today's date.
 
 `is_new` / `is_reentry` stay false and `compare_date` is null until a snapshot at least
-`compare_days` older exists; the page then shows a banner instead of movement.
+`compare_days` older exists; the page then shows a banner instead of movement. A track is new when it
+first charted after the comparison snapshot (even if it debuted before the current one), and a re-entry
+when it charted before the comparison snapshot but is missing from it.
 
 ## Writing a snapshot
 
-`scripts/beatport_chart_snapshot.py` writes in this order: upsert `charts.tracks`
-(`first_seen = least(existing, today)`, `last_seen = today`), upsert `charts.snapshots`, delete the
-same-day `charts.entries`, insert the entries. A same-day re-run therefore replaces the snapshot.
+`scripts/beatport_chart_snapshot.py` upserts `charts.tracks` (`first_seen = least(existing, today)`,
+`last_seen = today`), then calls `charts.replace_chart_snapshot(chart_key, date, captured_at, entries)`.
+That function writes the snapshot row and replaces the same-day entries in one transaction and refuses
+fewer than 90 entries, so a failed or partial run keeps the previous snapshot. A same-day re-run
+replaces it.
 
 ## Manual run
 

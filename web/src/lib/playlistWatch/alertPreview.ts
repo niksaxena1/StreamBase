@@ -20,6 +20,15 @@ export type AlertPreviewResult = {
   needsMoreHistory: boolean;
 };
 
+function isConsecutiveWindow(rows: FollowerHistoryPoint[], currentDate: string): boolean {
+  const current = new Date(`${currentDate}T00:00:00Z`);
+  return rows.every((row, index) => {
+    const expected = new Date(current);
+    expected.setUTCDate(expected.getUTCDate() - (rows.length - index));
+    return row.date === expected.toISOString().slice(0, 10);
+  });
+}
+
 export function buildAlertPreview(input: AlertPreviewInput): AlertPreviewResult {
   const windowDays = Math.max(1, Math.min(30, Math.round(input.comparisonWindowDays || 7)));
   const ordered = [...input.history].sort((a, b) => a.date.localeCompare(b.date));
@@ -29,7 +38,7 @@ export function buildAlertPreview(input: AlertPreviewInput): AlertPreviewResult 
   for (let index = windowDays; index < ordered.length; index += 1) {
     const current = ordered[index];
     const baselineRows = ordered.slice(index - windowDays, index);
-    if (!current || baselineRows.length < windowDays) continue;
+    if (!current || baselineRows.length < windowDays || !isConsecutiveWindow(baselineRows, current.date)) continue;
     checkedDays += 1;
     const baseline = Math.round(
       baselineRows.reduce((sum, row) => sum + row.followers, 0) / baselineRows.length,
@@ -51,6 +60,6 @@ export function buildAlertPreview(input: AlertPreviewInput): AlertPreviewResult 
     checkedDays,
     triggerCount: triggers.length,
     latestTrigger: triggers.at(-1) ?? null,
-    needsMoreHistory: ordered.length <= windowDays,
+    needsMoreHistory: checkedDays === 0,
   };
 }

@@ -109,3 +109,30 @@ def test_month_packing_normalizes_old_payout_estimates_and_keeps_losslessness_ch
         assert db.execute("select est_revenue_total from snapshots order by date").fetchall() == [
             (2,), (0,), (None,), (3,),
         ]
+
+
+def test_release_week_cache_requires_completion_and_compares_boundary_coverage():
+    sql = migration("require_finished_release_week_comparisons")
+    cached = sql.split("function competitor.release_week_summary_json")[1]
+    assert "i.run_date = p_run_date and i.status = 'success'" in cached
+    assert cached.index("if completed_at is null then return null") < cached.index("from competitor.release_week_summary_cache")
+    assert "c.computed_at >= completed_at" in cached
+    assert sql.count("bool_or(x.date = %1$l::date - 7) as has_split") == 4
+    assert sql.count("a.has_split or (a.first_date > %1$l::date - 7") == 4
+    assert sql.count("a.last_date = %1$l::date") == 4
+
+
+def test_release_weeks_reject_missing_split_but_allow_a_new_release():
+    sql = migration("require_finished_release_week_comparisons")
+    coverage = sql.split("select coalesce(\n        a.last_date", 1)[1].split("as complete", 1)[0]
+    coverage = "coalesce(a.last_date" + coverage.replace("%1$l::date", "20")
+    with closing(sqlite3.connect(":memory:")) as db:
+        query = f"""
+            select {coverage}
+            from (select ? as first_date, ? as last_date, ? as has_split) a
+            cross join (select ? as release_date) t
+        """
+        assert db.execute(query, (6, 20, True, 0)).fetchone() == (1,)
+        assert db.execute(query, (6, 20, False, 0)).fetchone() == (0,)
+        assert db.execute(query, (6, 19, True, 0)).fetchone() == (0,)
+        assert db.execute(query, (16, 20, False, 14)).fetchone() == (1,)

@@ -334,3 +334,31 @@ def test_old_start_cannot_retry_a_recently_queued_dispatch(postgres):
         select ops.pipeline_tick();
         select pg_temp.check_result(count(*) = 3, 'queued attempt did not time out') from ops.pipeline_dispatches;
     """)
+
+
+def test_alert_lease_prevents_duplicate_claims_and_rejects_stale_marks(postgres):
+    scheduler = migration("add_db_orchestrated_pipeline")
+    postgres("""
+        create table ops.pipeline_alerts (id bigint, subject text, body text, sent_at timestamptz,
+                                          send_attempts integer not null default 0, send_error text);
+        insert into ops.pipeline_alerts (id,subject,body) values (1,'subject','body');
+    """, function(scheduler, "public.pipeline_claim_alerts", "$$"),
+        function(scheduler, "public.pipeline_mark_alert", "$$"),
+        migration("lease_pipeline_alert_delivery"), """
+        create temp table first_claim as select * from public.pipeline_claim_alerts();
+        select pg_temp.check_result(count(*) = 1, 'initial claim did not return alert') from first_claim;
+        select pg_temp.check_result(count(*) = 0, 'overlapping flush reclaimed active lease')
+        from public.pipeline_claim_alerts();
+        update ops.pipeline_alerts set claim_expires_at = now() - interval '1 second';
+        create temp table second_claim as select * from public.pipeline_claim_alerts();
+        select pg_temp.check_result(count(*) = 1, 'expired lease did not recover') from second_claim;
+        select public.pipeline_mark_alert(id,claim_token) from first_claim;
+        select pg_temp.check_result(sent_at is null and send_attempts = 2, 'expired claim marked alert')
+        from ops.pipeline_alerts;
+        select public.pipeline_mark_alert(id,claim_token,'SMTP rejected message') from second_claim;
+        create temp table third_claim as select * from public.pipeline_claim_alerts();
+        select pg_temp.check_result(count(*) = 1, 'SMTP failure did not release lease') from third_claim;
+        select public.pipeline_mark_alert(id,claim_token) from third_claim;
+        select pg_temp.check_result(count(*) = 0, 'sent alert was claimed again')
+        from public.pipeline_claim_alerts();
+    """)

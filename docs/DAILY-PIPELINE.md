@@ -49,9 +49,10 @@ The two universes share one SpotOnTrack login, so their starts stay 16 minutes a
   without success. The sync/export attempt limit is configurable. The scheduler waits
   15 min after a reported failure, 60 min for the latest dispatch to start, or 150 min
   after that dispatch reports `started` without a terminal status.
-- **Alerts:** one email per problem per day: data not ingested by the deadline,
-  GitHub rejecting a dispatch (expired/missing token), or a missing token. Workflow
-  steps still email their own failures via `.github/actions/notify-email`.
+- **Alerts:** the outbox queues one row per problem per day. The Edge Function leases
+  rows for 10 min to keep overlapping scheduler checks from sending the same alert.
+  A confirmed SMTP failure releases the lease for the next flush. Workflow steps
+  still email their own failures via `.github/actions/notify-email`.
 
 Configuration lives in `ops.pipeline_config` (enable flag, times, wait, deadline,
 attempt limits). Orchestration state is in `ops.pipeline_stage_runs`,
@@ -85,6 +86,8 @@ with newer ingestion attempts.
 2. Supabase dashboard → Edge Functions → Secrets: `NOTIFY_SMTP_PASSWORD` (Gmail app password).
 3. Deploy the alert function: `supabase functions deploy pipeline-alert --no-verify-jwt`.
    It takes no input and only sends rows already queued in `ops.pipeline_alerts`.
+   Roll out the alert lease migration and the Edge Function together, between scheduled
+   flushes. The updated function sends the claim token when marking delivery.
 4. After the new workflows are on `main` (`repository_dispatch` only fires there):
    `update ops.pipeline_config set enabled = true;`
 
