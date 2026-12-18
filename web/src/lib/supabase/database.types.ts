@@ -220,6 +220,39 @@ export type Database = {
         }
         Relationships: []
       }
+      shared_reports: {
+        Row: {
+          created_at: string
+          kind: string
+          payload: Json
+          share_enabled: boolean
+          share_token: string
+          slug: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          kind: string
+          payload: Json
+          share_enabled?: boolean
+          share_token?: string
+          slug: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          kind?: string
+          payload?: Json
+          share_enabled?: boolean
+          share_token?: string
+          slug?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       distributors: {
         Row: {
           created_at: string

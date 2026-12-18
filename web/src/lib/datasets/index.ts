@@ -7,6 +7,8 @@ export function datasetSchemaForMode(mode: DatasetMode) {
 
 /** Admin-only, own-catalog-only page (label catalog). */
 export const LIBRARY_HREF = "/library";
+/** Admin-only page in both modes (shareable revenue reports). */
+export const REPORTS_HREF = "/reports";
 
 export function navItemsForMode<T extends { href: string }>(
   mode: DatasetMode,
@@ -18,10 +20,14 @@ export function navItemsForMode<T extends { href: string }>(
     return items.filter((item) => item.href === "/playlist-watch");
   }
 
-  // Fails closed: Library only appears when the caller says the user is an admin.
-  const showLibrary = mode === "own" && opts?.isAdmin === true;
+  // Fails closed: admin pages only appear when the caller says the user is an admin.
+  const isAdmin = opts?.isAdmin === true;
+  const showLibrary = mode === "own" && isAdmin;
   const areaItems = items.filter(
-    (item) => item.href !== "/playlist-watch" && (item.href !== LIBRARY_HREF || showLibrary),
+    (item) =>
+      item.href !== "/playlist-watch" &&
+      (item.href !== LIBRARY_HREF || showLibrary) &&
+      (item.href !== REPORTS_HREF || isAdmin),
   );
   const modeItems = mode === "competitor"
     ? areaItems.filter((item) => item.href !== "/collectors")

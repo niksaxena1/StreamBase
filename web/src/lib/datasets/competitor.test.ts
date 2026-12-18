@@ -105,6 +105,26 @@ describe("dataset helpers", () => {
     });
   });
 
+  describe("reports nav item", () => {
+    const items = [
+      { href: "/", label: "Home" },
+      { href: "/reports", label: "Reports" },
+    ];
+    const fullAccess = { ownCatalog: true, competitor: true, playlistWatch: true, playlistWatchAdmin: true };
+    const hasReports = (list: Array<{ href: string }>) => list.some((i) => i.href === "/reports");
+
+    it("shows reports to admins in both modes", () => {
+      expect(hasReports(navItemsForMode("own", items, fullAccess, { isAdmin: true }))).toBe(true);
+      expect(hasReports(navItemsForMode("competitor", items, fullAccess, { isAdmin: true }))).toBe(true);
+    });
+
+    it("hides reports from non-admins", () => {
+      expect(hasReports(navItemsForMode("own", items, fullAccess, { isAdmin: false }))).toBe(false);
+      expect(hasReports(navItemsForMode("own", items, fullAccess))).toBe(false);
+      expect(hasReports(navItemsForMode("competitor", items))).toBe(false);
+    });
+  });
+
   it("keeps playlist watch out of the main mode nav for full users", () => {
     const items = [
       { href: "/", label: "Home" },

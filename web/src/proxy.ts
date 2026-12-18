@@ -50,6 +50,8 @@ export const config = {
     "/artists/:path*",
     "/catalog/:path*",
     "/library/:path*",
+    "/reports",
+    "/reports/:path*",
     "/tracks/:path*",
     "/playlists/:path*",
     "/playlist-watch/:path*",

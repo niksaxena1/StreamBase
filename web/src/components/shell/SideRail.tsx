@@ -4,7 +4,7 @@ import { NavigationLink as Link } from "./NavigationLink";
 import { useNavigationEntries } from "./useNavigationEntries";
 import type { NavigationDefaults } from "./navigationDefaults";
 import { usePathname } from "next/navigation";
-import { Library } from "lucide-react";
+import { FileBarChart2, Library } from "lucide-react";
 import React from "react";
 import type { DatasetMode } from "@/lib/datasetMode";
 import { navItemsForMode, navShortcutKeyForHref } from "@/lib/datasets";
@@ -48,6 +48,12 @@ export const navItems: Item[] = [
     href: "/library",
     label: "Library",
     icon: () => <Library size={18} strokeWidth={1.8} />,
+  },
+  {
+    // Admin-only in both modes; navItemsForMode hides it for everyone else.
+    href: "/reports",
+    label: "Reports",
+    icon: () => <FileBarChart2 size={18} strokeWidth={1.8} />,
   },
   {
     href: "/playlist-watch",
